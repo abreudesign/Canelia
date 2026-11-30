@@ -81,7 +81,26 @@ Devuelve exclusivamente el texto transcrito sin comillas, sin encabezados y sin 
 
 let serverDb: Firestore | null = null;
 let hasLoadedFirestoreState = false;
+let lastFirestoreLoadAt = 0;
 const isServerlessRuntime = Boolean(process.env.VERCEL);
+
+function formatFriendlyGeminiError(err: unknown): string {
+  const rawMsg = String((err as any)?.message || err || '');
+  const lower = rawMsg.toLowerCase();
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand') || lower.includes('overloaded')) {
+    return 'alta demanda temporal en los servidores de IA';
+  }
+  if (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted')) {
+    return 'límite temporal de consultas por minuto alcanzado';
+  }
+  if (lower.includes('api_key') || lower.includes('api key')) {
+    return 'clave de Gemini no configurada o inválida en el servidor';
+  }
+  if (lower.includes('timeout') || lower.includes('aborted') || lower.includes('network')) {
+    return 'tiempo de espera agotado al conectar con Telegram o IA';
+  }
+  return 'error temporal de conexión con el servicio de IA';
+}
 
 function getServerDb(): Firestore | null {
   if (serverDb) return serverDb;
@@ -706,7 +725,6 @@ async function registerSaleFromTelegramText(params: {
   state.lastProcessedAt = Date.now();
   state.lastError = null;
 
-  await persistTelegramConfigToFirestore();
   await syncSaleToGoogleSheetsServer(finalSale);
 
   const replyHtml = formatTelegramConfirmation(finalSale, parsed.tasaCalculada);
@@ -803,10 +821,10 @@ async function processExpenseInputAndSendPreview(params: {
 
     state.lastProcessedAt = Date.now();
     state.lastError = null;
-    await persistTelegramConfigToFirestore();
   } catch (err: any) {
     console.error('[ServerTelegram] Expense extraction error:', err?.message || err);
-    const errMsg = `❌ No se pudo analizar la factura o gasto (${escapeTelegramHtml(err?.message || 'error temporal')}). Intenta de nuevo en unos segundos.`;
+    const friendlyReason = formatFriendlyGeminiError(err);
+    const errMsg = `⏳ No se pudo analizar la factura o gasto por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
     if (statusMessageId) {
       await editServerTelegramMessage(token, chatId, statusMessageId, errMsg, { inline_keyboard: [] });
     } else {
@@ -854,19 +872,10 @@ async function processQueryAndReplyOnTelegram(params: {
 
     state.lastProcessedAt = Date.now();
     state.lastError = null;
-    await persistTelegramConfigToFirestore();
   } catch (err: any) {
     const rawMsg = String(err?.message || err || '');
     console.error('[ServerTelegram] Query advisor error:', rawMsg);
-    const lower = rawMsg.toLowerCase();
-    let friendlyReason = 'error temporal de conexión con la IA';
-    if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand') || lower.includes('overloaded')) {
-      friendlyReason = 'alta demanda temporal en los servidores de IA';
-    } else if (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted')) {
-      friendlyReason = 'límite temporal de consultas por minuto alcanzado';
-    } else if (lower.includes('api_key') || lower.includes('api key')) {
-      friendlyReason = 'clave de Gemini no configurada o inválida en Vercel';
-    }
+    const friendlyReason = formatFriendlyGeminiError(err);
     const errMsg = `⏳ No pude responder esa consulta en este momento por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
     if (statusMessageId) {
       await editServerTelegramMessage(token, chatId, statusMessageId, errMsg, { inline_keyboard: [] });
@@ -1149,7 +1158,6 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
 
     state.lastProcessedAt = Date.now();
     state.lastError = null;
-    await persistTelegramConfigToFirestore();
     console.log(
       `[ServerTelegram] ✅ Confirmed ${savedExpenses.length} expense(s) from draft ${draft.id}; updated ${recipeResult.changedRecipes.length} recipe(s).`
     );
@@ -1186,243 +1194,233 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
     return null;
   }
 
-  // Persist lastUpdateId immediately before long-running photo/audio extraction
-  persistTelegramConfigToFirestore().catch(() => {});
+  try {
+    // 1. Handle Inline Keyboard button presses (callback_query)
+    if (update.callback_query) {
+      await handleTelegramCallbackQuery(update);
+      return null;
+    }
 
-  // 1. Handle Inline Keyboard button presses (callback_query)
-  if (update.callback_query) {
-    await handleTelegramCallbackQuery(update);
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
+    const msg = update.message;
+    if (!msg) {
+      return null;
+    }
 
-  const msg = update.message;
-  if (!msg) {
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
+    const token = state.botToken.trim();
+    if (!token) return null;
 
-  const token = state.botToken.trim();
-  if (!token) return null;
+    // Skip ancient messages older than 12 hours on cold start
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (msg.date && nowSec - msg.date > 43200) {
+      return null;
+    }
 
-  // Skip ancient messages older than 12 hours on cold start
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (msg.date && nowSec - msg.date > 43200) {
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
+    const chatId = msg.chat?.id;
+    const senderFirstName = msg.from?.first_name || '';
+    const senderLastName = msg.from?.last_name || '';
+    const senderFullName = [senderFirstName, senderLastName].filter(Boolean).join(' ').trim();
+    const fromUser = senderFullName || msg.from?.username || 'Usuario';
 
-  const chatId = msg.chat?.id;
-  const senderFirstName = msg.from?.first_name || '';
-  const senderLastName = msg.from?.last_name || '';
-  const senderFullName = [senderFirstName, senderLastName].filter(Boolean).join(' ').trim();
-  const fromUser = senderFullName || msg.from?.username || 'Usuario';
-
-  // Authorized Chat ID restriction
-  if (state.authorizedChatId && String(chatId) !== String(state.authorizedChatId)) {
-    await sendServerTelegramMessage(
-      token,
-      chatId,
-      `🔒 Hola ${escapeTelegramHtml(fromUser)}. Este bot es privado para la administración de Canelia. Tu Chat ID es <code>${chatId}</code>.`
-    );
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
-
-  // Commands /start or /ayuda
-  if (msg.text && (msg.text.startsWith('/start') || msg.text.startsWith('/ayuda'))) {
-    await sendServerTelegramMessage(
-      token,
-      chatId,
-      `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 3 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"¿Cuánto me cuesta hacer los roles y qué ganancia me queda a $1.25?"</i>\n• <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n🧾 <b>2. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el nombre del proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>) para vincularlo automáticamente.\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos Kiri y 2.130 en leche San Simón en Maraplus por pago móvil"</i>\n• <i>También puedes usar <code>/gasto ...</code> para forzar modo compra.</i>\n\n🎂 <b>3. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Irais Valles 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
-    );
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
-
-  // 2. Photo or image document -> Always route to Invoice/Receipt Expense Preview!
-  const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
-  const hasImageDoc = Boolean(msg.document?.file_id && String(msg.document?.mime_type || '').startsWith('image/'));
-
-  if (hasPhoto || hasImageDoc) {
-    const fileId = hasPhoto
-      ? msg.photo[msg.photo.length - 1].file_id
-      : msg.document.file_id;
-    const rawInputType: TelegramExpenseDraft['rawInputType'] = hasPhoto ? 'photo' : 'document_image';
-    const statusSent = await sendServerTelegramMessage(
-      token,
-      chatId,
-      '🧾 <i>Analizando foto de la factura y consultando tasa BCV USD...</i>'
-    );
-
-    try {
-      const { base64, mimeType } = await downloadTelegramImageAsBase64(
+    // Authorized Chat ID restriction
+    if (state.authorizedChatId && String(chatId) !== String(state.authorizedChatId)) {
+      await sendServerTelegramMessage(
         token,
-        fileId,
-        msg.document?.mime_type || 'image/jpeg'
+        chatId,
+        `🔒 Hola ${escapeTelegramHtml(fromUser)}. Este bot es privado para la administración de Canelia. Tu Chat ID es <code>${chatId}</code>.`
+      );
+      return null;
+    }
+
+    // Commands /start or /ayuda
+    if (msg.text && (msg.text.startsWith('/start') || msg.text.startsWith('/ayuda'))) {
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 3 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"¿Cuánto me cuesta hacer los roles y qué ganancia me queda a $1.25?"</i>\n• <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n🧾 <b>2. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el nombre del proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>) para vincularlo automáticamente.\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos Kiri y 2.130 en leche San Simón en Maraplus por pago móvil"</i>\n• <i>También puedes usar <code>/gasto ...</code> para forzar modo compra.</i>\n\n🎂 <b>3. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Irais Valles 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
+      );
+      return null;
+    }
+
+    // 2. Photo or image document -> Always route to Invoice/Receipt Expense Preview!
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    const hasImageDoc = Boolean(msg.document?.file_id && String(msg.document?.mime_type || '').startsWith('image/'));
+
+    if (hasPhoto || hasImageDoc) {
+      const fileId = hasPhoto
+        ? msg.photo[msg.photo.length - 1].file_id
+        : msg.document.file_id;
+      const rawInputType: TelegramExpenseDraft['rawInputType'] = hasPhoto ? 'photo' : 'document_image';
+      const statusSent = await sendServerTelegramMessage(
+        token,
+        chatId,
+        '🧾 <i>Analizando foto de la factura y consultando tasa BCV USD...</i>'
+      );
+
+      try {
+        const { base64, mimeType } = await downloadTelegramImageAsBase64(
+          token,
+          fileId,
+          msg.document?.mime_type || 'image/jpeg'
+        );
+        await processExpenseInputAndSendPreview({
+          token,
+          chatId,
+          fromUser,
+          rawInputType,
+          caption: msg.caption,
+          imageBase64: base64,
+          mimeType,
+          statusMessageId: statusSent.messageId,
+        });
+      } catch (imgErr: any) {
+        console.error('[ServerTelegram] Image download failed:', imgErr?.message || imgErr);
+        const errHtml = '⏳ No se pudo descargar la imagen desde Telegram en este momento. Intenta enviarla de nuevo.';
+        if (statusSent.messageId) {
+          await editServerTelegramMessage(token, chatId, statusSent.messageId, errHtml, { inline_keyboard: [] });
+        } else {
+          await sendServerTelegramMessage(token, chatId, errHtml);
+        }
+      }
+
+      return null;
+    }
+
+    // 3. Voice/Audio or Text -> Transcribe if audio, then classify intent (Expense vs Sale vs Ambiguous)
+    let incomingText = '';
+    let rawInputType: TelegramExpenseDraft['rawInputType'] = 'text';
+
+    if (msg.text) {
+      incomingText = msg.text;
+      rawInputType = 'text';
+    } else if (msg.caption) {
+      incomingText = msg.caption;
+      rawInputType = 'text';
+    } else if (msg.voice || msg.audio) {
+      rawInputType = 'voice';
+      const voiceObj = msg.voice || msg.audio;
+      const fileId = voiceObj.file_id;
+
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        `🎙️ <i>Escuchando y transcribiendo tu nota de voz (${voiceObj.duration || 1}s)...</i>`
+      );
+
+      try {
+        incomingText = await transcribeTelegramVoiceFile(token, fileId);
+        if (incomingText && incomingText.trim().length > 3) {
+          await sendServerTelegramMessage(
+            token,
+            chatId,
+            `✍️ <i>Audio transcrito:</i> «<b>${escapeTelegramHtml(incomingText)}</b>»`
+          );
+        }
+      } catch (err: any) {
+        console.error('[ServerTelegram] Voice transcription error:', err?.message || err);
+      }
+
+      if (!incomingText || incomingText.trim().length <= 3) {
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido o gasto en texto o graba más cerca del micrófono.`
+        );
+        return null;
+      }
+    }
+
+    if (incomingText.trim().length <= 3) {
+      return null;
+    }
+
+    const intent = classifyTelegramMessageIntent(incomingText);
+    const cleanedText = incomingText
+      .replace(/^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv)\s*/i, '')
+      .trim();
+
+    if (intent === 'query') {
+      const statusSent = await sendServerTelegramMessage(
+        token,
+        chatId,
+        '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
+      );
+      await processQueryAndReplyOnTelegram({
+        token,
+        chatId,
+        question: cleanedText || incomingText,
+        statusMessageId: statusSent.messageId,
+      });
+      return null;
+    }
+
+    if (intent === 'expense') {
+      const statusSent = await sendServerTelegramMessage(
+        token,
+        chatId,
+        '🧾 <i>Extrayendo insumos del gasto y consultando tasa BCV USD...</i>'
       );
       await processExpenseInputAndSendPreview({
         token,
         chatId,
         fromUser,
         rawInputType,
-        caption: msg.caption,
-        imageBase64: base64,
-        mimeType,
+        text: cleanedText || incomingText,
         statusMessageId: statusSent.messageId,
       });
-    } catch (imgErr: any) {
-      console.error('[ServerTelegram] Image download failed:', imgErr?.message || imgErr);
-      const errHtml = `❌ No se pudo descargar la imagen de Telegram (${escapeTelegramHtml(imgErr?.message || 'error de red')}).`;
-      if (statusSent.messageId) {
-        await editServerTelegramMessage(token, chatId, statusSent.messageId, errHtml, { inline_keyboard: [] });
-      } else {
-        await sendServerTelegramMessage(token, chatId, errHtml);
-      }
-    }
-
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
-
-  // 3. Voice/Audio or Text -> Transcribe if audio, then classify intent (Expense vs Sale vs Ambiguous)
-  let incomingText = '';
-  let rawInputType: TelegramExpenseDraft['rawInputType'] = 'text';
-
-  if (msg.text) {
-    incomingText = msg.text;
-    rawInputType = 'text';
-  } else if (msg.caption) {
-    incomingText = msg.caption;
-    rawInputType = 'text';
-  } else if (msg.voice || msg.audio) {
-    rawInputType = 'voice';
-    const voiceObj = msg.voice || msg.audio;
-    const fileId = voiceObj.file_id;
-
-    await sendServerTelegramMessage(
-      token,
-      chatId,
-      `🎙️ <i>Escuchando y transcribiendo tu nota de voz (${voiceObj.duration || 1}s)...</i>`
-    );
-
-    try {
-      incomingText = await transcribeTelegramVoiceFile(token, fileId);
-      if (incomingText && incomingText.trim().length > 3) {
-        await sendServerTelegramMessage(
-          token,
-          chatId,
-          `✍️ <i>Audio transcrito:</i> «<b>${escapeTelegramHtml(incomingText)}</b>»`
-        );
-      }
-    } catch (err: any) {
-      console.error('[ServerTelegram] Voice transcription error:', err?.message || err);
-    }
-
-    if (!incomingText || incomingText.trim().length <= 3) {
-      await sendServerTelegramMessage(
-        token,
-        chatId,
-        `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido o gasto en texto o graba más cerca del micrófono.`
-      );
-      await persistTelegramConfigToFirestore();
       return null;
     }
-  }
 
-  if (incomingText.trim().length <= 3) {
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
+    if (intent === 'ambiguous') {
+      const intentDraftId = generateShortDraftId();
+      const intentDraft: TelegramExpenseDraft = {
+        id: intentDraftId,
+        draftKind: 'intent_resolution',
+        chatId: String(chatId),
+        fromUser,
+        rawInputType,
+        rawText: cleanedText || incomingText,
+        fecha: getCaracasTodayDate(),
+        tasaDolar: 928.55,
+        proveedor: 'Por definir',
+        metodoPago: 'pagomovil',
+        items: [],
+        estado: 'pendiente',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const sent = await sendServerTelegramMessage(
+        token,
+        chatId,
+        `🤔 <b>¿Qué deseas hacer con este mensaje?</b>\n\n«<i>${escapeTelegramHtml(cleanedText || incomingText)}</i>»`,
+        {
+          inline_keyboard: [
+            [
+              { text: '🧾 Registrar Gasto', callback_data: `ir:${intentDraftId}:exp` },
+              { text: '🎂 Registrar Pedido', callback_data: `ir:${intentDraftId}:sale` },
+            ],
+            [
+              { text: '💬 Responder Consulta', callback_data: `ir:${intentDraftId}:query` },
+              { text: '❌ Ignorar', callback_data: `ex:${intentDraftId}` },
+            ],
+          ],
+        }
+      );
+      intentDraft.messageId = sent.messageId;
+      await saveExpenseDraftToFirestore(intentDraft);
+      return null;
+    }
 
-  const intent = classifyTelegramMessageIntent(incomingText);
-  const cleanedText = incomingText
-    .replace(/^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv)\s*/i, '')
-    .trim();
-
-  if (intent === 'query') {
-    const statusSent = await sendServerTelegramMessage(
-      token,
-      chatId,
-      '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
-    );
-    await processQueryAndReplyOnTelegram({
-      token,
-      chatId,
-      question: cleanedText || incomingText,
-      statusMessageId: statusSent.messageId,
-    });
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
-
-  if (intent === 'expense') {
-    const statusSent = await sendServerTelegramMessage(
-      token,
-      chatId,
-      '🧾 <i>Extrayendo insumos del gasto y consultando tasa BCV USD...</i>'
-    );
-    await processExpenseInputAndSendPreview({
-      token,
+    // Intent === 'sale': Run existing cake order pipeline
+    return await registerSaleFromTelegramText({
+      orderText: cleanedText || incomingText,
+      updateId,
       chatId,
       fromUser,
-      rawInputType,
-      text: cleanedText || incomingText,
-      statusMessageId: statusSent.messageId,
-    });
-    await persistTelegramConfigToFirestore();
-    return null;
-  }
-
-  if (intent === 'ambiguous') {
-    const intentDraftId = generateShortDraftId();
-    const intentDraft: TelegramExpenseDraft = {
-      id: intentDraftId,
-      draftKind: 'intent_resolution',
-      chatId: String(chatId),
-      fromUser,
-      rawInputType,
-      rawText: cleanedText || incomingText,
-      fecha: getCaracasTodayDate(),
-      tasaDolar: 928.55,
-      proveedor: 'Por definir',
-      metodoPago: 'pagomovil',
-      items: [],
-      estado: 'pendiente',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    const sent = await sendServerTelegramMessage(
       token,
-      chatId,
-      `🤔 <b>¿Qué deseas hacer con este mensaje?</b>\n\n«<i>${escapeTelegramHtml(cleanedText || incomingText)}</i>»`,
-      {
-        inline_keyboard: [
-          [
-            { text: '🧾 Registrar Gasto', callback_data: `ir:${intentDraftId}:exp` },
-            { text: '🎂 Registrar Pedido', callback_data: `ir:${intentDraftId}:sale` },
-          ],
-          [
-            { text: '💬 Responder Consulta', callback_data: `ir:${intentDraftId}:query` },
-            { text: '❌ Ignorar', callback_data: `ex:${intentDraftId}` },
-          ],
-        ],
-      }
-    );
-    intentDraft.messageId = sent.messageId;
-    await saveExpenseDraftToFirestore(intentDraft);
+    });
+  } finally {
     await persistTelegramConfigToFirestore();
-    return null;
   }
-
-  // Intent === 'sale': Run existing cake order pipeline
-  return await registerSaleFromTelegramText({
-    orderText: cleanedText || incomingText,
-    updateId,
-    chatId,
-    fromUser,
-    token,
-  });
 }
 
 /**
@@ -1652,9 +1650,12 @@ async function syncWebhookOrStartPolling(): Promise<void> {
 }
 
 export async function ensureServerTelegramLoaded(): Promise<void> {
-  if (!hasLoadedFirestoreState || !state.botToken) {
+  const now = Date.now();
+  const isCacheStale = now - lastFirestoreLoadAt > 120_000;
+  if (!hasLoadedFirestoreState || !state.botToken || isCacheStale) {
     await loadStateFromFirestore();
     hasLoadedFirestoreState = true;
+    lastFirestoreLoadAt = now;
     if (isServerlessRuntime && state.isConnected && state.botToken && !state.webhookUrl) {
       const info = await fetchWebhookInfo(state.botToken.trim());
       if (info?.url && !isGatedPreviewUrl(info.url)) {
@@ -1670,6 +1671,7 @@ export async function ensureServerTelegramLoaded(): Promise<void> {
 export async function initServerTelegramEngine(): Promise<void> {
   await loadStateFromFirestore();
   hasLoadedFirestoreState = true;
+  lastFirestoreLoadAt = Date.now();
 
   if (!state.isConnected || !state.botToken) {
     state.mode = 'idle';
@@ -1708,15 +1710,18 @@ export async function updateServerTelegramConfig(payload: {
     state.sheetsAutoSync = payload.sheetsConfig.autoSync;
   }
 
+  let botConnectionChanged = false;
   if (payload.config) {
     const incomingToken = payload.config.botToken?.trim();
     const shouldAllowDisconnect = payload.explicitDisconnect === true;
 
     // Never allow a browser tab with empty localStorage to wipe an active server/Firestore bot token!
-    if (incomingToken) {
+    if (incomingToken && incomingToken !== state.botToken) {
       state.botToken = incomingToken;
+      botConnectionChanged = true;
     } else if (shouldAllowDisconnect && payload.config.botToken !== undefined) {
       state.botToken = '';
+      botConnectionChanged = true;
     }
 
     if (payload.config.botUsername !== undefined && (payload.config.botUsername || shouldAllowDisconnect)) {
@@ -1734,18 +1739,20 @@ export async function updateServerTelegramConfig(payload: {
       state.autoConfirmSale = payload.config.autoConfirmSale;
     }
     if (payload.config.isConnected !== undefined) {
-      if (payload.config.isConnected === true || shouldAllowDisconnect) {
+      if ((payload.config.isConnected === true || shouldAllowDisconnect) && state.isConnected !== payload.config.isConnected) {
         state.isConnected = payload.config.isConnected;
+        botConnectionChanged = true;
       }
     }
   }
 
   await persistTelegramConfigToFirestore();
+  lastFirestoreLoadAt = Date.now();
 
   if (!state.isConnected || !state.botToken) {
     stopServerPollingLoop();
     state.mode = 'idle';
-  } else {
+  } else if (botConnectionChanged || state.mode === 'idle') {
     await syncWebhookOrStartPolling();
   }
 

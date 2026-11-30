@@ -14,7 +14,7 @@ import {
   Receipt
 } from 'lucide-react';
 import { CostDistributionConfig, CustomerDebt, ProductCatalogItem, Sale, SummaryTotals } from '../types';
-import { formatBs, formatPercent, formatUSD, generateCSV } from '../utils/calculations';
+import { formatBs, formatPercent, formatUSD, generateCSV, getCaracasTodayDate } from '../utils/calculations';
 import { CakeSizeIcon } from './CakeSizeIcon';
 import { PendingDebtsSection } from './PendingDebtsSection';
 import { ReceiptModal } from './ReceiptModal';
@@ -91,10 +91,11 @@ export const SalesTable: React.FC<SalesTableProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `ventas_registro_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `ventas_registro_${getCaracasTodayDate()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const toggleSort = (field: typeof sortField) => {

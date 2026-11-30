@@ -303,7 +303,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             } ${
               cloudSyncStatus === 'quota-exhausted'
                 ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                : currentUser
+                : (currentUser || cloudSyncStatus === 'synced')
                   ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white border border-transparent'
             }`}
@@ -311,7 +311,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className={`p-1.5 rounded-lg shrink-0 relative ${
               cloudSyncStatus === 'quota-exhausted'
                 ? 'bg-amber-500/20 text-amber-400'
-                : currentUser
+                : (currentUser || cloudSyncStatus === 'synced')
                   ? 'bg-emerald-500/20 text-emerald-400'
                   : 'text-slate-400 group-hover:text-amber-400'
             }`}>
@@ -327,7 +327,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="text-xs font-medium truncate">
                     {cloudDetails.label}
                   </span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className={`w-1.5 h-1.5 rounded-full ${
+                    cloudSyncStatus === 'quota-exhausted'
+                      ? 'bg-amber-400'
+                      : (currentUser || cloudSyncStatus === 'synced')
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400/60'
+                  }`} />
                 </div>
                 <span className="text-[10px] text-slate-400 truncate">
                   {cloudDetails.sublabel}

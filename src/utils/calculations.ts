@@ -542,3 +542,22 @@ export function generateCSV(sales: Sale[], config: CostDistributionConfig): stri
 
   return content;
 }
+
+/**
+ * Returns today's YYYY-MM-DD date in Venezuela (America/Caracas, UTC-4),
+ * avoiding UTC day-rollover shifts after 8:00 PM local time.
+ */
+export function getCaracasTodayDate(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    const vetNow = new Date(Date.now() - 4 * 60 * 60 * 1000);
+    return vetNow.toISOString().slice(0, 10);
+  }
+}
+

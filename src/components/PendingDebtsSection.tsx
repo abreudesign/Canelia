@@ -23,7 +23,7 @@ import {
   X
 } from 'lucide-react';
 import { CustomerDebt, DebtCakeItem, DebtPayment, ProductCatalogItem, Sale } from '../types';
-import { formatBs, formatUSD } from '../utils/calculations';
+import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { loadDebtsFromStorage, saveDebtsToStorage, markDebtAsDeleted } from '../utils/storage';
 
 interface PendingDebtsSectionProps {
@@ -54,7 +54,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
   // Form State for Create/Edit
   const [formCliente, setFormCliente] = useState('');
   const [formTelefono, setFormTelefono] = useState('');
-  const [formFecha, setFormFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [formFecha, setFormFecha] = useState(() => getCaracasTodayDate());
   const [formNotas, setFormNotas] = useState('');
   const [formAbonoInicialUSD, setFormAbonoInicialUSD] = useState('');
   const [formTasaEuro, setFormTasaEuro] = useState<number>(tasaEuroActual || 865);
@@ -66,7 +66,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
   // Payment Modal State
   const [paymentAmountUSD, setPaymentAmountUSD] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('efectivo_usd');
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(() => getCaracasTodayDate());
   const [paymentNote, setPaymentNote] = useState('');
 
   // Persist to storage whenever debts change
@@ -163,7 +163,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     setEditingDebt(null);
     setFormCliente('');
     setFormTelefono('');
-    setFormFecha(new Date().toISOString().slice(0, 10));
+    setFormFecha(getCaracasTodayDate());
     setFormNotas('');
     setFormAbonoInicialUSD('');
     setFormTasaEuro(tasaEuroActual || 865);
@@ -272,7 +272,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     setDebtToPay(debt);
     setPaymentAmountUSD(debt.saldoPendienteUSD > 0 ? debt.saldoPendienteUSD.toString() : '');
     setPaymentMethod('efectivo_usd');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(getCaracasTodayDate());
     setPaymentNote('');
   };
 
@@ -334,7 +334,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
 
     const quickPayment: DebtPayment = {
       id: 'pay-' + Date.now(),
-      fecha: new Date().toISOString().slice(0, 10),
+      fecha: getCaracasTodayDate(),
       montoUSD: remainingUSD,
       montoBs: remainingBs,
       metodoPago: 'efectivo_usd',

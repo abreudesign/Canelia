@@ -21,7 +21,7 @@ import {
   Info
 } from 'lucide-react';
 import { CostDistributionConfig, ExpenseItem, Sale } from '../types';
-import { generateCSV } from '../utils/calculations';
+import { generateCSV, getCaracasTodayDate } from '../utils/calculations';
 import { SheetsSyncConfig } from '../utils/storage';
 import { 
   GOOGLE_APPS_SCRIPT_CODE, 
@@ -86,10 +86,11 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `canelia_ventas_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `canelia_ventas_${getCaracasTodayDate()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleTestConnection = async () => {

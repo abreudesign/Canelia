@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { toPng, toBlob } from 'html-to-image';
 import { Sale } from '../types';
-import { formatBs, formatUSD } from '../utils/calculations';
+import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { CANELIA_LOGO_DATA_URL } from '../utils/logoBase64';
 
 interface ReceiptModalProps {
@@ -50,7 +50,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const receiptNumber = `CAN-${rawIdNum.slice(-5).padStart(5, '0') || '00101'}`;
 
   // Format date and time
-  const saleDate = sale.fecha || new Date().toISOString().slice(0, 10);
+  const saleDate = sale.fecha || getCaracasTodayDate();
   const formattedDate = (() => {
     try {
       const [y, m, d] = saleDate.split('-');

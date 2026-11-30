@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
   CostDistributionConfig, 
   ExpenseItem, 
@@ -186,6 +186,29 @@ export default function App() {
   const [recentSaleToast, setRecentSaleToast] = useState<Sale | null>(null);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [telegramConfig, setTelegramConfig] = useState<TelegramBotConfig>(loadTelegramConfig);
+
+  const currentUserUidRef = useRef<string | undefined>(undefined);
+  currentUserUidRef.current = currentUser?.uid;
+  const lastTelegramSyncFingerprintRef = useRef<string>('');
+  const recentToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showRecentSaleToast = useCallback((sale: Sale) => {
+    setRecentSaleToast(sale);
+    if (recentToastTimerRef.current) {
+      clearTimeout(recentToastTimerRef.current);
+    }
+    recentToastTimerRef.current = setTimeout(() => {
+      setRecentSaleToast((prev) => (prev?.id === sale.id ? null : prev));
+    }, 10000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (recentToastTimerRef.current) {
+        clearTimeout(recentToastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Synchronize theme and ui style with documentElement and storage
   useEffect(() => {
@@ -764,6 +787,7 @@ export default function App() {
     let isCancelled = false;
     let stopClientPolling: (() => void) | null = null;
     let recentSyncTimer: ReturnType<typeof setInterval> | null = null;
+    let useBackendPollingSync = false;
 
     const handleIncomingSale = async (newSale: Sale) => {
       const deletedSaleIds = getDeletedSaleIds();
@@ -787,9 +811,13 @@ export default function App() {
       }
 
       try {
-        await saveSaleToCloud(newSale, currentUser?.uid);
+        await saveSaleToCloud(newSale, currentUserUidRef.current);
       } catch (e) {
-        console.error('Error saving telegram order to cloud:', e);
+        if (isQuotaExhaustedError(e)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving telegram order to cloud:', e);
+        }
       }
 
       // Celebratory confetti on receiving order
@@ -802,11 +830,11 @@ export default function App() {
         });
       } catch {}
 
-      setRecentSaleToast(newSale);
+      showRecentSaleToast(newSale);
     };
 
     const syncRecentFromBackend = async () => {
-      if (isCancelled) return;
+      if (isCancelled || !useBackendPollingSync) return;
       const serverSales = await fetchRecentServerSales();
       if (isCancelled || serverSales.length === 0) return;
 
@@ -818,12 +846,26 @@ export default function App() {
 
         const merged = [...newlyAdded, ...prev].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         saveSalesToStorage(merged);
-        setRecentSaleToast(newlyAdded[0]);
+        showRecentSaleToast(newlyAdded[0]);
         return merged;
       });
     };
 
+    const payloadFingerprint = JSON.stringify({
+      telegramConfig,
+      catalog,
+      config,
+      defaultTasa,
+      sheetsWebhookUrl: sheetsConfig.webhookUrl || '',
+      sheetsAutoSync: Boolean(sheetsConfig.autoSync),
+    });
+
     const setupTelegramSync = async () => {
+      if (lastTelegramSyncFingerprintRef.current === payloadFingerprint) {
+        return;
+      }
+      lastTelegramSyncFingerprintRef.current = payloadFingerprint;
+
       // Sync catalog/rates/config to backend WITHOUT wiping existing Firestore botToken when localStorage is empty
       const backendStatus = await syncTelegramConfigToBackend({
         config: telegramConfig,
@@ -855,6 +897,7 @@ export default function App() {
 
         // Backend server is actively polling or listening via Webhook!
         if (backendStatus.mode !== 'webhook') {
+          useBackendPollingSync = true;
           await syncRecentFromBackend();
           recentSyncTimer = setInterval(() => {
             if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -888,7 +931,7 @@ export default function App() {
     setupTelegramSync();
 
     const onWake = () => {
-      if (document.visibilityState === 'visible') {
+      if (useBackendPollingSync && document.visibilityState === 'visible') {
         syncRecentFromBackend();
       }
     };
@@ -902,7 +945,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onWake);
       window.removeEventListener('focus', onWake);
     };
-  }, [telegramConfig, catalog, defaultTasa, currentUser, config, sheetsConfig]);
+  }, [telegramConfig, catalog, defaultTasa, config, sheetsConfig, showRecentSaleToast]);
 
   // Save to storage whenever sales change
   const updateSales = (newSales: Sale[]) => {
@@ -957,7 +1000,9 @@ export default function App() {
   useEffect(() => {
     setRecipes((prev) => {
       const updated = recalculateAllRecipes(prev, expenses, defaultTasa || tasaDolarActual);
-      saveRecipesToStorage(updated);
+      if (updated !== prev) {
+        saveRecipesToStorage(updated);
+      }
       return updated;
     });
   }, [expenses, tasaDolarActual, defaultTasa]);
@@ -1026,7 +1071,11 @@ export default function App() {
       saveRecipesToStorage(result.updatedRecipes);
 
       bulkUploadRecipesToCloud(result.updatedRecipes, currentUser?.uid).catch((err) => {
-        console.error('Error syncing updated recipes to cloud:', err);
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error syncing updated recipes to cloud:', err);
+        }
       });
 
       fireConfetti({
@@ -1223,10 +1272,7 @@ export default function App() {
     }
 
     // Set recent sale toast shortcut so user can immediately view/send the receipt
-    setRecentSaleToast(savedSale);
-    setTimeout(() => {
-      setRecentSaleToast((prev) => (prev?.id === savedSale.id ? null : prev));
-    }, 10000);
+    showRecentSaleToast(savedSale);
 
     // Persist to Firebase Cloud Firestore
     saveSaleToCloud(savedSale, currentUser?.uid).catch((err) => {
@@ -1315,7 +1361,13 @@ export default function App() {
     });
     updateSales(updated);
 
-    saveCostConfigToCloud(newConfig).catch(console.error);
+    saveCostConfigToCloud(newConfig).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error saving cost config to cloud:', err);
+      }
+    });
   };
 
   const handleSaveCatalog = (newCatalog: ProductCatalogItem[]) => {
@@ -1327,8 +1379,20 @@ export default function App() {
     const reconciled = sales.map((s) => reconcileSaleWithCatalog(s, newCatalog, config));
     updateSales(reconciled);
 
-    bulkUploadCatalogToCloud(newCatalog, currentUser?.uid).catch(console.error);
-    bulkUploadSalesToCloud(reconciled, currentUser?.uid).catch(console.error);
+    bulkUploadCatalogToCloud(newCatalog, currentUser?.uid).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error uploading catalog to cloud:', err);
+      }
+    });
+    bulkUploadSalesToCloud(reconciled, currentUser?.uid).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error uploading reconciled sales to cloud:', err);
+      }
+    });
   };
 
   const handleImportSales = (importedSales: Sale[]) => {
@@ -1339,7 +1403,13 @@ export default function App() {
     updateSales(merged);
 
     if (toAdd.length > 0) {
-      bulkUploadSalesToCloud(toAdd, currentUser?.uid).catch(console.error);
+      bulkUploadSalesToCloud(toAdd, currentUser?.uid).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error uploading imported sales to cloud:', err);
+        }
+      });
     }
   };
 
@@ -1656,9 +1726,13 @@ export default function App() {
               try {
                 await saveSaleToCloud(newSale, currentUser?.uid);
               } catch (e) {
-                console.error('Error saving telegram order to cloud:', e);
+                if (isQuotaExhaustedError(e)) {
+                  setCloudSyncStatus('quota-exhausted');
+                } else {
+                  console.error('Error saving telegram order to cloud:', e);
+                }
               }
-              setRecentSaleToast(newSale);
+              showRecentSaleToast(newSale);
             }}
           />
         )}

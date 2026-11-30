@@ -25,7 +25,7 @@ import {
   Percent
 } from 'lucide-react';
 import { ExternalInvestment, InvestmentExpenseItem } from '../types';
-import { formatBs, formatUSD, formatPercent } from '../utils/calculations';
+import { formatBs, formatUSD, formatPercent, getCaracasTodayDate } from '../utils/calculations';
 
 interface ExternalInvestmentsViewProps {
   investments: ExternalInvestment[];
@@ -187,10 +187,11 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `canelia_inversiones_externas_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `canelia_inversiones_externas_${getCaracasTodayDate()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // Helper format based on currencyMode
@@ -967,7 +968,7 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
   onSave,
 }) => {
   const [inversionista, setInversionista] = useState(initialData?.inversionista || 'Hermano (Socio Inversionista)');
-  const [fecha, setFecha] = useState(initialData?.fecha || new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(initialData?.fecha || getCaracasTodayDate());
   const [tasaCambio, setTasaCambio] = useState<number>(initialData?.tasaCambio || tasaDolarActual || 805);
   const [montoUSD, setMontoUSD] = useState<number | string>(initialData?.montoUSD || '');
   const [montoBs, setMontoBs] = useState<number | string>(initialData?.montoBs || '');
@@ -975,9 +976,11 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
   const [destino, setDestino] = useState(initialData?.destino || 'Equipamiento de repostería y fondo de materia prima');
   const [descripcion, setDescripcion] = useState(initialData?.descripcion || '');
   const [notas, setNotas] = useState(initialData?.notas || '');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Keep currency conversion in sync
   const handleUSDChange = (valStr: string) => {
+    setFormError(null);
     setMontoUSD(valStr);
     const parsed = parseFloat(valStr);
     if (!isNaN(parsed) && parsed >= 0 && tasaCambio > 0) {
@@ -988,6 +991,7 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
   };
 
   const handleBsChange = (valStr: string) => {
+    setFormError(null);
     setMontoBs(valStr);
     const parsed = parseFloat(valStr);
     if (!isNaN(parsed) && parsed >= 0 && tasaCambio > 0) {
@@ -1012,9 +1016,10 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
     const finalBs = parseFloat(String(montoBs)) || 0;
 
     if (finalUSD <= 0) {
-      alert('Por favor introduce un monto de inversión válido mayor a 0');
+      setFormError('Por favor introduce un monto de inversión válido mayor a 0.');
       return;
     }
+    setFormError(null);
 
     const existingGastos = initialData?.gastos || [];
     const totalGastadoUSD = existingGastos.reduce((sum, g) => sum + g.montoUSD, 0);
@@ -1079,6 +1084,12 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Inversionista + Shortcuts */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
@@ -1290,7 +1301,7 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
   onClose,
   onSaveExpense,
 }) => {
-  const [fecha, setFecha] = useState(initialExpense?.fecha || new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(initialExpense?.fecha || getCaracasTodayDate());
   const [concepto, setConcepto] = useState(initialExpense?.concepto || '');
   const [categoria, setCategoria] = useState<any>(initialExpense?.categoria || 'equipamiento');
   const [tasaCambio, setTasaCambio] = useState<number>(initialExpense?.tasaCambio || investment.tasaCambio || tasaDolarActual || 805);
@@ -1299,9 +1310,11 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
   const [proveedor, setProveedor] = useState(initialExpense?.proveedor || '');
   const [comprobante, setComprobante] = useState(initialExpense?.comprobante || '');
   const [notas, setNotas] = useState(initialExpense?.notas || '');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Conversions
   const handleUSDChange = (valStr: string) => {
+    setFormError(null);
     setMontoUSD(valStr);
     const parsed = parseFloat(valStr);
     if (!isNaN(parsed) && parsed >= 0 && tasaCambio > 0) {
@@ -1312,6 +1325,7 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
   };
 
   const handleBsChange = (valStr: string) => {
+    setFormError(null);
     setMontoBs(valStr);
     const parsed = parseFloat(valStr);
     if (!isNaN(parsed) && parsed >= 0 && tasaCambio > 0) {
@@ -1327,14 +1341,15 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
     const finalBs = parseFloat(String(montoBs)) || 0;
 
     if (!concepto.trim()) {
-      alert('Por favor indica en qué se gastó el dinero');
+      setFormError('Por favor indica en qué se gastó el dinero.');
       return;
     }
 
     if (finalUSD <= 0) {
-      alert('Por favor introduce un monto de gasto válido mayor a 0');
+      setFormError('Por favor introduce un monto de gasto válido mayor a 0.');
       return;
     }
+    setFormError(null);
 
     const savedExpense: InvestmentExpenseItem = {
       id: initialExpense?.id || `inv-exp-${Date.now()}`,
@@ -1387,6 +1402,12 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
 
         {/* Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Concepto / En qué se gastó */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">

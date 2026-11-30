@@ -617,6 +617,45 @@ export function recalculateRecipeCosts(
     tasaCambio: effectiveTasa,
   });
 
+  const hasAnyIngredientChange =
+    updatedIngredients.length !== recipe.ingredientes.length ||
+    updatedIngredients.some((nextIng, idx) => {
+      const prevIng = recipe.ingredientes[idx];
+      if (!prevIng) return true;
+      return (
+        nextIng.matchedExpenseId !== prevIng.matchedExpenseId ||
+        nextIng.cantidadCompraReferencia !== prevIng.cantidadCompraReferencia ||
+        nextIng.unidadCompraReferencia !== prevIng.unidadCompraReferencia ||
+        nextIng.costoCompraUSD !== prevIng.costoCompraUSD ||
+        nextIng.costoUnitarioBaseUSD !== prevIng.costoUnitarioBaseUSD ||
+        nextIng.costoTotalUSD !== prevIng.costoTotalUSD ||
+        nextIng.costoTotalBs !== prevIng.costoTotalBs ||
+        nextIng.origenPrecio !== prevIng.origenPrecio ||
+        nextIng.insumoGastoDetalle !== prevIng.insumoGastoDetalle
+      );
+    });
+
+  const hasSummaryChange =
+    recipe.tasaCambioAplicada !== effectiveTasa ||
+    recipe.subtotalMateriaPrimaUSD !== summary.subtotalMateriaPrimaUSD ||
+    recipe.costoEmpaqueUSD !== summary.costoEmpaqueUSD ||
+    recipe.costoReabastecimientoUSD !== summary.costoReabastecimientoUSD ||
+    recipe.reabastecimientoPorcentaje !== summary.reabastecimientoPorcentaje ||
+    recipe.serviciosPorcentaje !== summary.serviciosPorcentaje ||
+    recipe.costoServiciosUSD !== summary.costoServiciosUSD ||
+    recipe.manoObraUSD !== summary.manoObraUSD ||
+    recipe.manoObraPorcentaje !== summary.manoObraPorcentaje ||
+    recipe.costoTotalProduccionUSD !== summary.costoTotalProduccionUSD ||
+    recipe.costoTotalProduccionBs !== summary.costoTotalProduccionBs ||
+    recipe.costoPorPorcionUSD !== summary.costoPorPorcionUSD ||
+    recipe.costoPorPorcionBs !== summary.costoPorPorcionBs ||
+    recipe.margenGananciaPorcentaje !== summary.margenGananciaPorcentaje ||
+    recipe.gananciaEstimadaUSD !== summary.gananciaEstimadaUSD;
+
+  if (!hasAnyIngredientChange && !hasSummaryChange) {
+    return recipe;
+  }
+
   return {
     ...recipe,
     tasaCambioAplicada: effectiveTasa,
@@ -647,7 +686,15 @@ export function recalculateAllRecipes(
   expenses: ExpenseItem[],
   tasaCambio: number = 865
 ): Recipe[] {
-  return recipes.map((r) => recalculateRecipeCosts(r, expenses, tasaCambio));
+  let anyChanged = false;
+  const next = recipes.map((r) => {
+    const recalculated = recalculateRecipeCosts(r, expenses, tasaCambio);
+    if (recalculated !== r) {
+      anyChanged = true;
+    }
+    return recalculated;
+  });
+  return anyChanged ? next : recipes;
 }
 
 /**

@@ -36,10 +36,15 @@ export function mountApiRoutes(app: Express): void {
   app.post('/api/telegram/transcribe-voice', async (req, res) => {
     try {
       const { token, fileId } = req.body || {};
-      if (!token || !fileId) {
+      if (typeof token !== 'string' || typeof fileId !== 'string' || !token.trim() || !fileId.trim()) {
         return res.status(400).json({ ok: false, error: 'Faltan parámetros token o fileId' });
       }
-      const transcript = await transcribeTelegramVoiceFile(token, fileId);
+      const cleanToken = token.trim();
+      const cleanFileId = fileId.trim();
+      if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(cleanToken) || !/^[A-Za-z0-9_-]{8,200}$/.test(cleanFileId)) {
+        return res.status(400).json({ ok: false, error: 'Formato inválido de token o fileId' });
+      }
+      const transcript = await transcribeTelegramVoiceFile(cleanToken, cleanFileId);
       return res.json({ ok: true, transcript });
     } catch (err: any) {
       console.error('Error in /api/telegram/transcribe-voice:', err);
@@ -52,8 +57,10 @@ export function mountApiRoutes(app: Express): void {
    */
   app.post('/api/telegram/webhook', async (req, res) => {
     try {
-      await ensureServerTelegramLoaded();
-      await handleTelegramWebhookUpdate(req.body);
+      if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+        await ensureServerTelegramLoaded();
+        await handleTelegramWebhookUpdate(req.body);
+      }
     } catch (err) {
       console.error('Error handling Telegram webhook update:', err);
     }
@@ -151,9 +158,15 @@ export function mountApiRoutes(app: Express): void {
   app.post('/api/transcribe', async (req, res) => {
     try {
       const { base64Audio, mimeType } = req.body || {};
-      if (!base64Audio) {
+      if (typeof base64Audio !== 'string' || !base64Audio.trim()) {
         return res.status(400).json({ ok: false, error: 'base64Audio es requerido' });
       }
+      if (base64Audio.length > 20 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Archivo de audio demasiado grande' });
+      }
+      const safeMimeType = typeof mimeType === 'string' && /^audio\/[a-zA-Z0-9.+-]+$/.test(mimeType)
+        ? mimeType
+        : 'audio/ogg';
 
       const extractTranscript = (resp: any): string => {
         const partsText: string[] = [];
@@ -188,7 +201,7 @@ export function mountApiRoutes(app: Express): void {
             parts: [
               {
                 inlineData: {
-                  mimeType: mimeType || 'audio/ogg',
+                  mimeType: safeMimeType,
                   data: base64Audio,
                 },
               },
@@ -212,7 +225,7 @@ export function mountApiRoutes(app: Express): void {
               parts: [
                 {
                   inlineData: {
-                    mimeType: mimeType || 'audio/ogg',
+                    mimeType: safeMimeType,
                     data: base64Audio,
                   },
                 },

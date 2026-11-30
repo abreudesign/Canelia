@@ -1,6 +1,6 @@
 import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail } from '../types.js';
 import { DEFAULT_COST_CONFIG } from '../data/initialData.js';
-import { reconcileSaleWithCatalog } from './calculations.js';
+import { getCaracasTodayDate, reconcileSaleWithCatalog } from './calculations.js';
 
 export interface ParsedVoiceSale {
   cliente: string;
@@ -693,7 +693,7 @@ export function voiceOrderToDraftSale(
   globalConfig: CostDistributionConfig = DEFAULT_COST_CONFIG,
   fallbackCliente?: string
 ): Sale {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getCaracasTodayDate();
   const totalQty = parsed.items.reduce((acc, it) => acc + (it.cantidad || 1), 0);
   
   // Use the calculated exchange rate if both amounts were dictated, or fallback to defaultTasa

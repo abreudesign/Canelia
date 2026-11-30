@@ -58,14 +58,25 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   const [showHud, setShowHud] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startListeningRef = useRef<() => void>(() => {});
 
-  // Initialize Speech Recognition on mount
+  // Initialize Speech Recognition on mount and clean up timers/listeners on unmount
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setIsSupported(false);
     }
+    return () => {
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+      }
+    };
   }, []);
 
   // Lock body scroll when voice HUD is open
@@ -81,7 +92,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   // Global trigger listener: allows Header, SalesTable, or Sidebar to trigger voice mode
   useEffect(() => {
     const handleTrigger = () => {
-      startListening();
+      startListeningRef.current();
     };
     window.addEventListener('open-voice-order', handleTrigger);
     return () => {
@@ -188,6 +199,8 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
       setShowHud(true);
     }
   };
+
+  startListeningRef.current = startListening;
 
   // Stop listening manually
   const stopListening = () => {

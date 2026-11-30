@@ -53,7 +53,7 @@ import {
   SummaryTotals, 
   Supplier 
 } from '../types';
-import { formatBs, formatPercent, formatUSD, MONTH_NAMES_ES } from '../utils/calculations';
+import { formatBs, formatPercent, formatUSD, getCaracasTodayDate, MONTH_NAMES_ES } from '../utils/calculations';
 import { calculateMonthCashFlow, getPreviousMonth } from '../utils/cashFlowEngine';
 import { fetchCurrentDolarVzlaRate } from '../utils/dolarVzlaApi';
 import { 
@@ -704,7 +704,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           onNewExpenseForSupplier={(sup) => {
             setEditingExpense({
               id: '',
-              fecha: new Date().toISOString().slice(0, 10),
+              fecha: getCaracasTodayDate(),
               tipo: 'reabastecimiento',
               nombre: '',
               categoriaInsumo: 'ingredientes',
@@ -1493,7 +1493,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
 }) => {
   const isEditing = Boolean(initialExpense && initialExpense.id);
 
-  const [fecha, setFecha] = useState(initialExpense?.fecha || new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(initialExpense?.fecha || getCaracasTodayDate());
   const [tipo, setTipo] = useState<ExpenseType>(initialExpense?.tipo || 'reabastecimiento');
   const [nombre, setNombre] = useState(initialExpense?.nombre || '');
   const [categoriaInsumo, setCategoriaInsumo] = useState<ExpenseCategory>(initialExpense?.categoriaInsumo || 'ingredientes');

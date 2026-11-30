@@ -33,7 +33,8 @@ import {
   computeSaleDistributionWithItems, 
   formatBs, 
   formatPercent, 
-  formatUSD 
+  formatUSD,
+  getCaracasTodayDate
 } from '../utils/calculations';
 import { fetchDolarVzlaRateForDate } from '../utils/dolarVzlaApi';
 import { CakeSizeIcon } from './CakeSizeIcon';
@@ -73,7 +74,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   catalog,
   defaultTasa = 865,
 }) => {
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [fecha, setFecha] = useState(getCaracasTodayDate);
   const [items, setItems] = useState<OrderItemState[]>([]);
   const [customProductSummaryName, setCustomProductSummaryName] = useState<string>('');
   const [isNameManuallyEdited, setIsNameManuallyEdited] = useState(false);
@@ -119,7 +120,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
         setTasaCambio(cleanRate);
         setTasaInput(cleanRate);
         setTasaApiSuccess(true);
-        const isToday = targetDate === new Date().toISOString().slice(0, 10);
+        const isToday = targetDate === getCaracasTodayDate();
         setTasaApiInfo(
           `Euro BCV (${isToday ? 'Hoy' : targetDate}): ${cleanRate.toLocaleString('es-VE')} Bs.`
         );
@@ -226,7 +227,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
       setMontoDigitalBs(initialSale.montoDigitalBs !== undefined ? initialSale.montoDigitalBs : '');
       setNotasPago(initialSale.notasPago || '');
     } else if (isOpen) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getCaracasTodayDate();
       setFecha(today);
       setCliente('');
       setTelefonoCliente('');

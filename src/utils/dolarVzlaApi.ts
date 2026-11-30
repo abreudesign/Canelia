@@ -3,6 +3,8 @@
  * API endpoints provided by rates.dolarvzla.com with CORS enabled.
  */
 
+import { getCaracasTodayDate } from './calculations';
+
 export interface ExchangeRateResult {
   date: string;
   eur: number;
@@ -26,11 +28,11 @@ function parseDateParts(dateStr: string) {
     const day = parseInt(parts[2], 10);
     return { year, month, day };
   }
-  const now = new Date();
+  const [y, m, d] = getCaracasTodayDate().split('-').map((n) => parseInt(n, 10));
   return {
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
-    day: now.getDate()
+    year: y || new Date().getFullYear(),
+    month: m || new Date().getMonth() + 1,
+    day: d || new Date().getDate(),
   };
 }
 
@@ -38,7 +40,8 @@ function parseDateParts(dateStr: string) {
  * Fetch current live BCV rates (Euro & USD) from dolarvzla.com
  */
 export async function fetchCurrentDolarVzlaRate(): Promise<ExchangeRateResult | null> {
-  const cacheKey = `current_${new Date().toISOString().slice(0, 10)}`;
+  const todayCaracas = getCaracasTodayDate();
+  const cacheKey = `current_${todayCaracas}`;
   if (rateCache[cacheKey]) {
     return rateCache[cacheKey];
   }
@@ -57,7 +60,7 @@ export async function fetchCurrentDolarVzlaRate(): Promise<ExchangeRateResult | 
     // Extract Euro rate from possible JSON structures
     let eurRate = 0;
     let usdRate = 0;
-    let dateStr = new Date().toISOString().slice(0, 10);
+    let dateStr = todayCaracas;
 
     if (data?.current?.eur) {
       eurRate = Number(data.current.eur);
@@ -93,7 +96,7 @@ export async function fetchCurrentDolarVzlaRate(): Promise<ExchangeRateResult | 
 
   // Check LocalStorage fallback
   try {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getCaracasTodayDate();
     const cached = localStorage.getItem(`rate_dolarvzla_${today}`);
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -131,7 +134,7 @@ export async function fetchDolarVzlaRateForDate(dateStr: string): Promise<Exchan
   }
 
   const { year, month, day } = parseDateParts(dateStr);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getCaracasTodayDate();
 
   // If the date is today, try current.json first
   if (dateStr === todayStr) {
