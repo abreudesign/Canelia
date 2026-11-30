@@ -1,4 +1,4 @@
-import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail, SummaryTotals } from '../types';
+import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail, SummaryTotals } from '../types.js';
 
 export function formatBs(amount: number): string {
   if (isNaN(amount) || amount === null || amount === undefined) return '0.00 Bs.';

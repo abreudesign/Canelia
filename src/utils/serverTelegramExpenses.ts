@@ -7,14 +7,14 @@ import {
   Supplier,
   TelegramExpenseDraft,
   TelegramExpenseDraftItem,
-} from '../types';
+} from '../types.js';
 import {
   analyzeExpenseUnitCost,
   calculateIngredientCost,
   computeRecipeEscandalloSummary,
   detectRecipeIngredientForExpense,
   normalizeText,
-} from './recipeCostEngine';
+} from './recipeCostEngine.js';
 
 export interface GeminiExtractedExpenseLine {
   nombre: string;

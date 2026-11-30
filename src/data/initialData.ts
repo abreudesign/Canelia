@@ -1,4 +1,4 @@
-import { CostDistributionConfig, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale } from '../types';
+import { CostDistributionConfig, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale } from '../types.js';
 
 export const DEFAULT_COST_CONFIG: CostDistributionConfig = {
   reabastecimiento: 0.453, // 45.3%
@@ -456,7 +456,7 @@ export const INITIAL_SALES: Sale[] = [
   },
 ];
 
-export const INITIAL_SUPPLIERS: import('../types').Supplier[] = [
+export const INITIAL_SUPPLIERS: import('../types.js').Supplier[] = [
   {
     id: 'supp-1',
     nombre: 'Distribuidora La Repostera C.A.',
@@ -486,7 +486,7 @@ export const INITIAL_SUPPLIERS: import('../types').Supplier[] = [
   }
 ];
 
-export const INITIAL_EXPENSES: import('../types').ExpenseItem[] = [
+export const INITIAL_EXPENSES: import('../types.js').ExpenseItem[] = [
   {
     id: 'exp-1',
     fecha: '2026-08-05',

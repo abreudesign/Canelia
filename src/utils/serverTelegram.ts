@@ -21,17 +21,17 @@ import {
   Sale,
   Supplier,
   TelegramExpenseDraft,
-} from '../types';
+} from '../types.js';
 import {
   DEFAULT_CATALOG,
   DEFAULT_COST_CONFIG,
   INITIAL_EXPENSES,
   INITIAL_RECIPES,
   INITIAL_SUPPLIERS,
-} from '../data/initialData';
-import { parseVoiceOrder, voiceOrderToDraftSale } from './voiceParser';
-import { formatTelegramConfirmation } from './telegramFormatting';
-import { getAllUniqueRecipeIngredients, POPULAR_BAKERY_INGREDIENTS } from './recipeCostEngine';
+} from '../data/initialData.js';
+import { parseVoiceOrder, voiceOrderToDraftSale } from './voiceParser.js';
+import { formatTelegramConfirmation } from './telegramFormatting.js';
+import { getAllUniqueRecipeIngredients, POPULAR_BAKERY_INGREDIENTS } from './recipeCostEngine.js';
 import {
   applyConfirmedExpensesToRecipes,
   buildConciseExpenseSummaryNote,
@@ -50,8 +50,8 @@ import {
   selectExpenseDraftBakeryOnly,
   TelegramInlineKeyboardMarkup,
   toggleExpenseDraftItem,
-} from './serverTelegramExpenses';
-import { answerTelegramQueryWithGemini } from './serverTelegramAdvisor';
+} from './serverTelegramExpenses.js';
+import { answerTelegramQueryWithGemini } from './serverTelegramAdvisor.js';
 
 export interface ServerTelegramState {
   botToken: string;

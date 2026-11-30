@@ -1,6 +1,6 @@
-import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail } from '../types';
-import { DEFAULT_COST_CONFIG } from '../data/initialData';
-import { reconcileSaleWithCatalog } from './calculations';
+import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail } from '../types.js';
+import { DEFAULT_COST_CONFIG } from '../data/initialData.js';
+import { reconcileSaleWithCatalog } from './calculations.js';
 
 export interface ParsedVoiceSale {
   cliente: string;

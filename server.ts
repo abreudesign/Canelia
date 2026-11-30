@@ -3,8 +3,8 @@ import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
-import { initServerTelegramEngine } from './src/utils/serverTelegram';
-import { mountApiRoutes } from './src/server/apiApp';
+import { initServerTelegramEngine } from './src/utils/serverTelegram.js';
+import { mountApiRoutes } from './src/server/apiApp.js';
 
 dotenv.config();
 

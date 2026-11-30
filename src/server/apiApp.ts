@@ -10,7 +10,7 @@ import {
   enableTelegramWebhookOnServer,
   disableTelegramWebhookOnServer,
   getRecentServerProcessedSales,
-} from '../utils/serverTelegram';
+} from '../utils/serverTelegram.js';
 
 const getAI = () => {
   return new GoogleGenAI({

@@ -1,12 +1,12 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { ExpenseItem, ProductCatalogItem, Recipe, Sale } from '../types';
+import { ExpenseItem, ProductCatalogItem, Recipe, Sale } from '../types.js';
 import {
   analyzeExpenseUnitCost,
   computeCakePortionProjections,
   computePriceScenarioProjections,
   recalculateAllRecipes,
-} from './recipeCostEngine';
-import { getCaracasTodayDate } from './serverTelegramExpenses';
+} from './recipeCostEngine.js';
+import { getCaracasTodayDate } from './serverTelegramExpenses.js';
 
 interface AdvisorTurn {
   role: 'user' | 'assistant';

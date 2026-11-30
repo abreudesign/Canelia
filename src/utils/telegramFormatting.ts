@@ -1,4 +1,4 @@
-import { Sale } from '../types';
+import { Sale } from '../types.js';
 
 /**
  * Builds a friendly receipt confirmation in HTML for Telegram

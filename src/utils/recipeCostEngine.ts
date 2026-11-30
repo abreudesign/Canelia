@@ -1,4 +1,4 @@
-import { CakePortionConfig, ConsumptionUnit, ExpenseItem, MoldKey, MoldProjectionConfig, PriceScenarioConfig, Recipe, RecipeIngredient } from '../types';
+import { CakePortionConfig, ConsumptionUnit, ExpenseItem, MoldKey, MoldProjectionConfig, PriceScenarioConfig, Recipe, RecipeIngredient } from '../types.js';
 
 /**
  * Normalizes text for reliable matching (removes accents, lowercase, removes symbols)
