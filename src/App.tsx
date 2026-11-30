@@ -854,12 +854,14 @@ export default function App() {
         }
 
         // Backend server is actively polling or listening via Webhook!
-        await syncRecentFromBackend();
-        recentSyncTimer = setInterval(() => {
-          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-            syncRecentFromBackend();
-          }
-        }, 6000);
+        if (backendStatus.mode !== 'webhook') {
+          await syncRecentFromBackend();
+          recentSyncTimer = setInterval(() => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+              syncRecentFromBackend();
+            }
+          }, 6000);
+        }
         return;
       }
 
