@@ -306,19 +306,58 @@ ${JSON.stringify(snapshot)}
 Pregunta actual de la usuaria en Telegram:
 "${question.trim()}"`;
 
-  const ai = getAI();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
+  const isTransientGeminiError = (err: any): boolean => {
+    const msg = String(err?.message || err || '').toLowerCase();
+    return (
+      msg.includes('503') ||
+      msg.includes('429') ||
+      msg.includes('500') ||
+      msg.includes('unavailable') ||
+      msg.includes('high demand') ||
+      msg.includes('overloaded') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('fetch failed')
+    );
+  };
 
-  const rawAnswer = (response.text || '').trim();
+  const ai = getAI();
+  let response: any;
+  let lastErr: any;
+
+  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', useThinking: false, delayMs: 400 },
+    { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 900 },
+  ];
+
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, attempt.delayMs));
+    }
+    try {
+      response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          ...(attempt.useThinking
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      });
+      if ((response?.text || '').trim()) break;
+    } catch (err: any) {
+      lastErr = err;
+      console.warn(`[Telegram Advisor] Model ${attempt.model} failed:`, err?.message || err);
+      if (!isTransientGeminiError(err)) {
+        break;
+      }
+    }
+  }
+
+  const rawAnswer = (response?.text || '').trim();
   if (!rawAnswer) {
-    throw new Error('No se obtuvo respuesta del asistente.');
+    throw lastErr || new Error('No se obtuvo respuesta del asistente.');
   }
 
   const sanitized = sanitizeTelegramHtmlResponse(rawAnswer);

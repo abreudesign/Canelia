@@ -454,47 +454,72 @@ Reglas estrictas:
   parts.push({ text: promptLines.join('\n') });
 
   const ai = getAI();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts },
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          proveedor: { type: Type.STRING, description: 'Nombre del comercio o proveedor, o "Sin proveedor".' },
-          fecha: { type: Type.STRING, description: 'Fecha de compra en formato YYYY-MM-DD.' },
-          metodoPago: { type: Type.STRING, description: 'pagomovil | efectivo_bs | punto | efectivo_usd | transferencia' },
-          monedaFactura: { type: Type.STRING, description: 'Bs o USD' },
-          totalFactura: { type: Type.NUMBER, description: 'Total impreso o mencionado en la compra.' },
-          notasGenerales: { type: Type.STRING, description: 'Vacío salvo observación muy breve e indispensable.' },
+  const expenseSchemaConfig = {
+    systemInstruction,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        proveedor: { type: Type.STRING, description: 'Nombre del comercio o proveedor, o "Sin proveedor".' },
+        fecha: { type: Type.STRING, description: 'Fecha de compra en formato YYYY-MM-DD.' },
+        metodoPago: { type: Type.STRING, description: 'pagomovil | efectivo_bs | punto | efectivo_usd | transferencia' },
+        monedaFactura: { type: Type.STRING, description: 'Bs o USD' },
+        totalFactura: { type: Type.NUMBER, description: 'Total impreso o mencionado en la compra.' },
+        notasGenerales: { type: Type.STRING, description: 'Vacío salvo observación muy breve e indispensable.' },
+        items: {
+          type: Type.ARRAY,
           items: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                nombre: { type: Type.STRING, description: 'Nombre corto y limpio del producto (ej. Harina Mary Todo Uso).' },
-                cantidad: { type: Type.NUMBER, description: 'Cantidad comprada (ej. 1, 2, 30).' },
-                unidad: { type: Type.STRING, description: 'kg | g | litros | ml | unidades | paquete | carton30 | bulto | pieza' },
-                pesoOContenido: { type: Type.STRING, description: 'Presentación o peso por unidad, ej: 900 g, 1 L, cartón (30 unidades).' },
-                monto: { type: Type.NUMBER, description: 'Monto total pagado por este renglón.' },
-                moneda: { type: Type.STRING, description: 'Bs o USD' },
-                categoriaInsumo: { type: Type.STRING, description: 'ingredientes | empaques | decoracion | equipamiento | servicios | otro' },
-                tipo: { type: Type.STRING, description: 'reabastecimiento | inversion | operativo' },
-                esReposteriaSugerido: { type: Type.BOOLEAN, description: 'true si es insumo o artículo de repostería, false si es compra personal.' },
-                ingredienteSugerido: { type: Type.STRING, description: 'Ingrediente del recetario más cercano si aplica, o vacío.' },
-                requiereVerificarPeso: { type: Type.BOOLEAN, description: 'true si falta confirmar el peso/volumen neto del empaque.' },
-                notaItem: { type: Type.STRING, description: 'Detalle breve del renglón.' },
-              },
-              required: ['nombre', 'cantidad', 'unidad', 'monto', 'moneda', 'categoriaInsumo', 'tipo', 'esReposteriaSugerido'],
+            type: Type.OBJECT,
+            properties: {
+              nombre: { type: Type.STRING, description: 'Nombre corto y limpio del producto (ej. Harina Mary Todo Uso).' },
+              cantidad: { type: Type.NUMBER, description: 'Cantidad comprada (ej. 1, 2, 30).' },
+              unidad: { type: Type.STRING, description: 'kg | g | litros | ml | unidades | paquete | carton30 | bulto | pieza' },
+              pesoOContenido: { type: Type.STRING, description: 'Presentación o peso por unidad, ej: 900 g, 1 L, cartón (30 unidades).' },
+              monto: { type: Type.NUMBER, description: 'Monto total pagado por este renglón.' },
+              moneda: { type: Type.STRING, description: 'Bs o USD' },
+              categoriaInsumo: { type: Type.STRING, description: 'ingredientes | empaques | decoracion | equipamiento | servicios | otro' },
+              tipo: { type: Type.STRING, description: 'reabastecimiento | inversion | operativo' },
+              esReposteriaSugerido: { type: Type.BOOLEAN, description: 'true si es insumo o artículo de repostería, false si es compra personal.' },
+              ingredienteSugerido: { type: Type.STRING, description: 'Ingrediente del recetario más cercano si aplica, o vacío.' },
+              requiereVerificarPeso: { type: Type.BOOLEAN, description: 'true si falta confirmar el peso/volumen neto del empaque.' },
+              notaItem: { type: Type.STRING, description: 'Detalle breve del renglón.' },
             },
+            required: ['nombre', 'cantidad', 'unidad', 'monto', 'moneda', 'categoriaInsumo', 'tipo', 'esReposteriaSugerido'],
           },
         },
-        required: ['proveedor', 'fecha', 'metodoPago', 'monedaFactura', 'items'],
       },
+      required: ['proveedor', 'fecha', 'metodoPago', 'monedaFactura', 'items'],
     },
-  });
+  };
+
+  let response: any;
+  let lastErr: any;
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+  for (let i = 0; i < modelsToTry.length; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 500 * i));
+    try {
+      response = await ai.models.generateContent({
+        model: modelsToTry[i],
+        contents: { parts },
+        config: expenseSchemaConfig,
+      });
+      if (response?.text) break;
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.message || err || '').toLowerCase();
+      const transient =
+        msg.includes('503') ||
+        msg.includes('429') ||
+        msg.includes('500') ||
+        msg.includes('unavailable') ||
+        msg.includes('high demand') ||
+        msg.includes('overloaded');
+      if (!transient) throw err;
+    }
+  }
+  if (!response) {
+    throw lastErr || new Error('El servicio de análisis está ocupado temporalmente.');
+  }
 
   const jsonStr = cleanJsonText(response.text || '{}');
   let parsed: any = {};

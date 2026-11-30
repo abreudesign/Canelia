@@ -224,27 +224,30 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
   }
 
   if (!transcript) {
-    try {
-      const ai = getAI();
-      const fallbackRes = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64Audio,
+    for (const fallbackModel of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+      try {
+        const ai = getAI();
+        const fallbackRes = await ai.models.generateContent({
+          model: fallbackModel,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Audio,
+                },
               },
-            },
-            {
-              text: VENEZUELAN_TRANSCRIBE_PROMPT,
-            },
-          ],
-        },
-      });
-      transcript = extractTranscript(fallbackRes);
-    } catch (fallbackErr: any) {
-      console.error('[Telegram Voice] Fallback transcription failed:', fallbackErr?.message);
+              {
+                text: VENEZUELAN_TRANSCRIBE_PROMPT,
+              },
+            ],
+          },
+        });
+        transcript = extractTranscript(fallbackRes);
+        if (transcript) break;
+      } catch (fallbackErr: any) {
+        console.error(`[Telegram Voice] Fallback (${fallbackModel}) failed:`, fallbackErr?.message);
+      }
     }
   }
 
@@ -853,8 +856,18 @@ async function processQueryAndReplyOnTelegram(params: {
     state.lastError = null;
     await persistTelegramConfigToFirestore();
   } catch (err: any) {
-    console.error('[ServerTelegram] Query advisor error:', err?.message || err);
-    const errMsg = `❌ No pude responder esa consulta en este momento (${escapeTelegramHtml(err?.message || 'error temporal')}). Intenta de nuevo en unos segundos.`;
+    const rawMsg = String(err?.message || err || '');
+    console.error('[ServerTelegram] Query advisor error:', rawMsg);
+    const lower = rawMsg.toLowerCase();
+    let friendlyReason = 'error temporal de conexión con la IA';
+    if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand') || lower.includes('overloaded')) {
+      friendlyReason = 'alta demanda temporal en los servidores de IA';
+    } else if (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted')) {
+      friendlyReason = 'límite temporal de consultas por minuto alcanzado';
+    } else if (lower.includes('api_key') || lower.includes('api key')) {
+      friendlyReason = 'clave de Gemini no configurada o inválida en Vercel';
+    }
+    const errMsg = `⏳ No pude responder esa consulta en este momento por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
     if (statusMessageId) {
       await editServerTelegramMessage(token, chatId, statusMessageId, errMsg, { inline_keyboard: [] });
     } else {
