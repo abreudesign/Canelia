@@ -21,6 +21,7 @@ import {
   auth, 
   googleProvider, 
   signInWithPopup, 
+  signInWithRedirect,
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
   signOut,
@@ -78,10 +79,17 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       setSuccessMsg('¡Sesión iniciada con éxito! Tus datos ahora se sincronizan en la nube.');
     } catch (err: any) {
       console.error('Google login error:', err);
-      if (err.code === 'auth/popup-closed-by-user') {
+      if (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: any) {
+          setErrorMsg(redirectErr?.message || 'El navegador bloqueó el inicio de sesión con Google.');
+        }
+      } else if (err.code === 'auth/popup-closed-by-user') {
         setErrorMsg('La ventana de inicio de sesión fue cerrada.');
       } else if (err.code === 'auth/operation-not-allowed') {
-        setErrorMsg('El proveedor de Google no está habilitado en Firebase. Puedes iniciar con correo/contraseña o invitado.');
+        setErrorMsg('El proveedor de Google no está habilitado en Firebase.');
       } else {
         setErrorMsg(err.message || 'Error al iniciar sesión con Google.');
       }
@@ -110,7 +118,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       }
     } catch (err: any) {
       console.error('Email auth error:', err);
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+      if (err.code === 'auth/operation-not-allowed') {
+        setErrorMsg('El acceso con correo/contraseña está desactivado en Firebase. Usa "Continuar con cuenta de Google".');
+      } else if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         setErrorMsg('Correo o contraseña incorrectos.');
       } else if (err.code === 'auth/email-already-in-use') {
         setErrorMsg('Este correo ya tiene una cuenta. Elige "Iniciar Sesión".');
@@ -131,7 +141,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       await signInAnonymously(auth);
       setSuccessMsg('¡Conectado a la nube en modo rápido!');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Error al conectar.');
+      if (err?.code === 'auth/operation-not-allowed') {
+        setErrorMsg('El acceso como invitado está desactivado en Firebase. Usa "Continuar con cuenta de Google".');
+      } else {
+        setErrorMsg(err.message || 'Error al conectar.');
+      }
     } finally {
       setLoading(false);
     }
@@ -196,19 +210,19 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         <div className="p-6 overflow-y-auto space-y-6">
           {/* Status Banner */}
           <div className={`p-4 rounded-xl border flex items-start gap-3.5 ${
-            currentUser 
+            currentUser || cloudSyncStatus === 'synced'
               ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-900 dark:text-emerald-300' 
               : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/50 text-amber-900 dark:text-amber-300'
           }`}>
-            {currentUser ? (
+            {currentUser || cloudSyncStatus === 'synced' ? (
               <CloudCheck className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             ) : (
               <CloudOff className="w-6 h-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             )}
             <div className="flex-1 text-sm">
               <div className="font-semibold flex items-center justify-between">
-                <span>{currentUser ? 'Conectado a la Nube (Firebase)' : 'Desconectado de la Nube'}</span>
-                {currentUser && (
+                <span>{currentUser || cloudSyncStatus === 'synced' ? 'Conectado a la Nube (Firebase)' : 'Desconectado de la Nube'}</span>
+                {(currentUser || cloudSyncStatus === 'synced') && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">
                     En Vivo
                   </span>
@@ -217,6 +231,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               <p className="text-xs mt-1 opacity-90">
                 {currentUser 
                   ? `Sesión activa: ${currentUser.email || 'Usuario Conectado'} • ${salesCount} ventas sincronizadas.`
+                  : cloudSyncStatus === 'synced'
+                  ? `Sincronización automática activa • ${salesCount} ventas en tiempo real.`
                   : 'Inicia sesión para que cualquier venta que registres aparezca al instante en tu teléfono y viceversa.'}
               </p>
             </div>

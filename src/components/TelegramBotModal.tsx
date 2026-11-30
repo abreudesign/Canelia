@@ -282,30 +282,35 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
         <div className="p-5 sm:p-6 space-y-6 text-xs sm:text-sm">
           
           {/* Status banner */}
+          {(() => {
+            const isBotConnected = Boolean(config.isConnected || serverStatus?.isConnected);
+            const activeBotUsername = config.botUsername || serverStatus?.botUsername || 'CaneliaBot';
+            return (
+              <>
           <div className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
-            config.isConnected
+            isBotConnected
               ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700/60 text-emerald-900 dark:text-emerald-200'
               : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200'
           }`}>
             <div className="flex items-center gap-3">
               <span className={`w-3 h-3 rounded-full shrink-0 ${
-                config.isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                isBotConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
               }`} />
               <div>
                 <span className="font-bold block">
-                  {config.isConnected
-                    ? `Bot Activo: @${config.botUsername || 'CaneliaBot'}`
+                  {isBotConnected
+                    ? `Bot Activo: @${activeBotUsername}`
                     : 'Bot Desconectado'}
                 </span>
                 <span className="text-[11px] opacity-80">
-                  {config.isConnected
+                  {isBotConnected
                     ? 'Listo para recibir fotos de facturas, notas de voz de gastos y pedidos en Telegram.'
                     : 'Configura tu Token a continuación para activarlo.'}
                 </span>
               </div>
             </div>
 
-            {config.isConnected && (
+            {isBotConnected && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -329,7 +334,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
           </div>
 
           {/* 24/7 Server & Cloud Webhook Mode Card */}
-          {config.isConnected && (
+          {isBotConnected && (
             <div className="p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200 dark:border-sky-800/50 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -418,6 +423,9 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
               )}
             </div>
           )}
+              </>
+            );
+          })()}
 
           {/* Quick Guide: Facturas, Gastos & Consultas Inteligentes */}
           <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 space-y-2.5">

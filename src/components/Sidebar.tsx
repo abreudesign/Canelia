@@ -149,10 +149,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         pulse: false,
       };
     }
-    if (currentUser) {
+    if (currentUser || cloudSyncStatus === 'synced') {
       return {
         label: 'Nube Activa',
-        sublabel: currentUser.email ? currentUser.email.split('@')[0] : 'Conectado',
+        sublabel: currentUser?.email ? currentUser.email.split('@')[0] : 'En vivo',
         icon: CloudCheck,
         colorClass: 'text-emerald-400',
         bgClass: 'bg-emerald-400/10 border-emerald-400/20',

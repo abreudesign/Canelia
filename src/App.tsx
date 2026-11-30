@@ -87,7 +87,7 @@ import {
   syncTelegramConfigToBackend,
   fetchRecentServerSales
 } from './utils/telegramBot';
-import { auth, onAuthStateChanged, User } from './firebase';
+import { auth, getRedirectResult, onAuthStateChanged, User } from './firebase';
 import { AlertTriangle, Receipt, X, Menu, Bot } from 'lucide-react';
 import { 
   syncSaleToGoogleSheets, 
@@ -244,13 +244,16 @@ export default function App() {
       }
     });
 
+    // Complete Google redirect sign-in if returning from auth/popup-blocked fallback
+    getRedirectResult(auth).catch((err) => {
+      console.warn('Redirect sign-in check:', err?.message || err);
+    });
+
     // Listen to Firebase authentication state
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       if (user) {
-        setCloudSyncStatus('syncing');
-      } else {
-        setCloudSyncStatus('disconnected');
+        setCloudSyncStatus((prev) => (prev === 'synced' || prev === 'quota-exhausted' ? prev : 'syncing'));
       }
     });
 
@@ -266,10 +269,8 @@ export default function App() {
     });
   }, []);
 
-  // Real-time synchronization with Cloud Firestore whenever user is logged in
+  // Real-time synchronization with Cloud Firestore across PC, mobile, Vercel & Telegram
   useEffect(() => {
-    if (!currentUser) return;
-
     setCloudSyncStatus('syncing');
 
     // Subscribe to cloud sales
@@ -280,11 +281,12 @@ export default function App() {
 
         // Initial one-time sync only if cloud is completely empty on first connection
         const initialSalesSynced = localStorage.getItem('ventas_initial_sales_synced');
-        if (!initialSalesSynced && activeCloudSales.length === 0 && currentUser) {
+        const activeUid = auth.currentUser?.uid;
+        if (!initialSalesSynced && activeCloudSales.length === 0 && activeUid) {
           const localSales = (loadSalesFromStorage() || []).filter((s) => !deletedSaleIds.has(s.id));
           if (localSales.length > 0) {
             localStorage.setItem('ventas_initial_sales_synced', 'true');
-            bulkUploadSalesToCloud(localSales, currentUser.uid).catch((err) => {
+            bulkUploadSalesToCloud(localSales, activeUid).catch((err) => {
               if (isQuotaExhaustedError(err)) {
                 setCloudSyncStatus('quota-exhausted');
               } else {
@@ -337,11 +339,12 @@ export default function App() {
 
       // Initial one-time sync only if cloud is completely empty on first connection
       const initialExpensesSynced = localStorage.getItem('ventas_initial_expenses_synced');
-      if (!initialExpensesSynced && activeExpenses.length === 0 && currentUser) {
+      const activeUid = auth.currentUser?.uid;
+      if (!initialExpensesSynced && activeExpenses.length === 0 && activeUid) {
         const localExp = (loadExpensesFromStorage() || []).filter((e) => !deletedExpenseIds.has(e.id));
         if (localExp.length > 0) {
           localStorage.setItem('ventas_initial_expenses_synced', 'true');
-          bulkUploadExpensesToCloud(localExp, currentUser.uid).catch((err) => {
+          bulkUploadExpensesToCloud(localExp, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -362,7 +365,7 @@ export default function App() {
         if (missingMaraExpenses.length > 0) {
           activeExpenses.unshift(...missingMaraExpenses);
           missingMaraExpenses.forEach((exp) => {
-            saveExpenseToCloud(exp, currentUser.uid).catch((err) => {
+            saveExpenseToCloud(exp, activeUid).catch((err) => {
               if (isQuotaExhaustedError(err)) {
                 setCloudSyncStatus('quota-exhausted');
               } else {
@@ -387,11 +390,12 @@ export default function App() {
 
       // Initial one-time sync only if cloud is completely empty on first connection
       const initialSuppliersSynced = localStorage.getItem('ventas_initial_suppliers_synced');
-      if (!initialSuppliersSynced && activeSuppliers.length === 0 && currentUser) {
+      const activeUid = auth.currentUser?.uid;
+      if (!initialSuppliersSynced && activeSuppliers.length === 0 && activeUid) {
         const localSupp = (loadSuppliersFromStorage() || []).filter((s) => !deletedSupplierIds.has(s.id));
         if (localSupp.length > 0) {
           localStorage.setItem('ventas_initial_suppliers_synced', 'true');
-          bulkUploadSuppliersToCloud(localSupp, currentUser.uid).catch((err) => {
+          bulkUploadSuppliersToCloud(localSupp, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -415,11 +419,12 @@ export default function App() {
 
       // Initial one-time sync only if cloud is completely empty on first connection
       const initialInvestmentsSynced = localStorage.getItem('ventas_initial_investments_synced');
-      if (!initialInvestmentsSynced && activeInvestments.length === 0 && currentUser) {
+      const activeUid = auth.currentUser?.uid;
+      if (!initialInvestmentsSynced && activeInvestments.length === 0 && activeUid) {
         const localInv = (loadInvestmentsFromStorage() || []).filter((inv) => !deletedInvestmentIds.has(inv.id));
         if (localInv.length > 0) {
           localStorage.setItem('ventas_initial_investments_synced', 'true');
-          bulkUploadInvestmentsToCloud(localInv, currentUser.uid).catch((err) => {
+          bulkUploadInvestmentsToCloud(localInv, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -440,11 +445,12 @@ export default function App() {
       const deletedIds = getDeletedRecipeIds();
       const activeRecipes = cloudRecipes.filter((r) => !deletedIds.has(r.id));
 
-      if (activeRecipes.length === 0) {
+      const activeUid = auth.currentUser?.uid;
+      if (activeRecipes.length === 0 && activeUid) {
         const initialSynced = localStorage.getItem('canelia_initial_recipes_synced');
         if (!initialSynced) {
           const localRec = loadRecipesFromStorage();
-          bulkUploadRecipesToCloud(localRec, currentUser.uid).catch((err) => {
+          bulkUploadRecipesToCloud(localRec, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -475,7 +481,7 @@ export default function App() {
           const calculatedSeed = recalculateRecipeCosts(seedRecipe, currentExp, defaultTasa || tasaDolarActual);
           activeRecipes.unshift(calculatedSeed);
           localStorage.setItem(key, 'true');
-          saveRecipeToCloud(calculatedSeed, currentUser.uid).catch((err) => {
+          saveRecipeToCloud(calculatedSeed, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -496,7 +502,7 @@ export default function App() {
             updatedAt: Date.now(),
           };
           activeRecipes[existingIdx] = upgraded;
-          saveRecipeToCloud(upgraded, currentUser.uid).catch((err) => {
+          saveRecipeToCloud(upgraded, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -539,7 +545,7 @@ export default function App() {
         }
 
         if (relinkedToSync.length > 0) {
-          bulkUploadRecipesToCloud(relinkedToSync, currentUser.uid).catch((err) => {
+          bulkUploadRecipesToCloud(relinkedToSync, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -582,7 +588,7 @@ export default function App() {
               defaultTasa || tasaDolarActual
             );
             activeRecipes[zIdx] = recalculatedZ;
-            saveRecipeToCloud(recalculatedZ, currentUser.uid).catch((err) => {
+            saveRecipeToCloud(recalculatedZ, activeUid).catch((err) => {
               if (isQuotaExhaustedError(err)) {
                 setCloudSyncStatus('quota-exhausted');
               } else {
@@ -633,7 +639,7 @@ export default function App() {
         }
 
         if (recalcToSync.length > 0) {
-          bulkUploadRecipesToCloud(recalcToSync, currentUser.uid).catch((err) => {
+          bulkUploadRecipesToCloud(recalcToSync, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -667,7 +673,7 @@ export default function App() {
           } else {
             activeRecipes[bIdx] = recalcBorek;
           }
-          saveRecipeToCloud(recalcBorek, currentUser.uid).catch((err) => {
+          saveRecipeToCloud(recalcBorek, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -696,7 +702,7 @@ export default function App() {
             updatedAt: Date.now(),
           };
           activeRecipes[existingBorekIdx] = upgradedBorek;
-          saveRecipeToCloud(upgradedBorek, currentUser.uid).catch((err) => {
+          saveRecipeToCloud(upgradedBorek, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -726,7 +732,7 @@ export default function App() {
             updatedAt: Date.now(),
           };
           activeRecipes[existingRolesIdx] = upgradedRoles;
-          saveRecipeToCloud(upgradedRoles, currentUser.uid).catch((err) => {
+          saveRecipeToCloud(upgradedRoles, activeUid).catch((err) => {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
@@ -751,7 +757,7 @@ export default function App() {
       unsubInvestments();
       unsubRecipes();
     };
-  }, [currentUser]);
+  }, []);
 
   // Sync Telegram config to backend server (24/7 polling/webhook) and fall back to browser polling only if backend is unavailable
   useEffect(() => {
@@ -780,12 +786,10 @@ export default function App() {
         setSelectedMonth(month);
       }
 
-      if (currentUser) {
-        try {
-          await saveSaleToCloud(newSale, currentUser.uid);
-        } catch (e) {
-          console.error('Error saving telegram order to cloud:', e);
-        }
+      try {
+        await saveSaleToCloud(newSale, currentUser?.uid);
+      } catch (e) {
+        console.error('Error saving telegram order to cloud:', e);
       }
 
       // Celebratory confetti on receiving order
@@ -917,21 +921,19 @@ export default function App() {
     setInvestments(updated);
     saveInvestmentsToStorage(updated);
 
-    if (currentUser) {
-      setCloudSyncStatus('syncing');
-      saveInvestmentToCloud(investment, currentUser.uid)
-        .then(() => {
-          setCloudSyncStatus('synced');
-        })
-        .catch((err) => {
-          if (isQuotaExhaustedError(err)) {
-            setCloudSyncStatus('quota-exhausted');
-          } else {
-            console.error('Error saving investment to cloud Firestore:', err);
-            setCloudSyncStatus('offline');
-          }
-        });
-    }
+    setCloudSyncStatus('syncing');
+    saveInvestmentToCloud(investment, currentUser?.uid)
+      .then(() => {
+        setCloudSyncStatus('synced');
+      })
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving investment to cloud Firestore:', err);
+          setCloudSyncStatus('offline');
+        }
+      });
   };
 
   const handleDeleteInvestment = (investmentId: string) => {
@@ -940,15 +942,13 @@ export default function App() {
     setInvestments(updated);
     saveInvestmentsToStorage(updated);
 
-    if (currentUser) {
-      deleteInvestmentFromCloud(investmentId).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting investment from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteInvestmentFromCloud(investmentId).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting investment from cloud Firestore:', err);
+      }
+    });
   };
 
   // Automatically recalculate recipe production costs when expenses or Euro exchange rate change
@@ -973,18 +973,16 @@ export default function App() {
     setRecipes(updated);
     saveRecipesToStorage(updated);
 
-    if (currentUser) {
-      setCloudSyncStatus('syncing');
-      saveRecipeToCloud(recipe, currentUser.uid)
-        .then(() => setCloudSyncStatus('synced'))
-        .catch((err) => {
-          if (isQuotaExhaustedError(err)) {
-            setCloudSyncStatus('quota-exhausted');
-          } else {
-            console.error('Error saving recipe to cloud Firestore:', err);
-          }
-        });
-    }
+    setCloudSyncStatus('syncing');
+    saveRecipeToCloud(recipe, currentUser?.uid)
+      .then(() => setCloudSyncStatus('synced'))
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving recipe to cloud Firestore:', err);
+        }
+      });
   };
 
   const handleDeleteRecipe = (id: string) => {
@@ -995,15 +993,13 @@ export default function App() {
       return updated;
     });
 
-    if (currentUser) {
-      deleteRecipeFromCloud(id).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting recipe from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteRecipeFromCloud(id).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting recipe from cloud Firestore:', err);
+      }
+    });
   };
 
   const handleRecalculateAllRecipes = () => {
@@ -1027,11 +1023,9 @@ export default function App() {
       setRecipes(result.updatedRecipes);
       saveRecipesToStorage(result.updatedRecipes);
 
-      if (currentUser) {
-        bulkUploadRecipesToCloud(result.updatedRecipes, currentUser.uid).catch((err) => {
-          console.error('Error syncing updated recipes to cloud:', err);
-        });
-      }
+      bulkUploadRecipesToCloud(result.updatedRecipes, currentUser?.uid).catch((err) => {
+        console.error('Error syncing updated recipes to cloud:', err);
+      });
 
       fireConfetti({
         particleCount: 50,
@@ -1060,21 +1054,19 @@ export default function App() {
     setExpenses(updated);
     saveExpensesToStorage(updated);
 
-    if (currentUser) {
-      setCloudSyncStatus('syncing');
-      saveExpenseToCloud(expense, currentUser.uid)
-        .then(() => {
-          setCloudSyncStatus('synced');
-        })
-        .catch((err) => {
-          if (isQuotaExhaustedError(err)) {
-            setCloudSyncStatus('quota-exhausted');
-          } else {
-            console.error('Error saving expense to cloud Firestore:', err);
-            setCloudSyncStatus('offline');
-          }
-        });
-    }
+    setCloudSyncStatus('syncing');
+    saveExpenseToCloud(expense, currentUser?.uid)
+      .then(() => {
+        setCloudSyncStatus('synced');
+      })
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving expense to cloud Firestore:', err);
+          setCloudSyncStatus('offline');
+        }
+      });
 
     // Auto-sync to Google Sheets ("Gastos de Insumos") if enabled
     if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
@@ -1089,15 +1081,13 @@ export default function App() {
     setExpenses(updated);
     saveExpensesToStorage(updated);
 
-    if (currentUser) {
-      deleteExpenseFromCloud(id).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting expense from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteExpenseFromCloud(id).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting expense from cloud Firestore:', err);
+      }
+    });
 
     // Auto-sync deletion to Google Sheets ("Gastos de Insumos") if enabled
     if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
@@ -1119,20 +1109,18 @@ export default function App() {
     setSuppliers(updated);
     saveSuppliersToStorage(updated);
 
-    if (currentUser) {
-      setCloudSyncStatus('syncing');
-      saveSupplierToCloud(supplier, currentUser.uid)
-        .then(() => {
-          setCloudSyncStatus('synced');
-        })
-        .catch((err) => {
-          if (isQuotaExhaustedError(err)) {
-            setCloudSyncStatus('quota-exhausted');
-          } else {
-            console.error('Error saving supplier to cloud Firestore:', err);
-          }
-        });
-    }
+    setCloudSyncStatus('syncing');
+    saveSupplierToCloud(supplier, currentUser?.uid)
+      .then(() => {
+        setCloudSyncStatus('synced');
+      })
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving supplier to cloud Firestore:', err);
+        }
+      });
   };
 
   const handleDeleteSupplier = (id: string) => {
@@ -1141,15 +1129,13 @@ export default function App() {
     setSuppliers(updated);
     saveSuppliersToStorage(updated);
 
-    if (currentUser) {
-      deleteSupplierFromCloud(id).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting supplier from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteSupplierFromCloud(id).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting supplier from cloud Firestore:', err);
+      }
+    });
   };
 
   const handleDeleteMultipleSuppliers = (ids: string[]) => {
@@ -1159,15 +1145,13 @@ export default function App() {
     setSuppliers(updated);
     saveSuppliersToStorage(updated);
 
-    if (currentUser) {
-      deleteMultipleSuppliersFromCloud(ids).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting multiple suppliers from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteMultipleSuppliersFromCloud(ids).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting multiple suppliers from cloud Firestore:', err);
+      }
+    });
   };
 
   const handleUpdateTasaDolar = (newRate: number) => {
@@ -1242,16 +1226,14 @@ export default function App() {
       setRecentSaleToast((prev) => (prev?.id === savedSale.id ? null : prev));
     }, 10000);
 
-    // Persist to Firebase Cloud Firestore if user is authenticated
-    if (currentUser) {
-      saveSaleToCloud(savedSale, currentUser.uid).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error saving sale to cloud Firestore:', err);
-        }
-      });
-    }
+    // Persist to Firebase Cloud Firestore
+    saveSaleToCloud(savedSale, currentUser?.uid).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error saving sale to cloud Firestore:', err);
+      }
+    });
 
     // Auto-sync to Google Sheets ("Ventas") if enabled
     if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
@@ -1265,15 +1247,13 @@ export default function App() {
     const updated = sales.filter((s) => s.id !== id);
     updateSales(updated);
 
-    if (currentUser) {
-      deleteSaleFromCloud(id).catch((err) => {
-        if (isQuotaExhaustedError(err)) {
-          setCloudSyncStatus('quota-exhausted');
-        } else {
-          console.error('Error deleting sale from cloud Firestore:', err);
-        }
-      });
-    }
+    deleteSaleFromCloud(id).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting sale from cloud Firestore:', err);
+      }
+    });
 
     // Auto-sync deletion to Google Sheets ("Ventas") if enabled
     if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
@@ -1333,9 +1313,7 @@ export default function App() {
     });
     updateSales(updated);
 
-    if (currentUser) {
-      saveCostConfigToCloud(newConfig).catch(console.error);
-    }
+    saveCostConfigToCloud(newConfig).catch(console.error);
   };
 
   const handleSaveCatalog = (newCatalog: ProductCatalogItem[]) => {
@@ -1347,10 +1325,8 @@ export default function App() {
     const reconciled = sales.map((s) => reconcileSaleWithCatalog(s, newCatalog, config));
     updateSales(reconciled);
 
-    if (currentUser) {
-      bulkUploadCatalogToCloud(newCatalog, currentUser.uid).catch(console.error);
-      bulkUploadSalesToCloud(reconciled, currentUser.uid).catch(console.error);
-    }
+    bulkUploadCatalogToCloud(newCatalog, currentUser?.uid).catch(console.error);
+    bulkUploadSalesToCloud(reconciled, currentUser?.uid).catch(console.error);
   };
 
   const handleImportSales = (importedSales: Sale[]) => {
@@ -1360,8 +1336,8 @@ export default function App() {
     const merged = [...toAdd, ...sales];
     updateSales(merged);
 
-    if (currentUser && toAdd.length > 0) {
-      bulkUploadSalesToCloud(toAdd, currentUser.uid).catch(console.error);
+    if (toAdd.length > 0) {
+      bulkUploadSalesToCloud(toAdd, currentUser?.uid).catch(console.error);
     }
   };
 
@@ -1650,9 +1626,7 @@ export default function App() {
             salesCount={sales.length}
             localSales={sales}
             onForceSync={() => {
-              if (currentUser) {
-                bulkUploadSalesToCloud(sales, currentUser.uid);
-              }
+              bulkUploadSalesToCloud(sales, currentUser?.uid);
             }}
           />
         )}
@@ -1677,12 +1651,10 @@ export default function App() {
                 saveSalesToStorage(next);
                 return next;
               });
-              if (currentUser) {
-                try {
-                  await saveSaleToCloud(newSale, currentUser.uid);
-                } catch (e) {
-                  console.error('Error saving telegram order to cloud:', e);
-                }
+              try {
+                await saveSaleToCloud(newSale, currentUser?.uid);
+              } catch (e) {
+                console.error('Error saving telegram order to cloud:', e);
               }
               setRecentSaleToast(newSale);
             }}
