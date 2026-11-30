@@ -86,7 +86,10 @@ const isServerlessRuntime = Boolean(process.env.VERCEL);
 function getServerDb(): Firestore | null {
   if (serverDb) return serverDb;
   try {
-    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const currentDir =
+      typeof import.meta !== 'undefined' && import.meta.url
+        ? path.dirname(fileURLToPath(import.meta.url))
+        : process.cwd();
     const candidatePaths = [
       path.resolve(process.cwd(), 'firebase-applet-config.json'),
       path.resolve('.', 'firebase-applet-config.json'),

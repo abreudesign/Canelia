@@ -13,4 +13,6 @@ app.use((req, res, next) => {
 
 mountApiRoutes(app);
 
-export default app;
+export default function handler(req: express.Request, res: express.Response) {
+  return app(req, res);
+}
