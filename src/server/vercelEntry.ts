@@ -1,5 +1,5 @@
 import express from 'express';
-import { mountApiRoutes } from '../src/server/apiApp';
+import { mountApiRoutes } from './apiApp';
 
 const app = express();
 const jsonParser = express.json({ limit: '50mb' });

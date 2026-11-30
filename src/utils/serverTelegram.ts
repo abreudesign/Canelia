@@ -90,6 +90,7 @@ function getServerDb(): Firestore | null {
     const candidatePaths = [
       path.resolve(process.cwd(), 'firebase-applet-config.json'),
       path.resolve('.', 'firebase-applet-config.json'),
+      path.resolve(currentDir, '../firebase-applet-config.json'),
       path.resolve(currentDir, '../../firebase-applet-config.json'),
     ];
     let firebaseConfig: any = null;
