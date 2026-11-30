@@ -1,0 +1,638 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  X, 
+  Send, 
+  Bot, 
+  CheckCircle2, 
+  AlertCircle, 
+  ExternalLink, 
+  Sparkles, 
+  ShieldCheck, 
+  Play, 
+  RefreshCw, 
+  MessageSquare,
+  KeyRound,
+  Check,
+  Cloud,
+  Server,
+  Globe,
+  Camera,
+  Receipt
+} from 'lucide-react';
+import { ProductCatalogItem, Sale } from '../types';
+import { 
+  TelegramBotConfig, 
+  testTelegramBot, 
+  saveTelegramConfig, 
+  syncTelegramConfigToBackend,
+  triggerServerTelegramSync,
+  fetchServerTelegramStatus,
+  enableServerTelegramWebhook,
+  disableServerTelegramWebhook,
+  ServerTelegramStatusResponse
+} from '../utils/telegramBot';
+import { parseVoiceOrder, voiceOrderToDraftSale } from '../utils/voiceParser';
+
+interface TelegramBotModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  config: TelegramBotConfig;
+  onSaveConfig: (newConfig: TelegramBotConfig) => void;
+  catalog: ProductCatalogItem[];
+  defaultTasa: number;
+  onOrderCreatedFromBot: (sale: Sale) => void;
+}
+
+export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
+  isOpen,
+  onClose,
+  config,
+  onSaveConfig,
+  catalog,
+  defaultTasa,
+  onOrderCreatedFromBot,
+}) => {
+  const [tokenInput, setTokenInput] = useState(config.botToken || '');
+  const [authorizedChatIdInput, setAuthorizedChatIdInput] = useState(config.authorizedChatId || '');
+  const [autoConfirm, setAutoConfirm] = useState(config.autoConfirmSale ?? true);
+  const [isTesting, setIsTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  
+  // Simulator state with realistic Bolívares order
+  const [simulationText, setSimulationText] = useState('Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares');
+  const [simulationSuccess, setSimulationSuccess] = useState<string | null>(null);
+
+  // Server-side 24/7 status & webhook controls
+  const [serverStatus, setServerStatus] = useState<ServerTelegramStatusResponse | null>(null);
+  const [webhookUrlInput, setWebhookUrlInput] = useState('');
+  const [isWebhookLoading, setIsWebhookLoading] = useState(false);
+  const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setTokenInput(config.botToken || '');
+    setAuthorizedChatIdInput(config.authorizedChatId || '');
+    setAutoConfirm(config.autoConfirmSale ?? true);
+    fetchServerTelegramStatus().then((st) => {
+      if (st) {
+        setServerStatus(st);
+        const browserOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+        const candidateUrl = st.webhookUrl
+          ? st.webhookUrl.replace(/\/api\/telegram\/webhook$/, '')
+          : st.appUrl || browserOrigin || '';
+        // Do not prefill ais-dev / ais-pre / localhost URLs since Telegram receives 302 cookie check on them
+        const isGatedOrLocal = /^https?:\/\/(?:ais-dev-|ais-pre-|localhost\b|127\.0\.0\.1\b)/i.test(candidateUrl);
+        if (!isGatedOrLocal) {
+          setWebhookUrlInput(candidateUrl);
+        } else {
+          const isPublicBrowser = browserOrigin && !/^https?:\/\/(?:ais-dev-|ais-pre-|localhost\b|127\.0\.0\.1\b)/i.test(browserOrigin);
+          setWebhookUrlInput(isPublicBrowser ? browserOrigin : '');
+        }
+      }
+    });
+  }, [isOpen, config.isConnected, config.botToken, config.authorizedChatId, config.autoConfirmSale]);
+
+  if (!isOpen) return null;
+
+  const handleEnableWebhook = async () => {
+    setIsWebhookLoading(true);
+    setWebhookFeedback(null);
+    const res = await enableServerTelegramWebhook(webhookUrlInput);
+    setIsWebhookLoading(false);
+    if (res.ok) {
+      setWebhookFeedback({
+        ok: true,
+        msg: `Webhook 24/7 activado en ${res.webhookUrl}`,
+      });
+      const st = await fetchServerTelegramStatus();
+      if (st) setServerStatus(st);
+    } else {
+      setWebhookFeedback({
+        ok: false,
+        msg: res.error || 'No se pudo activar el webhook.',
+      });
+    }
+  };
+
+  const handleDisableWebhook = async () => {
+    setIsWebhookLoading(true);
+    setWebhookFeedback(null);
+    const res = await disableServerTelegramWebhook();
+    setIsWebhookLoading(false);
+    if (res.ok) {
+      setWebhookFeedback({
+        ok: true,
+        msg: 'Modo Polling de Servidor activado.',
+      });
+      const st = await fetchServerTelegramStatus();
+      if (st) setServerStatus(st);
+    } else {
+      setWebhookFeedback({
+        ok: false,
+        msg: res.error || 'Error desactivando webhook.',
+      });
+    }
+  };
+
+  const handleTestAndSave = async () => {
+    setIsTesting(true);
+    setTestResult(null);
+
+    const res = await testTelegramBot(tokenInput);
+    setIsTesting(false);
+
+    if (res.ok) {
+      const updatedConfig: TelegramBotConfig = {
+        ...config,
+        botToken: tokenInput.trim(),
+        botUsername: res.username,
+        botName: res.name,
+        authorizedChatId: authorizedChatIdInput.trim() || undefined,
+        autoConfirmSale: autoConfirm,
+        isConnected: true,
+        lastSyncedAt: Date.now(),
+      };
+      onSaveConfig(updatedConfig);
+      saveTelegramConfig(updatedConfig);
+      setTestResult({
+        ok: true,
+        message: `¡Conexión exitosa! El bot @${res.username} está enlazado a Canelia.`,
+      });
+    } else {
+      setTestResult({
+        ok: false,
+        message: res.error || 'Error al conectar con el bot. Verifica el token.',
+      });
+    }
+  };
+
+  const handleDisconnect = async () => {
+    const updatedConfig: TelegramBotConfig = {
+      ...config,
+      isConnected: false,
+    };
+    await syncTelegramConfigToBackend({
+      config: updatedConfig,
+      explicitDisconnect: true,
+    });
+    onSaveConfig(updatedConfig);
+    saveTelegramConfig(updatedConfig);
+    const st = await fetchServerTelegramStatus();
+    if (st) setServerStatus(st);
+    setTestResult({
+      ok: false,
+      message: 'Bot desconectado.',
+    });
+  };
+
+  const handleManualSync = async () => {
+    if (isSyncingNow) return;
+    setIsSyncingNow(true);
+    setWebhookFeedback(null);
+    const res = await triggerServerTelegramSync();
+    setIsSyncingNow(false);
+
+    if (res.status) {
+      setServerStatus(res.status);
+    } else {
+      const st = await fetchServerTelegramStatus();
+      if (st) setServerStatus(st);
+    }
+
+    if (res.ok) {
+      const salesList = res.newSales || [];
+      for (const s of salesList) {
+        onOrderCreatedFromBot(s);
+      }
+      setWebhookFeedback({
+        ok: true,
+        msg:
+          salesList.length > 0
+            ? `¡Sincronizado! Se procesaron ${salesList.length} pedido(s) nuevo(s) desde Telegram.`
+            : 'Sincronizado al día: no hay mensajes nuevos pendientes en Telegram.',
+      });
+    } else {
+      setWebhookFeedback({
+        ok: false,
+        msg: res.error || 'No se pudo consultar Telegram en este momento.',
+      });
+    }
+  };
+
+  const handleRunSimulation = () => {
+    if (!simulationText.trim()) return;
+
+    const parsed = parseVoiceOrder(simulationText, catalog, defaultTasa);
+    const draftSale = voiceOrderToDraftSale(parsed, catalog, defaultTasa);
+
+    const finalSale: Sale = {
+      ...draftSale,
+      id: `telegram-sim-${Date.now()}`,
+      createdAt: Date.now(),
+    };
+
+    onOrderCreatedFromBot(finalSale);
+    const tasaInfo = parsed.tasaCalculada ? ` (Tasa calculada: ${finalSale.tasaCambio} Bs/$)` : '';
+    setSimulationSuccess(`¡Pedido de ${finalSale.cliente || 'cliente'} ($${(finalSale.totalVentaUSD || 0).toFixed(2)} USD • ${finalSale.totalVenta.toLocaleString('es-VE')} Bs)${tasaInfo} registrado con producto "${finalSale.nombreProducto}" y detalle "${finalSale.descripcion}"!`);
+    setTimeout(() => setSimulationSuccess(null), 7000);
+  };
+
+  return (
+    <div 
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/80 backdrop-blur-sm"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="min-h-full flex items-start sm:items-center justify-center p-3 sm:p-5 py-4 sm:py-6">
+        <div 
+          className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 my-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+        
+        {/* Header */}
+        <div className="sticky top-0 z-20 px-6 py-4 bg-gradient-to-r from-sky-600 via-sky-500 to-blue-600 text-white flex items-center justify-between shrink-0 shadow-md rounded-t-3xl">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-2xl bg-white/20 backdrop-blur-xs text-white shadow-inner">
+              <Send className="w-5 h-5 -rotate-12 translate-x-0.5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-base sm:text-lg">Bot de Canelia por Telegram</h3>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-black tracking-wider uppercase bg-white/20 text-white border border-white/30">
+                  Pedidos, Facturas &amp; Costos
+                </span>
+              </div>
+              <p className="text-xs text-sky-100">
+                Envía facturas, notas de voz o pregunta precios, porciones y márgenes directo desde tu teléfono
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 text-white/80 hover:text-white rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
+            title="Cerrar ventana"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Content Body */}
+        <div className="p-5 sm:p-6 space-y-6 text-xs sm:text-sm">
+          
+          {/* Status banner */}
+          <div className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+            config.isConnected
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700/60 text-emerald-900 dark:text-emerald-200'
+              : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200'
+          }`}>
+            <div className="flex items-center gap-3">
+              <span className={`w-3 h-3 rounded-full shrink-0 ${
+                config.isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              }`} />
+              <div>
+                <span className="font-bold block">
+                  {config.isConnected
+                    ? `Bot Activo: @${config.botUsername || 'CaneliaBot'}`
+                    : 'Bot Desconectado'}
+                </span>
+                <span className="text-[11px] opacity-80">
+                  {config.isConnected
+                    ? 'Listo para recibir fotos de facturas, notas de voz de gastos y pedidos en Telegram.'
+                    : 'Configura tu Token a continuación para activarlo.'}
+                </span>
+              </div>
+            </div>
+
+            {config.isConnected && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleManualSync}
+                  disabled={isSyncingNow}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/30 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  title="Comprobar mensajes nuevos de Telegram ahora"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingNow ? 'Sincronizando...' : 'Sincronizar Ahora'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Desconectar
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 24/7 Server & Cloud Webhook Mode Card */}
+          {config.isConnected && (
+            <div className="p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200 dark:border-sky-800/50 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-sky-500/20 text-sky-600 dark:text-sky-400">
+                    {serverStatus?.mode === 'webhook' ? <Cloud className="w-4 h-4" /> : <Server className="w-4 h-4" />}
+                  </span>
+                  <div>
+                    <h4 className="font-bold text-xs text-slate-900 dark:text-white">
+                      Escucha en Servidor (Sin Navegador Abierto)
+                    </h4>
+                    <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {serverStatus?.mode === 'webhook'
+                        ? 'Modo Webhook 24/7 activo: Telegram avisa directo al servidor.'
+                        : serverStatus?.mode === 'polling'
+                        ? 'Modo Servidor Activo: el backend consulta tus notas de voz y texto cada 3s.'
+                        : 'Sincronizando motor del servidor...'}
+                    </span>
+                  </div>
+                </div>
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border ${
+                  serverStatus?.mode === 'webhook'
+                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                    : 'bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-500/40'
+                }`}>
+                  {serverStatus?.mode === 'webhook' ? 'Webhook 24/7' : 'Servidor Polling'}
+                </span>
+              </div>
+
+              {(serverStatus?.lastError || serverStatus?.webhookError) && (
+                <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-[11px] font-medium flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{serverStatus.lastError || serverStatus.webhookError}</span>
+                </div>
+              )}
+
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-black/25 p-3 rounded-xl border border-sky-200/70 dark:border-white/10 space-y-1.5 leading-relaxed">
+                <p>
+                  <strong>Modo recomendado aquí:</strong> <strong>Servidor Polling</strong>. El servidor consulta directamente a Telegram cada 3 segundos y funciona de inmediato en AI Studio.
+                </p>
+                <p className="text-amber-700 dark:text-amber-300">
+                  <strong>Importante sobre Webhooks:</strong> Los enlaces de vista previa privada (<code>ais-dev-*</code>) exigen sesión de Google y responden <code>302 Found</code> a Telegram, bloqueando la entrega de mensajes. Usa Webhook solo con una URL pública sin login obligatorio.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="flex-1 flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5">
+                  <Globe className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <input
+                    type="text"
+                    value={webhookUrlInput}
+                    onChange={(e) => setWebhookUrlInput(e.target.value)}
+                    placeholder="https://tu-app-publica.run.app"
+                    className="w-full bg-transparent text-xs font-mono text-slate-900 dark:text-white focus:outline-hidden"
+                  />
+                </div>
+                {serverStatus?.mode === 'webhook' ? (
+                  <button
+                    type="button"
+                    onClick={handleDisableWebhook}
+                    disabled={isWebhookLoading}
+                    className="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    {isWebhookLoading ? 'Cambiando...' : 'Pasar a Modo Servidor'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleEnableWebhook}
+                    disabled={isWebhookLoading || !webhookUrlInput.trim()}
+                    className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    {isWebhookLoading ? 'Activando...' : 'Activar Webhook 24/7'}
+                  </button>
+                )}
+              </div>
+
+              {webhookFeedback && (
+                <div className={`p-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 ${
+                  webhookFeedback.ok
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                }`}>
+                  {webhookFeedback.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
+                  <span className="break-all">{webhookFeedback.msg}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick Guide: Facturas, Gastos & Consultas Inteligentes */}
+          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 space-y-2.5">
+            <h4 className="font-bold text-xs uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <span>Todo lo que puedes hacer desde Telegram:</span>
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] text-slate-700 dark:text-slate-300">
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
+                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" /> Consultar Costos y Precios
+                </span>
+                <p className="leading-snug">
+                  Pregunta por texto o voz: <i>"¿En cuánto puedo vender un pedazo de torta de piña en 8 o 16?"</i> o <i>"/consulta margen de roles a $1.25"</i>.
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
+                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-amber-500" /> Fotos de Facturas y Tickets
+                </span>
+                <p className="leading-snug">
+                  Envía la foto y escribe el proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>) para vincularlo automáticamente antes de confirmar.
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
+                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <MessageSquare className="w-3.5 h-3.5 text-sky-500" /> Notas de Voz de Gastos o Pedidos
+                </span>
+                <p className="leading-snug">
+                  Ej: <i>"Gasté 5.915 Bs en 30 huevos Kiri en Maraplus"</i> o <i>"Torta vainilla grande para Elisabeth 21.625 Bs"</i>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Tutorial: How to get token in 3 steps */}
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.08] space-y-3">
+            <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <Bot className="w-4 h-4 text-sky-500" />
+              <span>Cómo crear tu Bot en Telegram en 1 minuto (Gratis):</span>
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1a1e2b] border border-slate-200 dark:border-white/5 space-y-1">
+                <span className="font-extrabold text-sky-500 block">Paso 1</span>
+                <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                  Abre Telegram y busca el usuario oficial <b>@BotFather</b> (tiene check azul).
+                </p>
+                <a 
+                  href="https://t.me/BotFather" 
+                  target="_blank" 
+                  rel="noreferrer" 
+                  className="inline-flex items-center gap-1 text-[11px] text-sky-500 hover:underline font-semibold pt-1"
+                >
+                  Abrir @BotFather <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1a1e2b] border border-slate-200 dark:border-white/5 space-y-1">
+                <span className="font-extrabold text-sky-500 block">Paso 2</span>
+                <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                  Escribe el comando <code>/newbot</code>. Dale un nombre (ej. <i>Canelia Pedidos</i>) y un usuario (ej. <i>Canelia_pedidos_bot</i>).
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-white dark:bg-[#1a1e2b] border border-slate-200 dark:border-white/5 space-y-1">
+                <span className="font-extrabold text-sky-500 block">Paso 3</span>
+                <p className="text-slate-700 dark:text-slate-300 leading-snug">
+                  BotFather te dará un <b>HTTP API Token</b> largo (números y letras). Cópialo y pégalo abajo.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Token Input Form */}
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-amber-500" />
+                <span>Token HTTP de tu Bot de Telegram:</span>
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="Ej: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ_1234567"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-900 dark:text-white placeholder-slate-400 font-mono text-xs focus:ring-2 focus:ring-sky-500 focus:outline-hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleTestAndSave}
+                  disabled={isTesting || !tokenInput.trim()}
+                  className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-bold text-xs shadow-md transition-all cursor-pointer whitespace-nowrap active:scale-95 flex items-center gap-1.5"
+                >
+                  {isTesting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>{isTesting ? 'Verificando...' : 'Conectar Bot'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Test result message */}
+            {testResult && (
+              <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                testResult.ok
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
+                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+              }`}>
+                {testResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" /> : <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />}
+                <span>{testResult.message}</span>
+              </div>
+            )}
+
+            {/* Optional Security: Authorized Chat ID */}
+            <div className="pt-2 border-t border-slate-200 dark:border-white/10">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span>Seguridad: Restringir a tu Chat ID (Opcional):</span>
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                Si colocas tu Chat ID, el bot solo aceptará pedidos que tú le envíes y rechazará a personas desconocidas. (Cuando le escribes <code>/start</code> a tu bot, te dice tu Chat ID).
+              </p>
+              <input
+                type="text"
+                value={authorizedChatIdInput}
+                onChange={(e) => setAuthorizedChatIdInput(e.target.value)}
+                placeholder="Ej: 987654321 (o déjalo vacío para permitir a tus administradores)"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-900 dark:text-white placeholder-slate-400 font-mono text-xs focus:ring-2 focus:ring-sky-500 focus:outline-hidden"
+              />
+            </div>
+          </div>
+
+          {/* Interactive Tester / Simulator */}
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-sky-500/10 via-blue-500/10 to-transparent border border-sky-500/20 space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-xs text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+                <Play className="w-3.5 h-3.5 text-sky-500" />
+                <span>Simulador de Prueba (Pruébalo ahora mismo):</span>
+              </h4>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                Sin necesidad de abrir Telegram
+              </span>
+            </div>
+
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Escribe cualquier mensaje como si lo hubieras enviado por Telegram o como si fuera una nota de voz transcrita:
+            </p>
+
+            <div className="space-y-2">
+              <textarea
+                value={simulationText}
+                onChange={(e) => setSimulationText(e.target.value)}
+                rows={2}
+                className="w-full px-3 py-2 rounded-xl border border-sky-300 dark:border-sky-500/30 bg-white dark:bg-[#151926] text-slate-900 dark:text-white text-xs resize-none focus:outline-hidden"
+                placeholder="Escribe el pedido aquí..."
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    'Torta vainilla grande Elisabeth 25 dólares y 21.625 bolívares decorada con merengue para cumpleaños',
+                    'Torta piña grande para Irais Valles 12$ en 10.380 Bs con cerezas',
+                    'Torta chocolate grande Carlos Mendoza 18 dólares y 15.570 bolívares rellena de arequipe',
+                    'Torta tres leches Mariana Silva 15$ que en bolívares fueron 12.975 con merengue',
+                    '25 mil bolívares torta marmoleada de Pedro Gómez'
+                  ].map((chip, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setSimulationText(chip)}
+                      className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-white/10 border border-sky-300 dark:border-white/10 text-sky-700 dark:text-sky-300 hover:bg-sky-50 transition-colors cursor-pointer"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRunSimulation}
+                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-bold text-xs shadow-md transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ml-auto"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Procesar Simulación</span>
+                </button>
+              </div>
+
+              {simulationSuccess && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-400 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>{simulationSuccess}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+        </div>
+
+        {/* Footer */}
+        <div className="p-4 bg-slate-50 dark:bg-black/30 border-t border-slate-200 dark:border-white/10 flex items-center justify-between shrink-0 rounded-b-3xl">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Sincronización en tiempo real vía Firebase Cloud Firestore
+          </span>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-2 rounded-xl bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/20 text-slate-800 dark:text-white font-semibold text-xs transition-colors cursor-pointer"
+          >
+            Cerrar
+          </button>
+        </div>
+
+        </div>
+      </div>
+    </div>
+  );
+};

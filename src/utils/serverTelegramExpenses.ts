@@ -1,0 +1,1257 @@
+import { GoogleGenAI, Type } from '@google/genai';
+import {
+  ExpenseCategory,
+  ExpenseItem,
+  ExpenseType,
+  Recipe,
+  Supplier,
+  TelegramExpenseDraft,
+  TelegramExpenseDraftItem,
+} from '../types';
+import {
+  analyzeExpenseUnitCost,
+  calculateIngredientCost,
+  computeRecipeEscandalloSummary,
+  detectRecipeIngredientForExpense,
+  normalizeText,
+} from './recipeCostEngine';
+
+export interface GeminiExtractedExpenseLine {
+  nombre: string;
+  cantidad: number;
+  unidad: string;
+  pesoOContenido?: string;
+  monto: number;
+  moneda: 'Bs' | 'USD';
+  categoriaInsumo: ExpenseCategory;
+  tipo: ExpenseType;
+  esReposteriaSugerido: boolean;
+  ingredienteSugerido?: string;
+  requiereVerificarPeso?: boolean;
+  notaItem?: string;
+}
+
+export interface GeminiExpenseExtractionResult {
+  proveedor: string;
+  fecha: string;
+  metodoPago: string;
+  monedaFactura: 'Bs' | 'USD';
+  totalFactura?: number;
+  notasGenerales?: string;
+  items: GeminiExtractedExpenseLine[];
+}
+
+export interface TelegramInlineKeyboardButton {
+  text: string;
+  callback_data: string;
+}
+
+export interface TelegramInlineKeyboardMarkup {
+  inline_keyboard: TelegramInlineKeyboardButton[][];
+}
+
+export interface RecipeChangeSummary {
+  id: string;
+  nombre: string;
+  prevCostUSD: number;
+  newCostUSD: number;
+  prevMarginPct: number;
+  newMarginPct: number;
+  matchedIngredients: string[];
+}
+
+const VALID_EXPENSE_TYPES: ExpenseType[] = ['reabastecimiento', 'inversion', 'operativo'];
+const VALID_CATEGORIES: ExpenseCategory[] = [
+  'ingredientes',
+  'empaques',
+  'decoracion',
+  'equipamiento',
+  'servicios',
+  'otro',
+];
+const VALID_PAYMENT_METHODS = ['pagomovil', 'efectivo_bs', 'punto', 'efectivo_usd', 'transferencia'];
+
+const usdRateCache = new Map<string, { rate: number; source: string; fetchedAt: number }>();
+
+export function getCaracasTodayDate(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    const vetNow = new Date(Date.now() - 4 * 60 * 60 * 1000);
+    return vetNow.toISOString().slice(0, 10);
+  }
+}
+
+export function generateShortDraftId(): string {
+  const ts = Date.now().toString(36).slice(-5);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `d_${ts}${rand}`;
+}
+
+export function escapeTelegramHtml(text: string): string {
+  if (!text) return '';
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getAI(): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY || '',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+/**
+ * Classifies incoming Telegram text/transcript as 'expense', 'sale', 'query', or 'ambiguous'.
+ */
+export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' | 'query' | 'ambiguous' {
+  const raw = (text || '').trim();
+  if (!raw) return 'ambiguous';
+
+  if (/^\/(?:gasto|gastos|compra|compras|factura)\b/i.test(raw)) {
+    return 'expense';
+  }
+  if (/^\/(?:pedido|pedidos|venta|ventas)\b/i.test(raw)) {
+    return 'sale';
+  }
+  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv)\b/i.test(raw)) {
+    return 'query';
+  }
+
+  const norm = normalizeText(raw);
+  const hasQuestionMark = raw.includes('?') || raw.includes('¿');
+
+  const queryStrongPatterns = [
+    /\b(en cuanto|a cuanto|a como)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|cuesta|esta)\b/,
+    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|he\s+vendido|he\s+gastado|llevo)\b/,
+    /\bcuantas?\s+(ventas|pedidos|gastos|recetas|porciones|pedazos)\b/,
+    /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa)\b/,
+    /\b(dime|calcula|calculame|indicame|muestrame|pasame|dame|revisame|explicame)\b/,
+    /\bsi\s+(la|lo|los|las)?\s*(pico|divido|corto|parto|vendo)\s+(en|a)\s+\d+/,
+    /\b(precio\s+sugerido|precio\s+ideal|margen\s+de\s+ganancia|tasa\s+bcv|dolar\s+bcv|euro\s+bcv|a\s+bcv\s+hoy)\b/,
+    /^(?:y\s+)?(en\s+bolivares|a\s+bcv|en\s+dolares|si\s+la\s+pico|si\s+lo\s+pico|si\s+vendo|por\s+pedazo|entera|y\s+a\s+\d)/,
+    /\b(como\s+guardo|como\s+registro|puedo\s+preguntarte|que\s+puedes\s+hacer)\b/,
+  ];
+
+  const isExplicitTransactionLog =
+    /\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|vendi\s+una?|gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(norm);
+
+  if (queryStrongPatterns.some((pat) => pat.test(norm))) {
+    return 'query';
+  }
+
+  if (hasQuestionMark && !isExplicitTransactionLog) {
+    return 'query';
+  }
+
+  const expenseStrongPatterns = [
+    /\b(gaste|gasto|compre|compra|pague|factura|recibo|ticket|boleta|nota de entrega)\b/,
+    /\b(supermercado|maraplus|mara plus|canta claro|de candido|mundo dulce|makro|farmatodo|automercado|distribuidora|abasto|bodegon)\b/,
+    /\b(insumo|insumos|reabastecimiento|materia prima|equipamiento|bombona|gas comunal)\b/,
+    /\b(harina|huevos?|huevo|leche|azucar|mantequilla|margarina|levadura|vainilla|polvo de hornear|cacao|aceite|nueces|nuez|canela|sal|colorante|vinagre|maicena|bicarbonato|esencia|bolsas?|domos?|envases?|cajas?|moldes?|espatula|batidora)\b/,
+    /\b(carton|cartones|bulto|bultos|saco|sacos|paquete|paquetes|litro|litros|kilo|kilos|gramos?)\b/,
+  ];
+
+  const saleStrongPatterns = [
+    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|cliente)\b/,
+    /\b(torta|tortas|ponque|quesillo|marquesa|cupcake|cupcakes|roles de canela|galletas craqueladas|porcion|porciones|rebanada)\b/,
+    /\b(cumpleanos|aniversario|bautizo|delivery|domicilio|retiro en tienda|para llevar)\b/,
+    /\b(grande|mediana|pequena|cuarto|medio kilo|1\s*kg)\b/,
+  ];
+
+  let expenseScore = 0;
+  for (const pat of expenseStrongPatterns) {
+    if (pat.test(norm)) expenseScore += 2;
+  }
+  if (/\b(en|de)\s+[a-z\s]+\s+(?:por\s+)?pago\s*movil\b/.test(norm) && !/\btorta\b/.test(norm)) {
+    expenseScore += 1;
+  }
+
+  let saleScore = 0;
+  for (const pat of saleStrongPatterns) {
+    if (pat.test(norm)) saleScore += 2;
+  }
+  // Common sale phrasing: "para Elisabeth", "de Carlos Mendoza" combined with pastry product
+  if (/\bpara\s+[a-z]{3,}\b/.test(norm) && /\b(torta|quesillo|galletas?|roles?|porcion)\b/.test(norm)) {
+    saleScore += 2;
+  }
+
+  // Disambiguate baked goods purchased vs sold: "galletas craqueladas" or "torta" for a client -> sale
+  if (saleScore > 0 && expenseScore === 0) {
+    return 'sale';
+  }
+  if (expenseScore > 0 && saleScore === 0) {
+    return 'expense';
+  }
+  if (expenseScore >= saleScore + 2) {
+    return 'expense';
+  }
+  if (saleScore >= expenseScore + 2) {
+    return 'sale';
+  }
+
+  // If both scores are close or 0, check if there's an amount; if unsure, ask user with quick buttons
+  if (expenseScore > 0 && saleScore > 0) {
+    return 'ambiguous';
+  }
+
+  const hasMoney = /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) || /\$\s*\d+/.test(raw);
+  if (hasMoney) {
+    return 'ambiguous';
+  }
+
+  // Conversational messages without money/order details route to Q&A advisor
+  return 'query';
+}
+
+/**
+ * Fetches official BCV USD (Dólar BCV) exchange rate for a YYYY-MM-DD date.
+ */
+export async function fetchBcvUsdRateForDateServer(
+  dateStr: string,
+  fallbackRate: number = 926.36
+): Promise<{ rate: number; source: string }> {
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : getCaracasTodayDate();
+  const cached = usdRateCache.get(cleanDate);
+  if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000 && cached.rate > 0) {
+    return { rate: cached.rate, source: cached.source };
+  }
+
+  const today = getCaracasTodayDate();
+  const [yearStr, monthStr, dayStr] = cleanDate.split('-');
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  const day = parseInt(dayStr, 10);
+
+  // 1. If today, check current.json and exchange-rate
+  if (cleanDate === today) {
+    try {
+      const res = await fetch('https://rates.dolarvzla.com/bcv/current.json', {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        const usd = Number(data?.current?.usd || data?.usd || 0);
+        if (usd > 0) {
+          const val = { rate: Number(usd.toFixed(2)), source: 'BCV Dólar (hoy)' };
+          usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
+          return val;
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Day-specific historical endpoint
+  try {
+    const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/${day}.json`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const usd = Number(data?.usd || data?.current?.usd || 0);
+      if (usd > 0) {
+        const val = { rate: Number(usd.toFixed(2)), source: `BCV Dólar (${cleanDate})` };
+        usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
+        return val;
+      }
+    }
+  } catch {}
+
+  // 3. Monthly list fallback (weekends/holidays)
+  try {
+    const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/list.json`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const listData: any = await res.json();
+      if (Array.isArray(listData) && listData.length > 0) {
+        const targetMs = new Date(`${cleanDate}T12:00:00Z`).getTime();
+        let best: any = null;
+        let bestDiff = Infinity;
+        for (const item of listData) {
+          const d = item.date || item.fecha;
+          if (!d) continue;
+          if (d === cleanDate) {
+            best = item;
+            break;
+          }
+          const diff = targetMs - new Date(`${d}T12:00:00Z`).getTime();
+          if (diff >= 0 && diff < bestDiff) {
+            bestDiff = diff;
+            best = item;
+          }
+        }
+        const usd = Number(best?.usd || best?.current?.usd || 0);
+        if (usd > 0) {
+          const val = {
+            rate: Number(usd.toFixed(2)),
+            source: `BCV Dólar (${best.date || cleanDate})`,
+          };
+          usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
+          return val;
+        }
+      }
+    }
+  } catch {}
+
+  // 4. Current API fallback
+  try {
+    const res = await fetch('https://api.dolarvzla.com/public/exchange-rate', {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const json: any = await res.json();
+      const usd = Number(json?.current?.usd || json?.usd || 0);
+      if (usd > 0) {
+        const val = { rate: Number(usd.toFixed(2)), source: 'BCV Dólar vigente' };
+        usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
+        return val;
+      }
+    }
+  } catch {}
+
+  return {
+    rate: fallbackRate > 0 ? Number(fallbackRate.toFixed(2)) : 926.36,
+    source: 'Tasa de respaldo',
+  };
+}
+
+/**
+ * Downloads a Telegram photo or document image into base64 on the server.
+ */
+export async function downloadTelegramImageAsBase64(
+  token: string,
+  fileId: string,
+  fallbackMime: string = 'image/jpeg'
+): Promise<{ base64: string; mimeType: string }> {
+  const fileInfoRes = await fetch(
+    `https://api.telegram.org/bot${token.trim()}/getFile?file_id=${encodeURIComponent(fileId)}`,
+    { signal: AbortSignal.timeout(15000) }
+  );
+  const fileInfo: any = await fileInfoRes.json();
+  if (!fileInfo.ok || !fileInfo.result?.file_path) {
+    throw new Error(fileInfo.description || 'No se pudo localizar la imagen en Telegram');
+  }
+
+  const filePath: string = fileInfo.result.file_path;
+  const imgRes = await fetch(`https://api.telegram.org/file/bot${token.trim()}/${filePath}`, {
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!imgRes.ok) {
+    throw new Error(`No se pudo descargar la imagen (${imgRes.status})`);
+  }
+
+  const buf = Buffer.from(await imgRes.arrayBuffer());
+  const lower = filePath.toLowerCase();
+  const mimeType = lower.endsWith('.png')
+    ? 'image/png'
+    : lower.endsWith('.webp')
+    ? 'image/webp'
+    : fallbackMime || 'image/jpeg';
+
+  return {
+    base64: buf.toString('base64'),
+    mimeType,
+  };
+}
+
+function cleanJsonText(rawText: string): string {
+  const trimmed = (rawText || '').trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Uses Gemini (gemini-4-hydrogen) server-side with strict Type JSON schema
+ * to extract purchase items from receipt photos, voice transcripts, or text.
+ */
+export async function extractExpensesWithGemini(params: {
+  imageBase64?: string;
+  mimeType?: string;
+  text?: string;
+  caption?: string;
+  knownIngredients: string[];
+  knownSuppliers: Supplier[];
+  todayDate: string;
+}): Promise<GeminiExpenseExtractionResult> {
+  const {
+    imageBase64,
+    mimeType,
+    text,
+    caption,
+    knownIngredients,
+    knownSuppliers,
+    todayDate,
+  } = params;
+
+  const supplierListStr = knownSuppliers
+    .map((s) => s.nombre)
+    .filter(Boolean)
+    .slice(0, 30)
+    .join(', ');
+
+  const ingredientListStr = knownIngredients.slice(0, 45).join(', ');
+
+  const systemInstruction = `Eres el asistente contable experto de "Canelia", una repostería artesanal en Venezuela.
+Tu trabajo es analizar fotos de facturas/tickets venezolanos, notas de voz transcritas o mensajes de gasto y devolver un JSON exacto con cada artículo comprado.
+
+Reglas estrictas:
+1. FECHA: Fecha de hoy en Venezuela es ${todayDate}. Si la factura muestra fecha o el usuario dice "ayer", normalízala a YYYY-MM-DD. Si no hay fecha visible, usa ${todayDate}.
+2. PROVEEDOR: Si la usuaria escribió un comentario/caption en la imagen o mensaje, úsalo como fuente PRIORITARIA para identificar el proveedor. Si coincide o es similar a alguno de los proveedores registrados [${supplierListStr || 'ninguno'}], usa ese nombre exacto registrado. Si no aparece proveedor ni en el caption ni en la factura, escribe "Sin proveedor".
+3. MÉTODO DE PAGO: Elige uno de: 'pagomovil', 'efectivo_bs', 'punto', 'efectivo_usd', 'transferencia'. Si el ticket o mensaje dice débito/tarjeta/biopago usa 'punto'; si dice pago móvil usa 'pagomovil'; si no se indica usa 'pagomovil'.
+4. MONTOS Y MONEDA: En Venezuela las facturas suelen usar punto para miles y coma para decimales (ej. "1.682,00" = 1682, "5.915,00" = 5915, "841,00" = 841). Extrae el monto TOTAL pagado por esa línea (si compró 2 unidades a 841 Bs c/u, cantidad=2 y monto=1682).
+5. NOMBRE CORTO, CANTIDAD Y UNIDAD:
+   - En "nombre", escribe SOLO un nombre corto, limpio y directo (ej. "Harina Mary Todo Uso", "Huevos Kiri Grandes", "Leche San Simón"). NO incluyas códigos de barras, precios, descripciones largas ni textos de relleno del ticket.
+   - Usa "unidad" en ['kg', 'g', 'litros', 'ml', 'unidades', 'paquete', 'carton30', 'bulto', 'pieza'].
+   - Extrae el contenido neto en "pesoOContenido" solo si se ve o se indica de forma breve (ej. "900 g", "1 L", "cartón 30 u").
+   - Deja "notaItem" y "notasGenerales" vacíos a menos que exista un dato crítico (ej. "Sin IVA").
+   - Si es un ingrediente cuyo peso/volumen exacto NO se distingue y hace falta confirmarlo, pon requiereVerificarPeso = true.
+6. CLASIFICACIÓN REPOSTERÍA VS COMPRA PERSONAL (esReposteriaSugerido):
+   - Marca esReposteriaSugerido = true para insumos, ingredientes, empaques, decoración o utensilios de repostería.
+   - Marca esReposteriaSugerido = false para artículos personales o del hogar no ligados al negocio (jabón de baño, detergente, champú, carne, pollo, refresco, papel higiénico, etc.).
+   - NUNCA omitas artículos visibles en la factura: inclúyelos todos para que la usuaria los marque o desmarque en Telegram.
+7. VINCULACIÓN AL RECETARIO (ingredienteSugerido): Si corresponde a un insumo de repostería, sugiere el nombre más cercano de: [${ingredientListStr || 'Harina de trigo todo uso, Azúcar blanca, Huevos, Mantequilla sin sal, Leche líquida completa, Esencia de vainilla negra, Aceite vegetal'}], o vacío si no aplica.`;
+
+  const parts: any[] = [];
+  if (imageBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: mimeType || 'image/jpeg',
+        data: imageBase64,
+      },
+    });
+  }
+
+  const promptLines: string[] = [];
+  if (imageBase64) {
+    promptLines.push('Analiza esta foto de factura o ticket de compra y extrae todos los artículos, comercio, fecha, método de pago y montos.');
+  } else {
+    promptLines.push('Analiza este mensaje de compra/gasto y extrae todos los artículos, comercio, fecha, método de pago y montos.');
+  }
+  if (caption && caption.trim()) {
+    promptLines.push(`Caption/comentario de la usuaria (PRIORIDAD para proveedor/datos): "${caption.trim()}"`);
+  }
+  if (text && text.trim()) {
+    promptLines.push(`Mensaje / transcripción: "${text.trim()}"`);
+  }
+
+  parts.push({ text: promptLines.join('\n') });
+
+  const ai = getAI();
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: { parts },
+    config: {
+      systemInstruction,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          proveedor: { type: Type.STRING, description: 'Nombre del comercio o proveedor, o "Sin proveedor".' },
+          fecha: { type: Type.STRING, description: 'Fecha de compra en formato YYYY-MM-DD.' },
+          metodoPago: { type: Type.STRING, description: 'pagomovil | efectivo_bs | punto | efectivo_usd | transferencia' },
+          monedaFactura: { type: Type.STRING, description: 'Bs o USD' },
+          totalFactura: { type: Type.NUMBER, description: 'Total impreso o mencionado en la compra.' },
+          notasGenerales: { type: Type.STRING, description: 'Vacío salvo observación muy breve e indispensable.' },
+          items: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                nombre: { type: Type.STRING, description: 'Nombre corto y limpio del producto (ej. Harina Mary Todo Uso).' },
+                cantidad: { type: Type.NUMBER, description: 'Cantidad comprada (ej. 1, 2, 30).' },
+                unidad: { type: Type.STRING, description: 'kg | g | litros | ml | unidades | paquete | carton30 | bulto | pieza' },
+                pesoOContenido: { type: Type.STRING, description: 'Presentación o peso por unidad, ej: 900 g, 1 L, cartón (30 unidades).' },
+                monto: { type: Type.NUMBER, description: 'Monto total pagado por este renglón.' },
+                moneda: { type: Type.STRING, description: 'Bs o USD' },
+                categoriaInsumo: { type: Type.STRING, description: 'ingredientes | empaques | decoracion | equipamiento | servicios | otro' },
+                tipo: { type: Type.STRING, description: 'reabastecimiento | inversion | operativo' },
+                esReposteriaSugerido: { type: Type.BOOLEAN, description: 'true si es insumo o artículo de repostería, false si es compra personal.' },
+                ingredienteSugerido: { type: Type.STRING, description: 'Ingrediente del recetario más cercano si aplica, o vacío.' },
+                requiereVerificarPeso: { type: Type.BOOLEAN, description: 'true si falta confirmar el peso/volumen neto del empaque.' },
+                notaItem: { type: Type.STRING, description: 'Detalle breve del renglón.' },
+              },
+              required: ['nombre', 'cantidad', 'unidad', 'monto', 'moneda', 'categoriaInsumo', 'tipo', 'esReposteriaSugerido'],
+            },
+          },
+        },
+        required: ['proveedor', 'fecha', 'metodoPago', 'monedaFactura', 'items'],
+      },
+    },
+  });
+
+  const jsonStr = cleanJsonText(response.text || '{}');
+  let parsed: any = {};
+  try {
+    parsed = JSON.parse(jsonStr);
+  } catch (err) {
+    throw new Error('No se pudo interpretar la respuesta estructurada de la factura.');
+  }
+
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const normalizedItems: GeminiExtractedExpenseLine[] = rawItems
+    .filter((it: any) => it && typeof it.nombre === 'string' && it.nombre.trim().length > 0)
+    .map((it: any) => {
+      const cat = VALID_CATEGORIES.includes(it.categoriaInsumo) ? it.categoriaInsumo : 'ingredientes';
+      const tipo = VALID_EXPENSE_TYPES.includes(it.tipo)
+        ? it.tipo
+        : cat === 'equipamiento'
+        ? 'inversion'
+        : cat === 'servicios'
+        ? 'operativo'
+        : 'reabastecimiento';
+      const moneda: 'Bs' | 'USD' = String(it.moneda || parsed.monedaFactura || 'Bs').toUpperCase() === 'USD' ? 'USD' : 'Bs';
+      return {
+        nombre: String(it.nombre).trim(),
+        cantidad: Number(it.cantidad) > 0 ? Number(it.cantidad) : 1,
+        unidad: String(it.unidad || 'unidades').trim(),
+        pesoOContenido: it.pesoOContenido ? String(it.pesoOContenido).trim() : undefined,
+        monto: Number(it.monto) >= 0 ? Number(it.monto) : 0,
+        moneda,
+        categoriaInsumo: cat,
+        tipo,
+        esReposteriaSugerido: Boolean(it.esReposteriaSugerido),
+        ingredienteSugerido: it.ingredienteSugerido ? String(it.ingredienteSugerido).trim() : undefined,
+        requiereVerificarPeso: Boolean(it.requiereVerificarPeso),
+        notaItem: it.notaItem ? String(it.notaItem).trim() : undefined,
+      };
+    });
+
+  const rawDate = String(parsed.fecha || todayDate).trim();
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayDate;
+  const metodoPago = VALID_PAYMENT_METHODS.includes(parsed.metodoPago) ? parsed.metodoPago : 'pagomovil';
+  const monedaFactura: 'Bs' | 'USD' = String(parsed.monedaFactura || 'Bs').toUpperCase() === 'USD' ? 'USD' : 'Bs';
+
+  const cleanProveedor = String(parsed.proveedor || '').trim();
+  const isUnknownProv = !cleanProveedor || /^(?:por definir|sin proveedor|desconocido|no especificado|n\/a)$/i.test(cleanProveedor);
+
+  return {
+    proveedor: isUnknownProv ? 'Sin proveedor' : cleanProveedor,
+    fecha: safeDate,
+    metodoPago,
+    monedaFactura,
+    totalFactura: typeof parsed.totalFactura === 'number' ? parsed.totalFactura : undefined,
+    notasGenerales: parsed.notasGenerales ? String(parsed.notasGenerales).trim() : undefined,
+    items: normalizedItems,
+  };
+}
+
+const SUPPLIER_FILLER_TOKENS = new Set([
+  'en', 'de', 'del', 'la', 'el', 'los', 'las', 'por', 'con', 'para', 'un', 'una',
+  'ayer', 'hoy', 'antier', 'anteayer', 'pago', 'pagomovil', 'movil', 'efectivo',
+  'punto', 'debito', 'tarjeta', 'transferencia', 'bs', 'bolivares', 'usd', 'dolares',
+  'dolar', 'factura', 'ticket', 'compra', 'gasto', 'recibo', 'ca', 'sa', 'srl',
+  'proveedor', 'tienda', 'supermercado', 'automercado',
+]);
+
+function stripSupplierNoise(raw: string): string {
+  return normalizeText(raw)
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+    .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\b/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok && !SUPPLIER_FILLER_TOKENS.has(tok))
+    .join(' ')
+    .trim();
+}
+
+export function matchSupplierFromList(proveedorName: string, suppliers: Supplier[]): Supplier | undefined {
+  const normRaw = normalizeText(proveedorName);
+  if (!normRaw || /^(?:por definir|sin proveedor|desconocido|no especificado|na)$/.test(normRaw)) {
+    return undefined;
+  }
+
+  const normTarget = stripSupplierNoise(proveedorName) || normRaw;
+  if (!normTarget) return undefined;
+
+  // 1. Exact or direct substring match
+  for (const sup of suppliers) {
+    const normSup = normalizeText(sup.nombre);
+    const cleanSup = stripSupplierNoise(sup.nombre) || normSup;
+    if (!cleanSup) continue;
+    if (normSup === normRaw || cleanSup === normTarget) {
+      return sup;
+    }
+    if (
+      normTarget.length >= 4 &&
+      (normSup.includes(normTarget) || cleanSup.includes(normTarget) || normTarget.includes(cleanSup))
+    ) {
+      return sup;
+    }
+  }
+
+  // 2. Compressed (space-stripped) match: "mara plus" -> "maraplus" in "maraplusfuerzasarmadas"
+  const compressedTarget = normTarget.replace(/\s+/g, '');
+  if (compressedTarget.length >= 4) {
+    for (const sup of suppliers) {
+      const compressedSup = normalizeText(sup.nombre).replace(/\s+/g, '');
+      const compressedCleanSup = (stripSupplierNoise(sup.nombre) || '').replace(/\s+/g, '');
+      if (
+        compressedSup.includes(compressedTarget) ||
+        compressedTarget.includes(compressedSup) ||
+        (compressedCleanSup.length >= 4 &&
+          (compressedCleanSup.includes(compressedTarget) || compressedTarget.includes(compressedCleanSup)))
+      ) {
+        return sup;
+      }
+    }
+  }
+
+  // 3. Token overlap match (e.g. "La Repostera" -> "Distribuidora La Repostera C.A.")
+  const targetTokens = normTarget.split(/\s+/).filter((t) => t.length >= 3);
+  if (targetTokens.length > 0) {
+    let bestSup: Supplier | undefined;
+    let bestScore = 0;
+    for (const sup of suppliers) {
+      const supTokens = (stripSupplierNoise(sup.nombre) || normalizeText(sup.nombre))
+        .split(/\s+/)
+        .filter((t) => t.length >= 3);
+      if (supTokens.length === 0) continue;
+
+      let matches = 0;
+      let hasStrongToken = false;
+      for (const tt of targetTokens) {
+        if (supTokens.some((st) => st === tt || (tt.length >= 5 && st.includes(tt)) || (st.length >= 5 && tt.includes(st)))) {
+          matches += 1;
+          if (tt.length >= 5) hasStrongToken = true;
+        }
+      }
+
+      if (matches >= 2 || (matches === 1 && hasStrongToken)) {
+        if (matches > bestScore) {
+          bestScore = matches;
+          bestSup = sup;
+        }
+      }
+    }
+    if (bestSup) return bestSup;
+  }
+
+  return undefined;
+}
+
+export function resolveDraftSupplier(params: {
+  caption?: string;
+  extractionProveedor?: string;
+  suppliers: Supplier[];
+}): { proveedor: string; proveedorId?: string; hasSupplier: boolean } {
+  const { caption, extractionProveedor, suppliers } = params;
+
+  // Priority 1: Direct match from photo caption (e.g. "Mara Plus" -> MARAPLUS FUERZAS ARMADAS)
+  if (caption && caption.trim()) {
+    const captionMatched = matchSupplierFromList(caption, suppliers);
+    if (captionMatched) {
+      return {
+        proveedor: captionMatched.nombre,
+        proveedorId: captionMatched.id,
+        hasSupplier: true,
+      };
+    }
+  }
+
+  // Priority 2: Match from Gemini's extracted proveedor against saved suppliers
+  if (extractionProveedor && extractionProveedor.trim()) {
+    const extMatched = matchSupplierFromList(extractionProveedor, suppliers);
+    if (extMatched) {
+      return {
+        proveedor: extMatched.nombre,
+        proveedorId: extMatched.id,
+        hasSupplier: true,
+      };
+    }
+  }
+
+  // Priority 3: Check if caption itself contains a clean non-saved supplier name
+  if (caption && caption.trim()) {
+    const cleanedCaption = stripSupplierNoise(caption);
+    if (cleanedCaption.length >= 3 && cleanedCaption.length <= 45 && !/\b(harina|huevo|leche|azucar|mantequilla|aceite|vainilla|cacao)\b/.test(cleanedCaption)) {
+      const formattedCap = caption
+        .replace(/\b(ayer|hoy|antier|pago\s*m[oó]vil|pagom[oó]vil|efectivo|punto|transferencia)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (formattedCap.length >= 3) {
+        return {
+          proveedor: formattedCap,
+          proveedorId: undefined,
+          hasSupplier: true,
+        };
+      }
+    }
+  }
+
+  // Priority 4: Unlinked real store name extracted from the receipt
+  const cleanExt = String(extractionProveedor || '').trim();
+  if (cleanExt && !/^(?:por definir|sin proveedor|desconocido|no especificado|n\/a)$/i.test(cleanExt)) {
+    return {
+      proveedor: cleanExt,
+      proveedorId: undefined,
+      hasSupplier: true,
+    };
+  }
+
+  return {
+    proveedor: 'Sin proveedor',
+    proveedorId: undefined,
+    hasSupplier: false,
+  };
+}
+
+export function formatExpenseUnitsLabel(cantidad: number, unidad?: string): string {
+  const qty = Number(cantidad) > 0 ? Number(cantidad) : 1;
+  const qtyStr = Number.isInteger(qty) ? String(qty) : Number(qty.toFixed(2)).toString();
+  const u = normalizeText(unidad || 'unidades');
+
+  if (!u || u === 'unidades' || u === 'unidad' || u === 'u') {
+    return qty === 1 ? '1 unidad' : `${qtyStr} unidades`;
+  }
+  if (u === 'paquete' || u === 'paquetes') {
+    return qty === 1 ? '1 paquete' : `${qtyStr} paquetes`;
+  }
+  if (u === 'bulto' || u === 'bultos') {
+    return qty === 1 ? '1 bulto' : `${qtyStr} bultos`;
+  }
+  if (u === 'pieza' || u === 'piezas') {
+    return qty === 1 ? '1 pieza' : `${qtyStr} piezas`;
+  }
+  if (u === 'carton30' || u === 'carton') {
+    return qty === 1 ? '1 cartón (30 u)' : `${qtyStr} cartones (30 u)`;
+  }
+  if (u === 'litros' || u === 'litro' || u === 'l') {
+    return qty === 1 ? '1 litro' : `${qtyStr} litros`;
+  }
+  if (u === 'kg' || u === 'g' || u === 'ml') {
+    return `${qtyStr} ${u}`;
+  }
+  return `${qtyStr} ${unidad}`;
+}
+
+export function buildConciseExpenseSummaryNote(params: {
+  cantidad: number;
+  unidad?: string;
+  proveedor?: string;
+  proveedorId?: string;
+}): string {
+  const unitsText = formatExpenseUnitsLabel(params.cantidad, params.unidad);
+  const cleanProv = (params.proveedor || '').trim();
+  const hasSupplier =
+    Boolean(params.proveedorId) ||
+    (Boolean(cleanProv) && !/^(?:por definir|sin proveedor|desconocido|no especificado|n\/a)$/i.test(cleanProv));
+
+  return hasSupplier
+    ? `${unitsText} • Proveedor: ${cleanProv}`
+    : `${unitsText} • Sin proveedor`;
+}
+
+export function buildExpenseDraftFromExtraction(params: {
+  draftId?: string;
+  chatId: string;
+  fromUser?: string;
+  rawInputType: TelegramExpenseDraft['rawInputType'];
+  rawText?: string;
+  caption?: string;
+  extraction: GeminiExpenseExtractionResult;
+  tasaDolar: number;
+  tasaFuente: string;
+  suppliers: Supplier[];
+  knownIngredients: string[];
+}): TelegramExpenseDraft {
+  const {
+    draftId = generateShortDraftId(),
+    chatId,
+    fromUser,
+    rawInputType,
+    rawText,
+    caption,
+    extraction,
+    tasaDolar,
+    tasaFuente,
+    suppliers,
+    knownIngredients,
+  } = params;
+
+  const resolvedSup = resolveDraftSupplier({
+    caption,
+    extractionProveedor: extraction.proveedor,
+    suppliers,
+  });
+  const safeRate = tasaDolar > 0 ? tasaDolar : 926.36;
+
+  const items: TelegramExpenseDraftItem[] = extraction.items.map((raw, idx) => {
+    const costoBs = raw.moneda === 'Bs'
+      ? Number(raw.monto.toFixed(2))
+      : Number((raw.monto * safeRate).toFixed(2));
+    const costoUSD = raw.moneda === 'USD'
+      ? Number(raw.monto.toFixed(2))
+      : Number((raw.monto / safeRate).toFixed(2));
+
+    const detectedIng =
+      raw.ingredienteSugerido && raw.ingredienteSugerido.trim()
+        ? raw.ingredienteSugerido.trim()
+        : detectRecipeIngredientForExpense(raw.nombre, knownIngredients) || undefined;
+
+    return {
+      index: idx,
+      nombre: raw.nombre,
+      tipo: raw.tipo,
+      categoriaInsumo: raw.categoriaInsumo,
+      cantidad: raw.cantidad,
+      unidad: raw.unidad,
+      pesoOContenido: raw.pesoOContenido,
+      montoOriginal: raw.monto,
+      monedaOriginal: raw.moneda,
+      costoBs,
+      costoUSD,
+      esReposteriaSugerido: raw.esReposteriaSugerido,
+      seleccionado: raw.esReposteriaSugerido,
+      ingredienteSugerido: detectedIng,
+      requiereVerificarPeso: raw.requiereVerificarPeso,
+    };
+  });
+
+  // If NONE were suggested as bakery (e.g. user manually typed a custom non-standard purchase),
+  // pre-select all items when there are <= 2 items so user can simply confirm or cancel.
+  const anySelected = items.some((it) => it.seleccionado);
+  if (!anySelected && items.length > 0 && items.length <= 2) {
+    items.forEach((it) => {
+      it.seleccionado = true;
+    });
+  }
+
+  return {
+    id: draftId,
+    draftKind: 'expense',
+    chatId: String(chatId),
+    fromUser,
+    rawInputType,
+    rawText,
+    fecha: extraction.fecha,
+    tasaDolar: safeRate,
+    tasaFuente,
+    proveedor: resolvedSup.proveedor,
+    proveedorId: resolvedSup.proveedorId,
+    metodoPago: extraction.metodoPago || 'pagomovil',
+    notasGenerales: undefined,
+    items,
+    estado: 'pendiente',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+function formatPaymentMethodLabel(metodoPago: string): string {
+  switch (metodoPago) {
+    case 'pagomovil':
+      return 'Pago Móvil';
+    case 'efectivo_bs':
+      return 'Efectivo Bs.';
+    case 'punto':
+      return 'Punto / Débito';
+    case 'efectivo_usd':
+      return 'Efectivo USD ($)';
+    case 'transferencia':
+      return 'Transferencia';
+    default:
+      return metodoPago || 'Pago Móvil';
+  }
+}
+
+export function formatTelegramExpenseDraftHtml(draft: TelegramExpenseDraft): string {
+  const selected = draft.items.filter((i) => i.seleccionado);
+  const totalBs = selected.reduce((acc, it) => acc + (it.costoBs || 0), 0);
+  const totalUSD = selected.reduce((acc, it) => acc + (it.costoUSD || 0), 0);
+
+  const tasaStr = draft.tasaDolar.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const totalBsStr = totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const totalUSDStr = totalUSD.toFixed(2);
+
+  const lines = draft.items.map((it, i) => {
+    const icon = it.seleccionado ? '✅' : '⬜';
+    const bsStr = it.costoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const usdStr = it.costoUSD.toFixed(2);
+    const unitsLabel = formatExpenseUnitsLabel(it.cantidad, it.unidad);
+    const pesoPart = it.pesoOContenido ? ` (${it.pesoOContenido})` : '';
+    const personalTag = !it.esReposteriaSugerido ? ' <i>[Personal]</i>' : '';
+    const linkShort = it.seleccionado && it.ingredienteSugerido
+      ? ` · <i>Recetario: ${escapeTelegramHtml(it.ingredienteSugerido)}</i>`
+      : '';
+    return `${icon} <b>${i + 1}. ${escapeTelegramHtml(it.nombre)}</b>${personalTag} — ${escapeTelegramHtml(unitsLabel + pesoPart)} • <b>${bsStr} Bs.</b> ($${usdStr})${linkShort}`;
+  });
+
+  const hasMixed = draft.items.some((i) => i.esReposteriaSugerido) && draft.items.some((i) => !i.esReposteriaSugerido);
+  const mixedNotice = hasMixed
+    ? `\n\n🛍️ <i>Artículos mixtos detectados: toca los botones si quieres incluir/quitar alguno.</i>`
+    : `\n\n👇 <i>Toca <b>Confirmar y Guardar</b> o ajusta los artículos:</i>`;
+
+  const hasSupplier = Boolean(draft.proveedorId) || (Boolean(draft.proveedor) && draft.proveedor !== 'Sin proveedor' && draft.proveedor !== 'Por definir');
+  const supplierLabel = draft.proveedorId
+    ? `${escapeTelegramHtml(draft.proveedor)} <i>(Vinculado)</i>`
+    : hasSupplier
+    ? escapeTelegramHtml(draft.proveedor)
+    : '<i>Sin proveedor</i>';
+
+  return `🧾 <b>Vista Previa de Factura</b>
+
+🏪 <b>Proveedor:</b> ${supplierLabel}
+📅 <b>Fecha:</b> ${escapeTelegramHtml(draft.fecha)} • 💳 ${escapeTelegramHtml(formatPaymentMethodLabel(draft.metodoPago))}
+📈 <b>BCV USD:</b> ${tasaStr} Bs/$
+
+📦 <b>Artículos (${selected.length}/${draft.items.length}):</b>
+${lines.join('\n')}
+
+💵 <b>Total Seleccionado:</b> <b>${totalBsStr} Bs.</b> (<b>$${totalUSDStr} USD</b>)${mixedNotice}`;
+}
+
+export function buildExpenseDraftKeyboard(draft: TelegramExpenseDraft): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardButton[][] = [];
+
+  for (let i = 0; i < Math.min(draft.items.length, 20); i++) {
+    const it = draft.items[i];
+    const icon = it.seleccionado ? '✅' : '⬜';
+    const cleanName = it.nombre.length > 22 ? `${it.nombre.slice(0, 20)}…` : it.nombre;
+    const bsShort = Math.round(it.costoBs).toLocaleString('es-VE');
+    rows.push([
+      {
+        text: `${icon} ${i + 1}. ${cleanName} (${bsShort} Bs)`,
+        callback_data: `et:${draft.id}:${i}`,
+      },
+    ]);
+  }
+
+  if (draft.items.length > 1) {
+    rows.push([
+      { text: '🧁 Solo Repostería', callback_data: `eb:${draft.id}` },
+      { text: '☑️ Marcar Todos', callback_data: `ea:${draft.id}` },
+    ]);
+  }
+
+  const selectedCount = draft.items.filter((i) => i.seleccionado).length;
+  rows.push([
+    { text: `💾 Confirmar y Guardar (${selectedCount})`, callback_data: `ec:${draft.id}` },
+    { text: '❌ Cancelar', callback_data: `ex:${draft.id}` },
+  ]);
+
+  return { inline_keyboard: rows };
+}
+
+export function toggleExpenseDraftItem(draft: TelegramExpenseDraft, itemIndex: number): TelegramExpenseDraft {
+  const nextItems = draft.items.map((it, idx) =>
+    idx === itemIndex ? { ...it, seleccionado: !it.seleccionado } : it
+  );
+  return {
+    ...draft,
+    items: nextItems,
+    updatedAt: Date.now(),
+  };
+}
+
+export function selectExpenseDraftBakeryOnly(draft: TelegramExpenseDraft): TelegramExpenseDraft {
+  const nextItems = draft.items.map((it) => ({
+    ...it,
+    seleccionado: Boolean(it.esReposteriaSugerido),
+  }));
+  return {
+    ...draft,
+    items: nextItems,
+    updatedAt: Date.now(),
+  };
+}
+
+export function selectExpenseDraftAll(draft: TelegramExpenseDraft): TelegramExpenseDraft {
+  const nextItems = draft.items.map((it) => ({
+    ...it,
+    seleccionado: true,
+  }));
+  return {
+    ...draft,
+    items: nextItems,
+    updatedAt: Date.now(),
+  };
+}
+
+function passesCrossCategoryGuard(expenseNorm: string, ingNorm: string): boolean {
+  const hasWord = (haystack: string, word: string) =>
+    new RegExp(`(?:^|\\s)${word}(?:\\s|$)`).test(haystack);
+
+  if (hasWord(ingNorm, 'sal') && !ingNorm.includes('sin sal') && expenseNorm.includes('sin sal')) {
+    return false;
+  }
+  if (ingNorm.includes('morena') && !expenseNorm.includes('morena')) {
+    return false;
+  }
+  if (!ingNorm.includes('morena') && expenseNorm.includes('morena') && ingNorm.includes('azucar')) {
+    return false;
+  }
+  if (
+    (ingNorm.includes('glass') || ingNorm.includes('pulverizada') || ingNorm.includes('impalpable')) &&
+    !expenseNorm.includes('glass') &&
+    !expenseNorm.includes('pulverizada') &&
+    !expenseNorm.includes('impalpable')
+  ) {
+    return false;
+  }
+  if ((ingNorm.includes('cacao') || ingNorm.includes('chocolate')) && expenseNorm.includes('hornear')) {
+    return false;
+  }
+  if (ingNorm.includes('oliva') && !expenseNorm.includes('oliva')) {
+    return false;
+  }
+  if (ingNorm.includes('en polvo') && !expenseNorm.includes('en polvo')) {
+    return false;
+  }
+  if (!ingNorm.includes('en polvo') && expenseNorm.includes('en polvo') && ingNorm.includes('leche')) {
+    return false;
+  }
+  if ((ingNorm.includes('condensada') || ingNorm.includes('evaporada')) && !expenseNorm.includes('condensada') && !expenseNorm.includes('evaporada')) {
+    return false;
+  }
+  if (
+    (ingNorm.includes('de fuerza') || ingNorm.includes('panadera')) &&
+    (expenseNorm.includes('todo uso') || expenseNorm.includes('leudante'))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Applies newly confirmed Telegram expenses to matching linked ingredients in recipes,
+ * recalculates totals & margins, and returns only the recipes whose data changed.
+ */
+export function applyConfirmedExpensesToRecipes(params: {
+  recipes: Recipe[];
+  newExpenses: ExpenseItem[];
+  draftItems: TelegramExpenseDraftItem[];
+  euroRate: number;
+}): {
+  updatedRecipes: Recipe[];
+  changedRecipes: RecipeChangeSummary[];
+  modifiedRecipeDocs: Recipe[];
+} {
+  const { recipes, newExpenses, draftItems, euroRate } = params;
+  const safeEuro = euroRate > 0 ? euroRate : 865;
+
+  // Map expenseId -> target ingredient hint
+  const hintsByExpenseId = new Map<string, string>();
+  newExpenses.forEach((exp, idx) => {
+    const draftItem = draftItems[idx];
+    if (draftItem?.ingredienteSugerido) {
+      hintsByExpenseId.set(exp.id, draftItem.ingredienteSugerido);
+    }
+  });
+
+  const beforeMap = new Map<string, { prevCostUSD: number; prevMarginPct: number }>();
+  recipes.forEach((r) => {
+    beforeMap.set(r.id, {
+      prevCostUSD: Number((r.costoTotalProduccionUSD || 0).toFixed(2)),
+      prevMarginPct: Number((r.margenGananciaPorcentaje || 0).toFixed(1)),
+    });
+  });
+
+  const matchedIngredientsByRecipeId = new Map<string, Set<string>>();
+
+  const updatedRecipes = recipes.map((recipe) => {
+    const effectiveTasa =
+      recipe.tasaCambioAplicada && recipe.tasaCambioAplicada > 0 ? recipe.tasaCambioAplicada : safeEuro;
+    let recipeTouched = false;
+
+    const nextIngredients = (recipe.ingredientes || []).map((ing) => {
+      // Protect manually locked ingredients unless already linked via matchedExpenseId
+      if (ing.origenPrecio === 'manual' && !ing.matchedExpenseId) {
+        return ing;
+      }
+
+      const ingNorm = normalizeText(ing.nombreInsumo || '');
+      if (!ingNorm) return ing;
+
+      // Find matching new expense (take the most relevant / cheapest if multiple in same receipt)
+      let winningExpense: ExpenseItem | null = null;
+      let winningAnalysis: ReturnType<typeof analyzeExpenseUnitCost> = null;
+
+      for (const exp of newExpenses) {
+        if (exp.tipo !== 'reabastecimiento') continue;
+        const expNorm = normalizeText(exp.nombre || '');
+        if (!expNorm || !passesCrossCategoryGuard(expNorm, ingNorm)) continue;
+
+        const hint = hintsByExpenseId.get(exp.id);
+        const hintNorm = hint ? normalizeText(hint) : '';
+
+        const directMatch =
+          ingNorm.includes(expNorm) ||
+          (expNorm.length > 4 && expNorm.includes(ingNorm));
+        const hintMatch =
+          Boolean(hintNorm) &&
+          (ingNorm.includes(hintNorm) || hintNorm.includes(ingNorm));
+        const familyMatch =
+          detectRecipeIngredientForExpense(exp.nombre, [ing.nombreInsumo]) === ing.nombreInsumo;
+
+        if (directMatch || hintMatch || familyMatch) {
+          const analysis = analyzeExpenseUnitCost(exp);
+          if (analysis && analysis.costoBaseUSD > 0) {
+            if (!winningAnalysis || analysis.costoBaseUSD < winningAnalysis.costoBaseUSD) {
+              winningExpense = exp;
+              winningAnalysis = analysis;
+            }
+          }
+        }
+      }
+
+      if (!winningExpense || !winningAnalysis) {
+        return ing;
+      }
+
+      recipeTouched = true;
+      if (!matchedIngredientsByRecipeId.has(recipe.id)) {
+        matchedIngredientsByRecipeId.set(recipe.id, new Set());
+      }
+      matchedIngredientsByRecipeId.get(recipe.id)!.add(ing.nombreInsumo);
+
+      const calc = calculateIngredientCost(
+        ing.cantidadConsumo,
+        ing.unidadConsumo,
+        winningAnalysis,
+        winningAnalysis.unitReferenceCostUSD,
+        effectiveTasa
+      );
+
+      return {
+        ...ing,
+        matchedExpenseId: winningExpense.id,
+        cantidadCompraReferencia: 1,
+        unidadCompraReferencia: winningAnalysis.unitReferenceLabel || calc.unidadCompraReferencia,
+        costoCompraUSD: Number(winningAnalysis.unitReferenceCostUSD.toFixed(2)),
+        costoUnitarioBaseUSD: calc.costoUnitarioBaseUSD,
+        costoTotalUSD: calc.costoTotalUSD,
+        costoTotalBs: calc.costoTotalBs,
+        origenPrecio: 'menor_precio' as const,
+        insumoGastoDetalle: winningAnalysis.descripcionCompra,
+      };
+    });
+
+    if (!recipeTouched) {
+      return recipe;
+    }
+
+    const summary = computeRecipeEscandalloSummary({
+      ingredientes: nextIngredients,
+      precioVentaUSD: recipe.precioVentaUSD || 0,
+      rendimientoPorciones: recipe.rendimientoPorciones || 1,
+      serviciosPorcentaje: recipe.serviciosPorcentaje ?? 0,
+      manoObraUSD: recipe.manoObraUSD ?? 0,
+      tasaCambio: effectiveTasa,
+    });
+
+    return {
+      ...recipe,
+      tasaCambioAplicada: effectiveTasa,
+      ingredientes: nextIngredients,
+      subtotalMateriaPrimaUSD: summary.subtotalMateriaPrimaUSD,
+      costoEmpaqueUSD: summary.costoEmpaqueUSD,
+      costoReabastecimientoUSD: summary.costoReabastecimientoUSD,
+      reabastecimientoPorcentaje: summary.reabastecimientoPorcentaje,
+      serviciosPorcentaje: summary.serviciosPorcentaje,
+      costoServiciosUSD: summary.costoServiciosUSD,
+      manoObraUSD: summary.manoObraUSD,
+      manoObraPorcentaje: summary.manoObraPorcentaje,
+      costoTotalProduccionUSD: summary.costoTotalProduccionUSD,
+      costoTotalProduccionBs: summary.costoTotalProduccionBs,
+      costoPorPorcionUSD: summary.costoPorPorcionUSD,
+      costoPorPorcionBs: summary.costoPorPorcionBs,
+      margenGananciaPorcentaje: summary.margenGananciaPorcentaje,
+      gananciaEstimadaUSD: summary.gananciaEstimadaUSD,
+      updatedAt: Date.now(),
+    };
+  });
+
+  const changedRecipes: RecipeChangeSummary[] = [];
+  const modifiedRecipeDocs: Recipe[] = [];
+
+  for (const r of updatedRecipes) {
+    const matched = matchedIngredientsByRecipeId.get(r.id);
+    if (!matched || matched.size === 0) continue;
+    const prev = beforeMap.get(r.id) || { prevCostUSD: 0, prevMarginPct: 0 };
+    modifiedRecipeDocs.push(r);
+    changedRecipes.push({
+      id: r.id,
+      nombre: r.nombre,
+      prevCostUSD: prev.prevCostUSD,
+      newCostUSD: Number((r.costoTotalProduccionUSD || 0).toFixed(2)),
+      prevMarginPct: prev.prevMarginPct,
+      newMarginPct: Number((r.margenGananciaPorcentaje || 0).toFixed(1)),
+      matchedIngredients: Array.from(matched),
+    });
+  }
+
+  return {
+    updatedRecipes,
+    changedRecipes,
+    modifiedRecipeDocs,
+  };
+}
+
+export function formatTelegramExpenseConfirmationHtml(params: {
+  draft: TelegramExpenseDraft;
+  savedExpenses: ExpenseItem[];
+  changedRecipes: RecipeChangeSummary[];
+}): string {
+  const { draft, savedExpenses, changedRecipes } = params;
+  const totalBs = savedExpenses.reduce((acc, e) => acc + (e.costoBs || 0), 0);
+  const totalUSD = savedExpenses.reduce((acc, e) => acc + (e.costoUSD || 0), 0);
+
+  const itemsText = savedExpenses
+    .map((e) => {
+      const bsStr = e.costoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const usdStr = e.costoUSD.toFixed(2);
+      const unitsLabel = formatExpenseUnitsLabel(e.cantidad, e.unidad);
+      return `• <b>${escapeTelegramHtml(e.nombre)}</b> (${escapeTelegramHtml(unitsLabel)}) — <b>${bsStr} Bs.</b> ($${usdStr})`;
+    })
+    .join('\n');
+
+  let recipesSection = '';
+  if (changedRecipes.length > 0) {
+    const recipeLines = changedRecipes.map((r) => {
+      const diff = Number((r.newCostUSD - r.prevCostUSD).toFixed(2));
+      const arrow = diff > 0 ? '📈' : diff < 0 ? '📉' : '🔄';
+      const costComparison =
+        Math.abs(diff) > 0.009
+          ? `$${r.prevCostUSD.toFixed(2)} → <b>$${r.newCostUSD.toFixed(2)}</b>`
+          : `$${r.newCostUSD.toFixed(2)} (sin variación)`;
+      return `${arrow} <b>${escapeTelegramHtml(r.nombre)}</b>: ${costComparison} <i>(Margen ${r.newMarginPct.toFixed(1)}%)</i>`;
+    });
+    recipesSection = `\n\n👩‍🍳 <b>Recetario Actualizado:</b>\n${recipeLines.join('\n')}`;
+  } else {
+    recipesSection = `\n\n📒 <i>Sin cambios pendientes en el Recetario.</i>`;
+  }
+
+  const hasSupplier = Boolean(draft.proveedorId) || (Boolean(draft.proveedor) && draft.proveedor !== 'Sin proveedor' && draft.proveedor !== 'Por definir');
+  const supplierLine = draft.proveedorId
+    ? `${escapeTelegramHtml(draft.proveedor)} <i>(Vinculado)</i>`
+    : hasSupplier
+    ? escapeTelegramHtml(draft.proveedor)
+    : 'Sin proveedor';
+
+  return `✅ <b>¡Gastos Registrados en Canelia!</b>
+
+🏪 <b>Proveedor:</b> ${supplierLine}
+📅 <b>Fecha:</b> ${escapeTelegramHtml(draft.fecha)} • 💳 ${escapeTelegramHtml(formatPaymentMethodLabel(draft.metodoPago))}
+
+📦 <b>Guardado (${savedExpenses.length}):</b>
+${itemsText}
+
+💵 <b>Total:</b> <b>${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2 })} Bs.</b> (<b>$${totalUSD.toFixed(2)} USD</b>)${recipesSection}`;
+}

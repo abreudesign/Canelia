@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "entities": {
+    "Sale": {
+      "title": "Sale",
+      "description": "A sale transaction in the bakery app",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fecha": { "type": "string" },
+        "nombreProducto": { "type": "string" },
+        "cantidad": { "type": "number" },
+        "cliente": { "type": "string" },
+        "descripcion": { "type": "string" },
+        "delivery": { "type": "boolean" },
+        "deliveryCosto": { "type": "number" },
+        "precioUnitario": { "type": "number" },
+        "totalVenta": { "type": "number" },
+        "tasaCambio": { "type": "number" },
+        "totalVentaUSD": { "type": "number" },
+        "reabastecimientoPorcentaje": { "type": "number" },
+        "reabastecimientoBs": { "type": "number" },
+        "pagoMamaPorcentaje": { "type": "number" },
+        "pagoMamaBs": { "type": "number" },
+        "luzGasPorcentaje": { "type": "number" },
+        "luzGasBs": { "type": "number" },
+        "gananciaLimpiaPorcentaje": { "type": "number" },
+        "gananciaLimpiaBs": { "type": "number" },
+        "metodoPago": { "type": "string" },
+        "notas": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "userId": { "type": "string" }
+      },
+      "required": ["id", "fecha", "nombreProducto", "cantidad", "precioUnitario", "totalVenta", "tasaCambio", "totalVentaUSD", "createdAt"]
+    },
+    "ProductCatalogItem": {
+      "title": "ProductCatalogItem",
+      "description": "Bakery cake or portion catalog product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nombre": { "type": "string" },
+        "precioSugeridoUSD": { "type": "number" },
+        "descripcion": { "type": "string" },
+        "categoria": { "type": "string" },
+        "tipo": { "type": "string" },
+        "userId": { "type": "string" }
+      },
+      "required": ["id", "nombre", "precioSugeridoUSD"]
+    },
+    "ExpenseItem": {
+      "title": "ExpenseItem",
+      "description": "Bakery expense or raw material purchase",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fecha": { "type": "string" },
+        "tipo": { "type": "string" },
+        "nombre": { "type": "string" },
+        "categoriaInsumo": { "type": "string" },
+        "cantidad": { "type": "number" },
+        "unidad": { "type": "string" },
+        "pesoOContenido": { "type": "string" },
+        "costoBs": { "type": "number" },
+        "tasaDolar": { "type": "number" },
+        "costoUSD": { "type": "number" },
+        "proveedor": { "type": "string" },
+        "proveedorId": { "type": "string" },
+        "metodoPago": { "type": "string" },
+        "notas": { "type": "string" },
+        "source": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "userId": { "type": "string" }
+      },
+      "required": ["id", "fecha", "tipo", "nombre", "costoBs", "tasaDolar", "costoUSD", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Raw material supplier or distributor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nombre": { "type": "string" },
+        "telefono": { "type": "string" },
+        "contacto": { "type": "string" },
+        "direccion": { "type": "string" },
+        "productosPrincipales": { "type": "string" },
+        "notas": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "userId": { "type": "string" }
+      },
+      "required": ["id", "nombre", "createdAt"]
+    },
+    "TelegramExpenseDraft": {
+      "title": "TelegramExpenseDraft",
+      "description": "Interactive pending or confirmed expense/invoice draft from Telegram",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "draftKind": { "type": "string" },
+        "chatId": { "type": "string" },
+        "messageId": { "type": "number" },
+        "fromUser": { "type": "string" },
+        "rawInputType": { "type": "string" },
+        "rawText": { "type": "string" },
+        "fecha": { "type": "string" },
+        "tasaDolar": { "type": "number" },
+        "tasaFuente": { "type": "string" },
+        "proveedor": { "type": "string" },
+        "proveedorId": { "type": "string" },
+        "metodoPago": { "type": "string" },
+        "notasGenerales": { "type": "string" },
+        "items": { "type": "array" },
+        "estado": { "type": "string" },
+        "createdExpenseIds": { "type": "array" },
+        "updatedRecipeNames": { "type": "array" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "draftKind", "chatId", "fecha", "tasaDolar", "proveedor", "estado", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "All bakery sales records"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/ProductCatalogItem" },
+      "description": "Bakery cake products catalog"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseItem" },
+      "description": "Bakery expenses and ingredient purchases"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Distributor and bakery suppliers"
+    },
+    "/telegramExpenseDrafts/{draftId}": {
+      "schema": { "$ref": "#/entities/TelegramExpenseDraft" },
+      "description": "Pending and confirmed Telegram expense/invoice drafts"
+    }
+  }
+}

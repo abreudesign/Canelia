@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Connection test document
+    match /test/{docId} {
+      allow read, write: if true;
+    }
+
+    // Sales collection - Real-time sync across PC, mobile, and Telegram bot
+    match /sales/{saleId} {
+      allow read, write: if true;
+    }
+
+    // Products catalog collection
+    match /products/{productId} {
+      allow read, write: if true;
+    }
+
+    // Settings collection
+    match /settings/{settingId} {
+      allow read, write: if true;
+    }
+
+    // Expenses collection
+    match /expenses/{expenseId} {
+      allow read, write: if true;
+    }
+
+    // Suppliers collection
+    match /suppliers/{supplierId} {
+      allow read, write: if true;
+    }
+
+    // External Investments collection
+    match /investments/{investmentId} {
+      allow read, write: if true;
+    }
+
+    // Recipes and Escandallos collection
+    match /recipes/{recipeId} {
+      allow read, write: if true;
+    }
+
+    // Telegram Expense & Intent Drafts collection
+    match /telegramExpenseDrafts/{draftId} {
+      allow read, write: if true;
+    }
+  }
+}

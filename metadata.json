@@ -1,0 +1,6 @@
+{
+  "name": "Gestor de Ventas y Finanzas",
+  "description": "Sistema de registro de ventas mensuales, distribución de costos, mano de obra, insumos y dashboard de ganancias con sincronización.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

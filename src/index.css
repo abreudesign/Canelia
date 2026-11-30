@@ -1,0 +1,474 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    min-height: 100%;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body {
+    min-height: 100%;
+    min-height: 100dvh;
+    height: auto;
+    overflow-x: clip;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #root {
+    min-height: 100%;
+    min-height: 100dvh;
+    height: auto;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+/* ------------------------------------------------------------------
+   HIGH-CONTRAST DARK THEME & ACCENT PALETTES
+   Ensures supreme readability, vibrant financial pillars, & clear tables
+   ------------------------------------------------------------------ */
+
+.dark {
+  color-scheme: dark;
+  --bg-page: #05060a;
+  --bg-card: #11141e;
+  --bg-card-hover: #181d2c;
+  --bg-surface: #171b29;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-main: #ffffff;
+  --text-muted: #94a3b8;
+  --text-subtle: #cbd5e1;
+}
+
+/* Deep Velvet Obsidian Canvas with Multi-Point Ambient Lighting (Extra High Contrast) */
+.dark body {
+  background-color: #040508 !important;
+  background-image: 
+    radial-gradient(ellipse 70% 45% at 50% -10%, rgba(248, 128, 29, 0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 50% 35% at 90% 25%, rgba(16, 185, 129, 0.04) 0%, transparent 50%),
+    radial-gradient(ellipse 45% 30% at 10% 65%, rgba(168, 85, 247, 0.035) 0%, transparent 50%),
+    linear-gradient(180deg, #040508 0%, #070911 35%, #040508 100%) !important;
+  background-attachment: scroll !important;
+  background-repeat: no-repeat !important;
+  color: #ffffff !important;
+}
+
+/* Base Surfaces & Segmented Cards: Glassmorphism Blur, Translucent Gradient & Crisp Highlight */
+.dark .bg-white,
+.dark .bg-white\/95,
+.dark .bg-white\/90,
+.dark .bg-white\/80,
+.dark .bg-white\/70,
+.dark .dark\:bg-\[\#151821\],
+.dark .dark\:bg-\[\#181a20\],
+.dark .dark\:bg-\[\#1c202c\] {
+  background: linear-gradient(180deg, rgba(20, 24, 36, 0.85) 0%, rgba(11, 13, 21, 0.90) 100%) !important;
+  backdrop-filter: blur(14px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(160%) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 
+    0 12px 32px -4px rgba(0, 0, 0, 0.65), 
+    0 4px 12px -2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+
+.dark .bg-slate-50,
+.dark .bg-slate-50\/80,
+.dark .bg-slate-50\/70 {
+  background: linear-gradient(180deg, rgba(14, 17, 26, 0.80) 0%, rgba(8, 10, 16, 0.85) 100%) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+}
+
+.dark .bg-slate-100,
+.dark .bg-slate-100\/70,
+.dark .bg-slate-100\/90 {
+  background: linear-gradient(180deg, rgba(24, 29, 43, 0.85) 0%, rgba(16, 19, 29, 0.90) 100%) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .bg-slate-200,
+.dark .bg-slate-200\/80 {
+  background-color: rgba(33, 38, 54, 0.85) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Header Glassmorphism & Ambient Blur */
+.dark header {
+  background: linear-gradient(180deg, rgba(13, 16, 25, 0.85) 0%, rgba(7, 9, 15, 0.92) 100%) !important;
+  backdrop-filter: blur(16px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 8px 32px -4px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* Table Header Polish & Refined Sleek Typography */
+.dark thead tr {
+  background: linear-gradient(180deg, rgba(22, 27, 40, 0.95) 0%, rgba(14, 17, 26, 0.95) 100%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09) !important;
+  text-transform: none !important;
+}
+
+.dark th {
+  font-weight: 500 !important;
+  letter-spacing: normal !important;
+}
+
+.dark tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+.dark tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.035) !important;
+}
+
+/* Text Hierarchy in Dark Mode - Pure Whites & Crisp Secondary */
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: #ffffff !important;
+}
+
+.dark .text-slate-700 {
+  color: #f1f5f9 !important;
+}
+
+.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+.dark .text-slate-500 {
+  color: #94a3b8 !important;
+}
+
+.dark .text-slate-400 {
+  color: #8896ab !important;
+}
+
+/* Borders & Dividers */
+.dark .border-slate-100,
+.dark .border-slate-200,
+.dark .border-slate-300 {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .divide-slate-100 > *,
+.dark .divide-slate-200 > *,
+.dark .divide-slate-100 > :not(:last-child),
+.dark .divide-slate-200 > :not(:last-child),
+.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(255, 255, 255, 0.06) !important;
+}
+
+/* Inputs, Selects, and Textareas */
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark select,
+.dark textarea {
+  background-color: #0f121a !important;
+  color: #f8fafc !important;
+  border-color: #353d54 !important;
+}
+
+.dark input:focus,
+.dark select:focus,
+.dark textarea:focus {
+  border-color: #F8801D !important;
+  box-shadow: 0 0 0 2px rgba(248, 128, 29, 0.25) !important;
+}
+
+.dark option {
+  background-color: #151821 !important;
+  color: #f8fafc !important;
+}
+
+/* Hover States */
+.dark .hover\:bg-slate-50:hover,
+.dark .hover\:bg-slate-50\/70:hover,
+.dark .hover\:bg-slate-50\/80:hover {
+  background-color: #1e2332 !important;
+}
+
+.dark .hover\:bg-slate-100:hover {
+  background-color: #252b3d !important;
+}
+
+/* ----------------------------------------------------
+   FINANCIAL PILLAR HIGHLIGHTS (HIGH-CONTRAST + SUBTLE GRADIENTS)
+   ---------------------------------------------------- */
+
+/* Reabastecimiento / Insumos (Warm Amber / Gold Glow) */
+.dark .text-amber-950,
+.dark .text-amber-900,
+.dark .text-amber-800 {
+  color: #fef08a !important;
+}
+.dark .text-amber-700,
+.dark .text-amber-600,
+.dark .text-amber-500 {
+  color: #fbbf24 !important;
+}
+.dark .bg-amber-50,
+.dark .bg-amber-50\/20,
+.dark .bg-amber-50\/40,
+.dark .bg-amber-50\/60 {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.18) 0%, rgba(20, 23, 34, 0.88) 100%) !important;
+}
+.dark .bg-amber-100,
+.dark .bg-amber-100\/60,
+.dark .bg-amber-200,
+.dark .bg-amber-200\/60,
+.dark .bg-amber-200\/80 {
+  background-color: rgba(245, 158, 11, 0.28) !important;
+  color: #fef08a !important;
+}
+.dark .border-amber-100,
+.dark .border-amber-100\/60,
+.dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.38) !important;
+}
+
+/* Mano de Obra Mamá (Radiant Pink / Rose Glow) */
+.dark .text-pink-950,
+.dark .text-pink-900,
+.dark .text-pink-800 {
+  color: #fbcfe8 !important;
+}
+.dark .text-pink-700,
+.dark .text-pink-600,
+.dark .text-pink-500 {
+  color: #f472b6 !important;
+}
+.dark .bg-pink-50,
+.dark .bg-pink-50\/20,
+.dark .bg-pink-50\/40,
+.dark .bg-pink-50\/60 {
+  background: linear-gradient(180deg, rgba(236, 72, 153, 0.18) 0%, rgba(20, 23, 34, 0.88) 100%) !important;
+}
+.dark .bg-pink-100,
+.dark .bg-pink-100\/60,
+.dark .bg-pink-200,
+.dark .bg-pink-200\/60,
+.dark .bg-pink-200\/80 {
+  background-color: rgba(236, 72, 153, 0.28) !important;
+  color: #fbcfe8 !important;
+}
+.dark .border-pink-100,
+.dark .border-pink-100\/60,
+.dark .border-pink-200 {
+  border-color: rgba(236, 72, 153, 0.38) !important;
+}
+
+/* Fondo Luz y Gas (Bright Violet / Lilac Glow) */
+.dark .text-purple-950,
+.dark .text-purple-900,
+.dark .text-purple-800 {
+  color: #f3e8ff !important;
+}
+.dark .text-purple-700,
+.dark .text-purple-600,
+.dark .text-purple-500 {
+  color: #c084fc !important;
+}
+.dark .bg-purple-50,
+.dark .bg-purple-50\/20,
+.dark .bg-purple-50\/40,
+.dark .bg-purple-50\/60 {
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.18) 0%, rgba(20, 23, 34, 0.88) 100%) !important;
+}
+.dark .bg-purple-100,
+.dark .bg-purple-100\/60,
+.dark .bg-purple-200,
+.dark .bg-purple-200\/60,
+.dark .bg-purple-200\/80 {
+  background-color: rgba(168, 85, 247, 0.28) !important;
+  color: #e9d5ff !important;
+}
+.dark .border-purple-100,
+.dark .border-purple-100\/60,
+.dark .border-purple-200 {
+  border-color: rgba(168, 85, 247, 0.38) !important;
+}
+
+/* Ganancia Limpia Empresa (Luminous Emerald Hero) */
+.dark .text-emerald-950,
+.dark .text-emerald-900,
+.dark .text-emerald-800 {
+  color: #a7f3d0 !important;
+}
+.dark .text-emerald-700,
+.dark .text-emerald-600,
+.dark .text-emerald-500 {
+  color: #34d399 !important;
+}
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/20,
+.dark .bg-emerald-50\/30,
+.dark .bg-emerald-50\/40,
+.dark .bg-emerald-50\/60 {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.22) 0%, rgba(6, 36, 26, 0.88) 100%) !important;
+}
+.dark .bg-emerald-100,
+.dark .bg-emerald-200 {
+  background-color: rgba(16, 185, 129, 0.3) !important;
+  color: #a7f3d0 !important;
+}
+.dark .bg-emerald-900,
+.dark .bg-emerald-950 {
+  background-color: #064e3b !important;
+  border-color: #059669 !important;
+}
+.dark .border-emerald-100,
+.dark .border-emerald-200,
+.dark .border-emerald-500\/30 {
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+/* Blue Elements (Total Ventas / Info) */
+.dark .text-blue-900,
+.dark .text-blue-800 {
+  color: #dbeafe !important;
+}
+.dark .text-blue-700,
+.dark .text-blue-600,
+.dark .text-blue-500 {
+  color: #60a5fa !important;
+}
+.dark .bg-blue-50 {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.18) 0%, rgba(20, 23, 34, 0.88) 100%) !important;
+}
+.dark .bg-blue-100 {
+  background-color: rgba(59, 130, 246, 0.28) !important;
+  color: #93c5fd !important;
+}
+.dark .border-blue-100,
+.dark .border-blue-200 {
+  border-color: rgba(59, 130, 246, 0.38) !important;
+}
+
+/* Indigo Elements (Transferencias) */
+.dark .text-indigo-900,
+.dark .text-indigo-800 {
+  color: #c7d2fe !important;
+}
+.dark .text-indigo-700,
+.dark .text-indigo-600 {
+  color: #818cf8 !important;
+}
+.dark .bg-indigo-50 {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.18) 0%, rgba(20, 23, 34, 0.88) 100%) !important;
+}
+.dark .border-indigo-100,
+.dark .border-indigo-200 {
+  border-color: rgba(99, 102, 241, 0.38) !important;
+}
+
+/* Dark Card Base Override for legacy hex classes */
+.dark .dark\:bg-\[\#151821\],
+.dark .dark\:bg-\[\#181a20\],
+.dark .dark\:bg-\[\#1c202c\] {
+  background: linear-gradient(180deg, #181d2b 0%, #11131c 100%) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+/* Brand Primary Orange Buttons: Radiant Gradient, Top Rim Light & Ambient Glow */
+.dark .bg-amber-600,
+.dark .bg-amber-500,
+.dark .bg-\[\#F8801D\],
+.dark button.bg-amber-600,
+.dark button.bg-amber-500 {
+  background: linear-gradient(135deg, #FF9130 0%, #F8801D 50%, #DD5E00 100%) !important;
+  color: #0b0d14 !important;
+  font-weight: 600 !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 
+    0 4px 14px -1px rgba(248, 128, 29, 0.45),
+    0 2px 6px -1px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+  text-transform: none !important;
+}
+
+.dark .hover\:bg-amber-700:hover,
+.dark .hover\:bg-amber-600:hover,
+.dark .hover\:bg-\[\#ea6d0a\]:hover,
+.dark .hover\:bg-\[\#ffa04d\]:hover,
+.dark button.bg-amber-600:hover,
+.dark button.bg-amber-500:hover {
+  background: linear-gradient(135deg, #FFA045 0%, #FA892B 50%, #EB6804 100%) !important;
+  box-shadow: 
+    0 6px 20px 0px rgba(248, 128, 29, 0.6),
+    0 2px 8px -1px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+  color: #0b0d14 !important;
+}
+
+/* Recharts Dark Tooltips & Elements */
+.dark .recharts-default-tooltip {
+  background-color: #181c26 !important;
+  border: 1px solid #3b435e !important;
+  color: #f8fafc !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5) !important;
+  border-radius: 10px !important;
+}
+
+.dark .recharts-cartesian-grid line {
+  stroke: rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .recharts-text {
+  fill: #94a3b8 !important;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.dark * {
+  scrollbar-width: thin;
+  scrollbar-color: #475569 #0d0f14;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #0d0f14;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 4px;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #F8801D;
+}
+
+/* ----------------------------------------------------
+   CLASSIC FALLBACK MODE
+   Permite revertir al instante a la interfaz previa 100% plana
+   si el usuario lo prefiere desde Ajustes.
+   ---------------------------------------------------- */
+.style-classic.dark body {
+  background-image: none !important;
+  background-color: #0b0d13 !important;
+}
+.style-classic.dark .bg-white,
+.style-classic.dark .bg-white\/95,
+.style-classic.dark .bg-white\/90,
+.style-classic.dark .bg-white\/80 {
+  background: #141722 !important;
+  box-shadow: none !important;
+}
+.style-classic.dark header {
+  background: #181a20 !important;
+  box-shadow: none !important;
+}
+.style-classic.dark thead tr {
+  background: #181c28 !important;
+}
+

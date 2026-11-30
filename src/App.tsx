@@ -1,0 +1,1764 @@
+import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
+import { 
+  CostDistributionConfig, 
+  ExpenseItem, 
+  ExternalInvestment, 
+  ProductCatalogItem, 
+  Recipe, 
+  Sale, 
+  Supplier, 
+  ViewTab 
+} from './types';
+import { 
+  loadCatalog, 
+  loadCostConfig, 
+  loadExpensesFromStorage, 
+  loadInvestmentsFromStorage, 
+  loadRecipesFromStorage, 
+  loadSalesFromStorage, 
+  loadSheetsConfig, 
+  loadSuppliersFromStorage, 
+  loadTasaDolar, 
+  loadThemeMode, 
+  saveCatalog, 
+  saveCostConfig, 
+  saveExpensesToStorage, 
+  saveInvestmentsToStorage, 
+  saveRecipesToStorage, 
+  saveSalesToStorage, 
+  saveSheetsConfig, 
+  saveSuppliersToStorage, 
+  saveTasaDolar, 
+  saveThemeMode, 
+  getDeletedExpenseIds, 
+  markExpenseAsDeleted, 
+  unmarkExpenseAsDeleted, 
+  getDeletedInvestmentIds, 
+  markInvestmentAsDeleted, 
+  unmarkInvestmentAsDeleted, 
+  getDeletedRecipeIds, 
+  markRecipeAsDeleted, 
+  unmarkRecipeAsDeleted, 
+  getDeletedSaleIds, 
+  markSaleAsDeleted, 
+  unmarkSaleAsDeleted, 
+  getDeletedSupplierIds, 
+  markSupplierAsDeleted, 
+  unmarkSupplierAsDeleted, 
+  SheetsSyncConfig, 
+  ThemeMode, 
+  UIStyleMode, 
+  loadUIStyleMode, 
+  saveUIStyleMode 
+} from './utils/storage';
+import { calculateSummaries, matchProductInCatalog, parseYearMonth, reconcileSaleWithCatalog } from './utils/calculations';
+import { fetchCurrentDolarVzlaRate } from './utils/dolarVzlaApi';
+import { Sidebar } from './components/Sidebar';
+import { Header } from './components/Header';
+import { SummaryCards } from './components/SummaryCards';
+import { SalesTable } from './components/SalesTable';
+import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
+import { INITIAL_RECIPES, MARAPLUS_20261126_EXPENSES, MARAPLUS_20261126_RELINK_MAP } from './data/initialData';
+import { VoiceOrderButton } from './components/VoiceOrderButton';
+
+const VisualDashboard = lazy(() => import('./components/VisualDashboard').then((m) => ({ default: m.VisualDashboard })));
+const AcumuladoSummaryView = lazy(() => import('./components/AcumuladoSummaryView').then((m) => ({ default: m.AcumuladoSummaryView })));
+const ExpensesView = lazy(() => import('./components/ExpensesView').then((m) => ({ default: m.ExpensesView })));
+const ExternalInvestmentsView = lazy(() => import('./components/ExternalInvestmentsView').then((m) => ({ default: m.ExternalInvestmentsView })));
+const RecipesView = lazy(() => import('./components/RecipesView').then((m) => ({ default: m.RecipesView })));
+const ProductsCatalogView = lazy(() => import('./components/ProductsCatalogView').then((m) => ({ default: m.ProductsCatalogView })));
+const SaleModal = lazy(() => import('./components/SaleModal').then((m) => ({ default: m.SaleModal })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const GoogleSheetsSyncModal = lazy(() => import('./components/GoogleSheetsSyncModal').then((m) => ({ default: m.GoogleSheetsSyncModal })));
+const CloudSyncModal = lazy(() => import('./components/CloudSyncModal').then((m) => ({ default: m.CloudSyncModal })));
+const ReceiptModal = lazy(() => import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
+const TelegramBotModal = lazy(() => import('./components/TelegramBotModal').then((m) => ({ default: m.TelegramBotModal })));
+
+const fireConfetti = (opts: Record<string, any>) => {
+  import('canvas-confetti')
+    .then((m) => m.default(opts))
+    .catch(() => {});
+};
+import { 
+  TelegramBotConfig, 
+  loadTelegramConfig, 
+  saveTelegramConfig, 
+  startTelegramPolling,
+  syncTelegramConfigToBackend,
+  fetchRecentServerSales
+} from './utils/telegramBot';
+import { auth, onAuthStateChanged, User } from './firebase';
+import { AlertTriangle, Receipt, X, Menu, Bot } from 'lucide-react';
+import { 
+  syncSaleToGoogleSheets, 
+  deleteSaleFromGoogleSheets, 
+  syncExpenseToGoogleSheets, 
+  deleteExpenseFromGoogleSheets 
+} from './utils/googleSheetsSync';
+import { 
+  subscribeToCloudSales, 
+  saveSaleToCloud, 
+  deleteSaleFromCloud, 
+  bulkUploadSalesToCloud,
+  subscribeToCloudCatalog,
+  bulkUploadCatalogToCloud,
+  saveCostConfigToCloud,
+  subscribeToCloudCostConfig,
+  subscribeToCloudExpenses,
+  saveExpenseToCloud,
+  deleteExpenseFromCloud,
+  bulkUploadExpensesToCloud,
+  subscribeToCloudSuppliers,
+  saveSupplierToCloud,
+  deleteSupplierFromCloud,
+  deleteMultipleSuppliersFromCloud,
+  bulkUploadSuppliersToCloud,
+  subscribeToCloudInvestments,
+  saveInvestmentToCloud,
+  deleteInvestmentFromCloud,
+  bulkUploadInvestmentsToCloud,
+  subscribeToCloudRecipes,
+  saveRecipeToCloud,
+  deleteRecipeFromCloud,
+  bulkUploadRecipesToCloud,
+  isQuotaExhaustedError,
+  subscribeToQuotaExhausted
+} from './utils/cloudSync';
+
+export default function App() {
+  // Theme & Style states
+  const [theme, setTheme] = useState<ThemeMode>(loadThemeMode);
+  const [uiStyle, setUiStyle] = useState<UIStyleMode>(loadUIStyleMode);
+
+  // Application Data States
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [config, setConfig] = useState<CostDistributionConfig>(loadCostConfig);
+  const [catalog, setCatalog] = useState<ProductCatalogItem[]>(loadCatalog);
+  const [sheetsConfig, setSheetsConfig] = useState<SheetsSyncConfig>(loadSheetsConfig);
+  const [defaultTasa, setDefaultTasa] = useState(865);
+  const [expenses, setExpenses] = useState<ExpenseItem[]>(loadExpensesFromStorage);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(loadSuppliersFromStorage);
+  const [investments, setInvestments] = useState<ExternalInvestment[]>(loadInvestmentsFromStorage);
+  const [recipes, setRecipes] = useState<Recipe[]>(loadRecipesFromStorage);
+  const [tasaDolarActual, setTasaDolarActual] = useState<number>(loadTasaDolar);
+
+  // Firebase Auth and Cloud Sync States
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isCloudSyncOpen, setIsCloudSyncOpen] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'offline' | 'disconnected' | 'quota-exhausted'>('disconnected');
+
+  // Navigation and Filter States
+  const [activeTab, setActiveTab] = useState<ViewTab>('ventas');
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number | 'all'>(() => {
+    // Current actual month automatically on load (e.g. 9 for September)
+    return new Date().getMonth() + 1;
+  });
+  const [currencyMode, setCurrencyMode] = useState<'Bs' | 'USD' | 'both'>('both');
+
+  // Left Sidebar Expand / Collapse States
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('canelia_sidebar_collapsed');
+      return saved !== null ? JSON.parse(saved) : false;
+    } catch {
+      return false;
+    }
+  });
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  const toggleSidebarCollapse = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('canelia_sidebar_collapsed', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Modal States
+  const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
+  const [editingSale, setEditingSale] = useState<Sale | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSheetsSyncOpen, setIsSheetsSyncOpen] = useState(false);
+  const [receiptModalSale, setReceiptModalSale] = useState<Sale | null>(null);
+  const [recentSaleToast, setRecentSaleToast] = useState<Sale | null>(null);
+  const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
+  const [telegramConfig, setTelegramConfig] = useState<TelegramBotConfig>(loadTelegramConfig);
+
+  // Synchronize theme and ui style with documentElement and storage
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    } else {
+      root.classList.add('light');
+      root.classList.remove('dark');
+    }
+    saveThemeMode(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (uiStyle === 'classic') {
+      root.classList.add('style-classic');
+      root.classList.remove('style-luminous');
+    } else {
+      root.classList.add('style-luminous');
+      root.classList.remove('style-classic');
+    }
+    saveUIStyleMode(uiStyle);
+  }, [uiStyle]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const toggleUIStyle = () => {
+    setUiStyle((prev) => (prev === 'luminous' ? 'classic' : 'luminous'));
+  };
+
+  // Load initial sales on mount & fetch live Euro rate from dolarvzla.com
+  useEffect(() => {
+    const loaded = loadSalesFromStorage();
+    const currentCat = loadCatalog();
+    const currentCfg = loadCostConfig();
+
+    // Auto-reconcile sales with custom catalog product margins (e.g. Torta Pequeña at 39.9%)
+    const reconciled = loaded.map((s) => reconcileSaleWithCatalog(s, currentCat, currentCfg));
+    setSales(reconciled);
+    saveSalesToStorage(reconciled);
+
+    // Fetch latest live Euro BCV and Dolar BCV rates from dolarvzla.com
+    fetchCurrentDolarVzlaRate().then((rate) => {
+      if (rate) {
+        if (rate.eur > 0) {
+          setDefaultTasa(Number(rate.eur.toFixed(2)));
+        }
+        if (rate.usd > 0) {
+          setTasaDolarActual(Number(rate.usd.toFixed(2)));
+          saveTasaDolar(Number(rate.usd.toFixed(2)));
+        }
+      }
+    });
+
+    // Listen to Firebase authentication state
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      if (user) {
+        setCloudSyncStatus('syncing');
+      } else {
+        setCloudSyncStatus('disconnected');
+      }
+    });
+
+    return () => unsubscribeAuth();
+  }, []);
+
+  // Subscribe to quota exhausted state to notify user gracefully
+  useEffect(() => {
+    return subscribeToQuotaExhausted((exhausted) => {
+      if (exhausted) {
+        setCloudSyncStatus('quota-exhausted');
+      }
+    });
+  }, []);
+
+  // Real-time synchronization with Cloud Firestore whenever user is logged in
+  useEffect(() => {
+    if (!currentUser) return;
+
+    setCloudSyncStatus('syncing');
+
+    // Subscribe to cloud sales
+    const unsubSales = subscribeToCloudSales(
+      (cloudSales) => {
+        const deletedSaleIds = getDeletedSaleIds();
+        const activeCloudSales = cloudSales.filter((s) => !deletedSaleIds.has(s.id));
+
+        // Initial one-time sync only if cloud is completely empty on first connection
+        const initialSalesSynced = localStorage.getItem('ventas_initial_sales_synced');
+        if (!initialSalesSynced && activeCloudSales.length === 0 && currentUser) {
+          const localSales = (loadSalesFromStorage() || []).filter((s) => !deletedSaleIds.has(s.id));
+          if (localSales.length > 0) {
+            localStorage.setItem('ventas_initial_sales_synced', 'true');
+            bulkUploadSalesToCloud(localSales, currentUser.uid).catch((err) => {
+              if (isQuotaExhaustedError(err)) {
+                setCloudSyncStatus('quota-exhausted');
+              } else {
+                console.error('Error uploading initial sales:', err);
+              }
+            });
+            return;
+          }
+        }
+        localStorage.setItem('ventas_initial_sales_synced', 'true');
+
+        const currentCat = loadCatalog();
+        const currentCfg = loadCostConfig();
+        const reconciledCloudSales = activeCloudSales.map((s) => reconcileSaleWithCatalog(s, currentCat, currentCfg));
+        reconciledCloudSales.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        setSales(reconciledCloudSales);
+        saveSalesToStorage(reconciledCloudSales);
+        setCloudSyncStatus((prev) => (prev === 'quota-exhausted' ? 'quota-exhausted' : 'synced'));
+      },
+      (err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.warn('Could not sync cloud sales:', err);
+          setCloudSyncStatus('offline');
+        }
+      }
+    );
+
+    // Subscribe to cloud catalog
+    const unsubCatalog = subscribeToCloudCatalog((cloudCatalog) => {
+      if (cloudCatalog && cloudCatalog.length > 0) {
+        setCatalog(cloudCatalog);
+        saveCatalog(cloudCatalog);
+      }
+    });
+
+    // Subscribe to cloud cost config
+    const unsubConfig = subscribeToCloudCostConfig((cloudCfg) => {
+      if (cloudCfg) {
+        setConfig(cloudCfg);
+        saveCostConfig(cloudCfg);
+      }
+    });
+
+    // Subscribe to cloud expenses
+    const unsubExpenses = subscribeToCloudExpenses((cloudExpenses) => {
+      const deletedExpenseIds = getDeletedExpenseIds();
+      const activeExpenses = cloudExpenses.filter((e) => !deletedExpenseIds.has(e.id));
+
+      // Initial one-time sync only if cloud is completely empty on first connection
+      const initialExpensesSynced = localStorage.getItem('ventas_initial_expenses_synced');
+      if (!initialExpensesSynced && activeExpenses.length === 0 && currentUser) {
+        const localExp = (loadExpensesFromStorage() || []).filter((e) => !deletedExpenseIds.has(e.id));
+        if (localExp.length > 0) {
+          localStorage.setItem('ventas_initial_expenses_synced', 'true');
+          bulkUploadExpensesToCloud(localExp, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error bulk uploading initial expenses to cloud:', err);
+            }
+          });
+          return;
+        }
+      }
+      localStorage.setItem('ventas_initial_expenses_synced', 'true');
+
+      const maraCloudExpSeeded = localStorage.getItem('canelia_maraplus_20261126_cloud_expenses_v1') === 'true';
+      if (!maraCloudExpSeeded) {
+        const existingExpIds = new Set(activeExpenses.map((e) => e.id));
+        const missingMaraExpenses = MARAPLUS_20261126_EXPENSES.filter(
+          (exp) => !existingExpIds.has(exp.id) && !deletedExpenseIds.has(exp.id)
+        );
+        if (missingMaraExpenses.length > 0) {
+          activeExpenses.unshift(...missingMaraExpenses);
+          missingMaraExpenses.forEach((exp) => {
+            saveExpenseToCloud(exp, currentUser.uid).catch((err) => {
+              if (isQuotaExhaustedError(err)) {
+                setCloudSyncStatus('quota-exhausted');
+              } else {
+                console.error(`Error seeding ${exp.nombre} expense to cloud:`, err);
+              }
+            });
+          });
+        }
+        localStorage.setItem('canelia_maraplus_20261126_cloud_expenses_v1', 'true');
+      }
+
+      activeExpenses.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setExpenses(activeExpenses);
+      saveExpensesToStorage(activeExpenses);
+      setCloudSyncStatus((prev) => (prev === 'quota-exhausted' ? 'quota-exhausted' : 'synced'));
+    });
+
+    // Subscribe to cloud suppliers
+    const unsubSuppliers = subscribeToCloudSuppliers((cloudSuppliers) => {
+      const deletedSupplierIds = getDeletedSupplierIds();
+      const activeSuppliers = cloudSuppliers.filter((s) => !deletedSupplierIds.has(s.id));
+
+      // Initial one-time sync only if cloud is completely empty on first connection
+      const initialSuppliersSynced = localStorage.getItem('ventas_initial_suppliers_synced');
+      if (!initialSuppliersSynced && activeSuppliers.length === 0 && currentUser) {
+        const localSupp = (loadSuppliersFromStorage() || []).filter((s) => !deletedSupplierIds.has(s.id));
+        if (localSupp.length > 0) {
+          localStorage.setItem('ventas_initial_suppliers_synced', 'true');
+          bulkUploadSuppliersToCloud(localSupp, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error bulk uploading initial suppliers to cloud:', err);
+            }
+          });
+          return;
+        }
+      }
+      localStorage.setItem('ventas_initial_suppliers_synced', 'true');
+
+      activeSuppliers.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+      setSuppliers(activeSuppliers);
+      saveSuppliersToStorage(activeSuppliers);
+    });
+
+    // Subscribe to cloud investments
+    const unsubInvestments = subscribeToCloudInvestments((cloudInvestments) => {
+      const deletedInvestmentIds = getDeletedInvestmentIds();
+      const activeInvestments = cloudInvestments.filter((inv) => !deletedInvestmentIds.has(inv.id));
+
+      // Initial one-time sync only if cloud is completely empty on first connection
+      const initialInvestmentsSynced = localStorage.getItem('ventas_initial_investments_synced');
+      if (!initialInvestmentsSynced && activeInvestments.length === 0 && currentUser) {
+        const localInv = (loadInvestmentsFromStorage() || []).filter((inv) => !deletedInvestmentIds.has(inv.id));
+        if (localInv.length > 0) {
+          localStorage.setItem('ventas_initial_investments_synced', 'true');
+          bulkUploadInvestmentsToCloud(localInv, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error bulk uploading initial investments to cloud:', err);
+            }
+          });
+          return;
+        }
+      }
+      localStorage.setItem('ventas_initial_investments_synced', 'true');
+
+      activeInvestments.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setInvestments(activeInvestments);
+      saveInvestmentsToStorage(activeInvestments);
+    });
+
+    const unsubRecipes = subscribeToCloudRecipes((cloudRecipes) => {
+      const deletedIds = getDeletedRecipeIds();
+      const activeRecipes = cloudRecipes.filter((r) => !deletedIds.has(r.id));
+
+      if (activeRecipes.length === 0) {
+        const initialSynced = localStorage.getItem('canelia_initial_recipes_synced');
+        if (!initialSynced) {
+          const localRec = loadRecipesFromStorage();
+          bulkUploadRecipesToCloud(localRec, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error bulk uploading initial recipes to cloud:', err);
+            }
+          });
+          return;
+        }
+      }
+      localStorage.setItem('canelia_initial_recipes_synced', 'true');
+
+      const cloudSeedConfigs = [
+        { id: 'rec-roles-canela-16', key: 'canelia_roles_canela_cloud_seeded_v1' },
+        { id: 'rec-galletas-craqueladas-22', key: 'canelia_galletas_craqueladas_cloud_seeded_v1' },
+        { id: 'rec-borek-empanada-turca', key: 'canelia_borek_cloud_seeded_v1' },
+      ];
+
+      const currentExp = loadExpensesFromStorage();
+      for (const { id, key } of cloudSeedConfigs) {
+        const seedRecipe = INITIAL_RECIPES.find((r) => r.id === id);
+        const alreadyCloudSeeded = localStorage.getItem(key) === 'true';
+        if (
+          seedRecipe &&
+          !alreadyCloudSeeded &&
+          !deletedIds.has(seedRecipe.id) &&
+          !activeRecipes.some((r) => r.id === seedRecipe.id)
+        ) {
+          const calculatedSeed = recalculateRecipeCosts(seedRecipe, currentExp, defaultTasa || tasaDolarActual);
+          activeRecipes.unshift(calculatedSeed);
+          localStorage.setItem(key, 'true');
+          saveRecipeToCloud(calculatedSeed, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error(`Error seeding ${seedRecipe.nombre} recipe to cloud:`, err);
+            }
+          });
+        }
+      }
+
+      const galletasSeed = INITIAL_RECIPES.find((r) => r.id === 'rec-galletas-craqueladas-22');
+      const galletasCloudProjSeeded = localStorage.getItem('canelia_galletas_cloud_proj_v2') === 'true';
+      if (galletasSeed?.proyeccionPrecios && !galletasCloudProjSeeded) {
+        const existingIdx = activeRecipes.findIndex((r) => r.id === galletasSeed.id);
+        if (existingIdx !== -1 && (!activeRecipes[existingIdx].proyeccionPrecios || activeRecipes[existingIdx].proyeccionPrecios!.length === 0)) {
+          const upgraded: Recipe = {
+            ...activeRecipes[existingIdx],
+            proyeccionPrecios: galletasSeed.proyeccionPrecios,
+            updatedAt: Date.now(),
+          };
+          activeRecipes[existingIdx] = upgraded;
+          saveRecipeToCloud(upgraded, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error updating Galletas Craqueladas price projection to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_galletas_cloud_proj_v2', 'true');
+      }
+
+      const maraCloudRelinked = localStorage.getItem('canelia_maraplus_20261126_cloud_relink_v1') === 'true';
+      if (!maraCloudRelinked) {
+        const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+        const combinedExp = [
+          ...MARAPLUS_20261126_EXPENSES,
+          ...currentExp.filter((e) => !maraIds.has(e.id)),
+        ];
+        const relinkedToSync: Recipe[] = [];
+
+        for (let i = 0; i < activeRecipes.length; i++) {
+          const rec = activeRecipes[i];
+          let touched = false;
+          const nextIngs = (rec.ingredientes || []).map((ing) => {
+            const nextId = ing.matchedExpenseId ? MARAPLUS_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
+            if (nextId && nextId !== ing.matchedExpenseId) {
+              touched = true;
+              return { ...ing, matchedExpenseId: nextId };
+            }
+            return ing;
+          });
+          if (touched) {
+            const recalculated = recalculateRecipeCosts(
+              { ...rec, ingredientes: nextIngs },
+              combinedExp,
+              defaultTasa || tasaDolarActual
+            );
+            activeRecipes[i] = recalculated;
+            relinkedToSync.push(recalculated);
+          }
+        }
+
+        if (relinkedToSync.length > 0) {
+          bulkUploadRecipesToCloud(relinkedToSync, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error syncing relinked Mara Plus recipe prices to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_maraplus_20261126_cloud_relink_v1', 'true');
+      }
+
+      const zanahoriaCloudUpdated = localStorage.getItem('canelia_zanahoria_nueces_45g_cloud_v1') === 'true';
+      if (!zanahoriaCloudUpdated) {
+        const zIdx = activeRecipes.findIndex(
+          (r) =>
+            r.id === 'recipe-1794637240198-lnts4' ||
+            (r.nombre || '').toLowerCase().includes('zanahoria')
+        );
+        if (zIdx !== -1) {
+          const zRecipe = activeRecipes[zIdx];
+          let zTouched = false;
+          const nextZIngs = (zRecipe.ingredientes || []).map((ing) => {
+            if (
+              (ing.id === 'ing-1794637521074-tmoxa' || /nueces|nuez/i.test(ing.nombreInsumo || '')) &&
+              ing.cantidadConsumo !== 45
+            ) {
+              zTouched = true;
+              return { ...ing, cantidadConsumo: 45 };
+            }
+            return ing;
+          });
+          if (zTouched) {
+            const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+            const combinedExp = [
+              ...MARAPLUS_20261126_EXPENSES,
+              ...currentExp.filter((e) => !maraIds.has(e.id)),
+            ];
+            const recalculatedZ = recalculateRecipeCosts(
+              { ...zRecipe, ingredientes: nextZIngs },
+              combinedExp,
+              defaultTasa || tasaDolarActual
+            );
+            activeRecipes[zIdx] = recalculatedZ;
+            saveRecipeToCloud(recalculatedZ, currentUser.uid).catch((err) => {
+              if (isQuotaExhaustedError(err)) {
+                setCloudSyncStatus('quota-exhausted');
+              } else {
+                console.error('Error syncing Torta de Zanahoria 45g nueces to cloud:', err);
+              }
+            });
+          }
+          localStorage.setItem('canelia_zanahoria_nueces_45g_cloud_v1', 'true');
+        }
+      }
+
+      const decimalCloudRecalc = localStorage.getItem('canelia_decimal_recalc_cloud_v1') === 'true';
+      if (!decimalCloudRecalc) {
+        const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+        const combinedExp = [
+          ...MARAPLUS_20261126_EXPENSES,
+          ...currentExp.filter((e) => !maraIds.has(e.id)),
+        ];
+        const recalcToSync: Recipe[] = [];
+
+        for (let i = 0; i < activeRecipes.length; i++) {
+          const rec = activeRecipes[i];
+          if (rec.id === 'recipe-1794637240198-lnts4' || (rec.nombre || '').toLowerCase().includes('zanahoria')) {
+            const recalculated = recalculateRecipeCosts(rec, combinedExp, defaultTasa || tasaDolarActual);
+            if (Math.abs((recalculated.costoTotalProduccionUSD || 0) - (rec.costoTotalProduccionUSD || 0)) > 0.005) {
+              activeRecipes[i] = recalculated;
+              recalcToSync.push(recalculated);
+            }
+          } else if (rec.id === 'rec-galletas-craqueladas-22') {
+            let glassTouched = false;
+            const nextIngs = (rec.ingredientes || []).map((ing) => {
+              if (/glass/i.test(ing.nombreInsumo || '') && ing.matchedExpenseId === 'exp-tg-d_ta2bbq4om-8') {
+                glassTouched = true;
+                return { ...ing, matchedExpenseId: 'exp-1793819928949-urfio' };
+              }
+              return ing;
+            });
+            if (glassTouched) {
+              const recalculated = recalculateRecipeCosts(
+                { ...rec, ingredientes: nextIngs },
+                combinedExp,
+                defaultTasa || tasaDolarActual
+              );
+              activeRecipes[i] = recalculated;
+              recalcToSync.push(recalculated);
+            }
+          }
+        }
+
+        if (recalcToSync.length > 0) {
+          bulkUploadRecipesToCloud(recalcToSync, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error syncing decimal/glass recipe recalculations to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_decimal_recalc_cloud_v1', 'true');
+      }
+
+      const borekCloudPricesV3 = localStorage.getItem('canelia_borek_prices_cloud_v3') === 'true';
+      const borekSeedV3 = INITIAL_RECIPES.find((r) => r.id === 'rec-borek-empanada-turca');
+      if (borekSeedV3 && !borekCloudPricesV3 && !deletedIds.has(borekSeedV3.id)) {
+        const bIdx = activeRecipes.findIndex((r) => r.id === borekSeedV3.id);
+        if (bIdx === -1 || (activeRecipes[bIdx].ingredientes?.length || 0) < 17) {
+          const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+          const combinedExp = [
+            ...MARAPLUS_20261126_EXPENSES,
+            ...currentExp.filter((e) => !maraIds.has(e.id)),
+          ];
+          const recalcBorek = recalculateRecipeCosts(
+            {
+              ...borekSeedV3,
+              createdAt: bIdx !== -1 ? (activeRecipes[bIdx].createdAt || borekSeedV3.createdAt) : borekSeedV3.createdAt,
+            },
+            combinedExp,
+            defaultTasa || tasaDolarActual
+          );
+          if (bIdx === -1) {
+            activeRecipes.unshift(recalcBorek);
+          } else {
+            activeRecipes[bIdx] = recalcBorek;
+          }
+          saveRecipeToCloud(recalcBorek, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error syncing Börek v3 sheet to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_borek_prices_cloud_v3', 'true');
+      }
+
+      const borekCloudProjSeeded = localStorage.getItem('canelia_borek_cloud_proj_v1') === 'true';
+      if (borekSeedV3?.proyeccionPrecios && !borekCloudProjSeeded) {
+        const existingBorekIdx = activeRecipes.findIndex((r) => r.id === borekSeedV3.id);
+        if (
+          existingBorekIdx !== -1 &&
+          (!activeRecipes[existingBorekIdx].proyeccionPrecios || activeRecipes[existingBorekIdx].proyeccionPrecios!.length === 0)
+        ) {
+          const porc = activeRecipes[existingBorekIdx].rendimientoPorciones || 8;
+          const upgradedBorek: Recipe = {
+            ...activeRecipes[existingBorekIdx],
+            proyeccionPrecios: borekSeedV3.proyeccionPrecios.map((sc) => ({
+              ...sc,
+              unidadesVenta: porc,
+              sublabel: `${porc} porciones ($${(porc * sc.precioUnitarioUSD).toFixed(2)} bandeja)`,
+            })),
+            updatedAt: Date.now(),
+          };
+          activeRecipes[existingBorekIdx] = upgradedBorek;
+          saveRecipeToCloud(upgradedBorek, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error updating Börek price projection to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_borek_cloud_proj_v1', 'true');
+      }
+
+      const rolesSeedForProj = INITIAL_RECIPES.find((r) => r.id === 'rec-roles-canela-16');
+      const rolesCloudProjSeeded = localStorage.getItem('canelia_roles_cloud_proj_v1') === 'true';
+      if (rolesSeedForProj?.proyeccionPrecios && !rolesCloudProjSeeded) {
+        const existingRolesIdx = activeRecipes.findIndex((r) => r.id === rolesSeedForProj.id);
+        if (
+          existingRolesIdx !== -1 &&
+          (!activeRecipes[existingRolesIdx].proyeccionPrecios || activeRecipes[existingRolesIdx].proyeccionPrecios!.length === 0)
+        ) {
+          const porc = activeRecipes[existingRolesIdx].rendimientoPorciones || 16;
+          const upgradedRoles: Recipe = {
+            ...activeRecipes[existingRolesIdx],
+            proyeccionPrecios: rolesSeedForProj.proyeccionPrecios.map((sc) => ({
+              ...sc,
+              unidadesVenta: porc,
+              sublabel: `${porc} roles ($${(porc * sc.precioUnitarioUSD).toFixed(2)} bandeja)`,
+            })),
+            updatedAt: Date.now(),
+          };
+          activeRecipes[existingRolesIdx] = upgradedRoles;
+          saveRecipeToCloud(upgradedRoles, currentUser.uid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error updating Roles de Canela price projection to cloud:', err);
+            }
+          });
+        }
+        localStorage.setItem('canelia_roles_cloud_proj_v1', 'true');
+      }
+
+      activeRecipes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setRecipes(activeRecipes);
+      saveRecipesToStorage(activeRecipes);
+    });
+
+    return () => {
+      unsubSales();
+      unsubCatalog();
+      unsubConfig();
+      unsubExpenses();
+      unsubSuppliers();
+      unsubInvestments();
+      unsubRecipes();
+    };
+  }, [currentUser]);
+
+  // Sync Telegram config to backend server (24/7 polling/webhook) and fall back to browser polling only if backend is unavailable
+  useEffect(() => {
+    let isCancelled = false;
+    let stopClientPolling: (() => void) | null = null;
+    let recentSyncTimer: ReturnType<typeof setInterval> | null = null;
+
+    const handleIncomingSale = async (newSale: Sale) => {
+      const deletedSaleIds = getDeletedSaleIds();
+      if (deletedSaleIds.has(newSale.id)) return;
+
+      let wasAdded = false;
+      setSales((prev) => {
+        if (prev.some((s) => s.id === newSale.id)) return prev;
+        wasAdded = true;
+        const updated = [newSale, ...prev];
+        saveSalesToStorage(updated);
+        return updated;
+      });
+
+      if (!wasAdded) return;
+
+      const { year, month } = parseYearMonth(newSale.fecha);
+      if (year && month) {
+        setSelectedYear(year);
+        setSelectedMonth(month);
+      }
+
+      if (currentUser) {
+        try {
+          await saveSaleToCloud(newSale, currentUser.uid);
+        } catch (e) {
+          console.error('Error saving telegram order to cloud:', e);
+        }
+      }
+
+      // Celebratory confetti on receiving order
+      try {
+        fireConfetti({
+          particleCount: 35,
+          spread: 55,
+          origin: { y: 0.8 },
+          colors: ['#0284c7', '#10b981', '#f59e0b', '#ec4899'],
+        });
+      } catch {}
+
+      setRecentSaleToast(newSale);
+    };
+
+    const syncRecentFromBackend = async () => {
+      if (isCancelled) return;
+      const serverSales = await fetchRecentServerSales();
+      if (isCancelled || serverSales.length === 0) return;
+
+      const deletedSaleIds = getDeletedSaleIds();
+      setSales((prev) => {
+        const existingIds = new Set(prev.map((s) => s.id));
+        const newlyAdded = serverSales.filter((s) => !existingIds.has(s.id) && !deletedSaleIds.has(s.id));
+        if (newlyAdded.length === 0) return prev;
+
+        const merged = [...newlyAdded, ...prev].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        saveSalesToStorage(merged);
+        setRecentSaleToast(newlyAdded[0]);
+        return merged;
+      });
+    };
+
+    const setupTelegramSync = async () => {
+      // Sync catalog/rates/config to backend WITHOUT wiping existing Firestore botToken when localStorage is empty
+      const backendStatus = await syncTelegramConfigToBackend({
+        config: telegramConfig,
+        catalog,
+        costConfig: config,
+        defaultTasa,
+        sheetsConfig: {
+          webhookUrl: sheetsConfig.webhookUrl,
+          autoSync: sheetsConfig.autoSync,
+        },
+      });
+
+      if (isCancelled) return;
+
+      // If server already has an active bot configured in Firestore, hydrate local state (e.g. new browser/device)
+      if (backendStatus?.isConnected && backendStatus.backendActive) {
+        if (!telegramConfig.isConnected) {
+          const hydrated: TelegramBotConfig = {
+            ...telegramConfig,
+            botUsername: backendStatus.botUsername || telegramConfig.botUsername,
+            botName: backendStatus.botName || telegramConfig.botName,
+            authorizedChatId: backendStatus.authorizedChatId ?? telegramConfig.authorizedChatId,
+            autoConfirmSale: backendStatus.autoConfirmSale ?? telegramConfig.autoConfirmSale ?? true,
+            isConnected: true,
+          };
+          setTelegramConfig(hydrated);
+          saveTelegramConfig(hydrated);
+        }
+
+        // Backend server is actively polling or listening via Webhook!
+        await syncRecentFromBackend();
+        recentSyncTimer = setInterval(() => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            syncRecentFromBackend();
+          }
+        }, 6000);
+        return;
+      }
+
+      if (!telegramConfig.isConnected || !telegramConfig.botToken) {
+        return;
+      }
+
+      // Fallback: browser-side polling only when backend server is unreachable
+      stopClientPolling = startTelegramPolling(
+        telegramConfig,
+        catalog,
+        defaultTasa,
+        async (newSale) => {
+          await handleIncomingSale(newSale);
+          if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
+            syncSaleToGoogleSheets(sheetsConfig.webhookUrl, newSale, 'add_sale')
+              .catch((err) => console.warn('No se pudo sincronizar pedido de Telegram con Google Sheets:', err));
+          }
+        },
+        config
+      );
+    };
+
+    setupTelegramSync();
+
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        syncRecentFromBackend();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+
+    return () => {
+      isCancelled = true;
+      if (stopClientPolling) stopClientPolling();
+      if (recentSyncTimer) clearInterval(recentSyncTimer);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+    };
+  }, [telegramConfig, catalog, defaultTasa, currentUser, config, sheetsConfig]);
+
+  // Save to storage whenever sales change
+  const updateSales = (newSales: Sale[]) => {
+    setSales(newSales);
+    saveSalesToStorage(newSales);
+  };
+
+  // Handlers for External Investments
+  const handleSaveInvestment = (investment: ExternalInvestment) => {
+    unmarkInvestmentAsDeleted(investment.id);
+    const exists = investments.some((inv) => inv.id === investment.id);
+    let updated: ExternalInvestment[];
+    if (exists) {
+      updated = investments.map((inv) => (inv.id === investment.id ? investment : inv));
+    } else {
+      updated = [investment, ...investments];
+    }
+    setInvestments(updated);
+    saveInvestmentsToStorage(updated);
+
+    if (currentUser) {
+      setCloudSyncStatus('syncing');
+      saveInvestmentToCloud(investment, currentUser.uid)
+        .then(() => {
+          setCloudSyncStatus('synced');
+        })
+        .catch((err) => {
+          if (isQuotaExhaustedError(err)) {
+            setCloudSyncStatus('quota-exhausted');
+          } else {
+            console.error('Error saving investment to cloud Firestore:', err);
+            setCloudSyncStatus('offline');
+          }
+        });
+    }
+  };
+
+  const handleDeleteInvestment = (investmentId: string) => {
+    markInvestmentAsDeleted(investmentId);
+    const updated = investments.filter((inv) => inv.id !== investmentId);
+    setInvestments(updated);
+    saveInvestmentsToStorage(updated);
+
+    if (currentUser) {
+      deleteInvestmentFromCloud(investmentId).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting investment from cloud Firestore:', err);
+        }
+      });
+    }
+  };
+
+  // Automatically recalculate recipe production costs when expenses or Euro exchange rate change
+  useEffect(() => {
+    setRecipes((prev) => {
+      const updated = recalculateAllRecipes(prev, expenses, defaultTasa || tasaDolarActual);
+      saveRecipesToStorage(updated);
+      return updated;
+    });
+  }, [expenses, tasaDolarActual, defaultTasa]);
+
+  // Handlers for Recipes Operations
+  const handleSaveRecipe = (recipe: Recipe) => {
+    unmarkRecipeAsDeleted(recipe.id);
+    const exists = recipes.some((r) => r.id === recipe.id);
+    let updated: Recipe[];
+    if (exists) {
+      updated = recipes.map((r) => (r.id === recipe.id ? recipe : r));
+    } else {
+      updated = [recipe, ...recipes];
+    }
+    setRecipes(updated);
+    saveRecipesToStorage(updated);
+
+    if (currentUser) {
+      setCloudSyncStatus('syncing');
+      saveRecipeToCloud(recipe, currentUser.uid)
+        .then(() => setCloudSyncStatus('synced'))
+        .catch((err) => {
+          if (isQuotaExhaustedError(err)) {
+            setCloudSyncStatus('quota-exhausted');
+          } else {
+            console.error('Error saving recipe to cloud Firestore:', err);
+          }
+        });
+    }
+  };
+
+  const handleDeleteRecipe = (id: string) => {
+    markRecipeAsDeleted(id);
+    setRecipes((prev) => {
+      const updated = prev.filter((r) => r.id !== id);
+      saveRecipesToStorage(updated);
+      return updated;
+    });
+
+    if (currentUser) {
+      deleteRecipeFromCloud(id).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting recipe from cloud Firestore:', err);
+        }
+      });
+    }
+  };
+
+  const handleRecalculateAllRecipes = () => {
+    const updated = recalculateAllRecipes(recipes, expenses, defaultTasa || tasaDolarActual);
+    setRecipes(updated);
+    saveRecipesToStorage(updated);
+  };
+
+  const handleApplyExpenseToRecipes = (
+    expense: ExpenseItem, 
+    targetIngredientName: string
+  ): { affectedCount: number; affectedRecipeNames: string[]; unitCostFormatted: string } => {
+    const result = applyExpensePriceToRecipes(
+      recipes,
+      expense,
+      targetIngredientName,
+      defaultTasa || tasaDolarActual
+    );
+
+    if (result.affectedCount > 0) {
+      setRecipes(result.updatedRecipes);
+      saveRecipesToStorage(result.updatedRecipes);
+
+      if (currentUser) {
+        bulkUploadRecipesToCloud(result.updatedRecipes, currentUser.uid).catch((err) => {
+          console.error('Error syncing updated recipes to cloud:', err);
+        });
+      }
+
+      fireConfetti({
+        particleCount: 50,
+        spread: 60,
+        origin: { y: 0.7 }
+      });
+    }
+
+    return {
+      affectedCount: result.affectedCount,
+      affectedRecipeNames: result.affectedRecipeNames,
+      unitCostFormatted: result.unitCostFormatted,
+    };
+  };
+
+  // Handlers for Expenses Operations
+  const handleSaveExpense = (expense: ExpenseItem) => {
+    unmarkExpenseAsDeleted(expense.id);
+    const exists = expenses.some((e) => e.id === expense.id);
+    let updated: ExpenseItem[];
+    if (exists) {
+      updated = expenses.map((e) => (e.id === expense.id ? expense : e));
+    } else {
+      updated = [expense, ...expenses];
+    }
+    setExpenses(updated);
+    saveExpensesToStorage(updated);
+
+    if (currentUser) {
+      setCloudSyncStatus('syncing');
+      saveExpenseToCloud(expense, currentUser.uid)
+        .then(() => {
+          setCloudSyncStatus('synced');
+        })
+        .catch((err) => {
+          if (isQuotaExhaustedError(err)) {
+            setCloudSyncStatus('quota-exhausted');
+          } else {
+            console.error('Error saving expense to cloud Firestore:', err);
+            setCloudSyncStatus('offline');
+          }
+        });
+    }
+
+    // Auto-sync to Google Sheets ("Gastos de Insumos") if enabled
+    if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
+      syncExpenseToGoogleSheets(sheetsConfig.webhookUrl, expense, exists ? 'update_expense' : 'add_expense')
+        .catch((err) => console.warn('No se pudo sincronizar el gasto con Google Sheets:', err));
+    }
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    markExpenseAsDeleted(id);
+    const updated = expenses.filter((e) => e.id !== id);
+    setExpenses(updated);
+    saveExpensesToStorage(updated);
+
+    if (currentUser) {
+      deleteExpenseFromCloud(id).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting expense from cloud Firestore:', err);
+        }
+      });
+    }
+
+    // Auto-sync deletion to Google Sheets ("Gastos de Insumos") if enabled
+    if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
+      deleteExpenseFromGoogleSheets(sheetsConfig.webhookUrl, id)
+        .catch((err) => console.warn('No se pudo eliminar el gasto de Google Sheets:', err));
+    }
+  };
+
+  // Handlers for Suppliers Operations
+  const handleSaveSupplier = (supplier: Supplier) => {
+    unmarkSupplierAsDeleted(supplier.id);
+    const exists = suppliers.some((s) => s.id === supplier.id);
+    let updated: Supplier[];
+    if (exists) {
+      updated = suppliers.map((s) => (s.id === supplier.id ? supplier : s));
+    } else {
+      updated = [...suppliers, supplier];
+    }
+    setSuppliers(updated);
+    saveSuppliersToStorage(updated);
+
+    if (currentUser) {
+      setCloudSyncStatus('syncing');
+      saveSupplierToCloud(supplier, currentUser.uid)
+        .then(() => {
+          setCloudSyncStatus('synced');
+        })
+        .catch((err) => {
+          if (isQuotaExhaustedError(err)) {
+            setCloudSyncStatus('quota-exhausted');
+          } else {
+            console.error('Error saving supplier to cloud Firestore:', err);
+          }
+        });
+    }
+  };
+
+  const handleDeleteSupplier = (id: string) => {
+    markSupplierAsDeleted(id);
+    const updated = suppliers.filter((s) => s.id !== id);
+    setSuppliers(updated);
+    saveSuppliersToStorage(updated);
+
+    if (currentUser) {
+      deleteSupplierFromCloud(id).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting supplier from cloud Firestore:', err);
+        }
+      });
+    }
+  };
+
+  const handleDeleteMultipleSuppliers = (ids: string[]) => {
+    ids.forEach((id) => markSupplierAsDeleted(id));
+    const set = new Set(ids);
+    const updated = suppliers.filter((s) => !set.has(s.id));
+    setSuppliers(updated);
+    saveSuppliersToStorage(updated);
+
+    if (currentUser) {
+      deleteMultipleSuppliersFromCloud(ids).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting multiple suppliers from cloud Firestore:', err);
+        }
+      });
+    }
+  };
+
+  const handleUpdateTasaDolar = (newRate: number) => {
+    setTasaDolarActual(newRate);
+    saveTasaDolar(newRate);
+  };
+
+  // Available years derived from recorded sales + current year
+  const availableYears = useMemo(() => {
+    const years = new Set<number>([2026, 2025]);
+    sales.forEach((s) => {
+      const { year } = parseYearMonth(s.fecha);
+      if (year) years.add(year);
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [sales]);
+
+  // Filtered sales for current selection (selectedYear & selectedMonth)
+  const currentFilteredSales = useMemo(() => {
+    return sales.filter((s) => {
+      const parsed = parseYearMonth(s.fecha);
+      const matchesYear = parsed.year === selectedYear;
+      const matchesMonth = selectedMonth === 'all' || parsed.month === selectedMonth;
+      return matchesYear && matchesMonth;
+    });
+  }, [sales, selectedYear, selectedMonth]);
+
+  // Calculated Summary for the current filtered view
+  const currentSummary = useMemo(() => {
+    return calculateSummaries(currentFilteredSales);
+  }, [currentFilteredSales]);
+
+  // Handlers for Sales Operations
+  const handleSaveSale = (saleData: Omit<Sale, 'id' | 'createdAt'>, existingId?: string) => {
+    let savedSale: Sale;
+    if (existingId) {
+      unmarkSaleAsDeleted(existingId);
+      // Edit existing
+      const existing = sales.find((s) => s.id === existingId);
+      savedSale = {
+        ...saleData,
+        id: existingId,
+        createdAt: existing ? existing.createdAt : Date.now(),
+      };
+      const updated = sales.map((s) => (s.id === existingId ? savedSale : s));
+      updateSales(updated);
+    } else {
+      // Create new
+      savedSale = {
+        ...saleData,
+        id: `sale-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+        createdAt: Date.now(),
+      };
+      updateSales([savedSale, ...sales]);
+      
+      // Joyful celebratory confetti on recording sale
+      try {
+        fireConfetti({
+          particleCount: 40,
+          spread: 60,
+          origin: { y: 0.8 },
+          colors: ['#f59e0b', '#10b981', '#ec4899', '#3b82f6'],
+        });
+      } catch (e) {
+        // Fallback gracefully
+      }
+    }
+
+    // Set recent sale toast shortcut so user can immediately view/send the receipt
+    setRecentSaleToast(savedSale);
+    setTimeout(() => {
+      setRecentSaleToast((prev) => (prev?.id === savedSale.id ? null : prev));
+    }, 10000);
+
+    // Persist to Firebase Cloud Firestore if user is authenticated
+    if (currentUser) {
+      saveSaleToCloud(savedSale, currentUser.uid).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving sale to cloud Firestore:', err);
+        }
+      });
+    }
+
+    // Auto-sync to Google Sheets ("Ventas") if enabled
+    if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
+      syncSaleToGoogleSheets(sheetsConfig.webhookUrl, savedSale, existingId ? 'update_sale' : 'add_sale')
+        .catch((err) => console.warn('No se pudo sincronizar la venta con Google Sheets:', err));
+    }
+  };
+
+  const handleDeleteSale = (id: string) => {
+    markSaleAsDeleted(id);
+    const updated = sales.filter((s) => s.id !== id);
+    updateSales(updated);
+
+    if (currentUser) {
+      deleteSaleFromCloud(id).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting sale from cloud Firestore:', err);
+        }
+      });
+    }
+
+    // Auto-sync deletion to Google Sheets ("Ventas") if enabled
+    if (sheetsConfig.webhookUrl && sheetsConfig.autoSync) {
+      deleteSaleFromGoogleSheets(sheetsConfig.webhookUrl, id)
+        .catch((err) => console.warn('No se pudo eliminar la venta de Google Sheets:', err));
+    }
+  };
+
+  const handleOpenEdit = (sale: Sale) => {
+    setEditingSale(sale);
+    setIsSaleModalOpen(true);
+  };
+
+  const handleOpenCreate = () => {
+    setEditingSale(null);
+    setIsSaleModalOpen(true);
+  };
+
+  const handleVoiceOrderParsed = (draftSale: Sale) => {
+    setEditingSale(draftSale);
+    setIsSaleModalOpen(true);
+  };
+
+  const handleSaveConfig = (newConfig: CostDistributionConfig) => {
+    setConfig(newConfig);
+    saveCostConfig(newConfig);
+
+    // CRITICAL: Protect product-specific sales!
+    // Only recalculate sales that DO NOT have custom margins and whose product does not have custom catalog percentages.
+    const currentCat = catalog;
+    const updated = sales.map((s) => {
+      const hasCustomItem = s.items?.some((it) => it.personalizarCostos && it.costos);
+      const matchedCat = matchProductInCatalog(s.nombreProducto, currentCat);
+      const isCatalogCustom = Boolean(matchedCat?.personalizarCostos && matchedCat?.costos);
+
+      // If the sale has product-specific margins, DO NOT overwrite it with global config!
+      if (hasCustomItem || isCatalogCustom) {
+        return s;
+      }
+
+      const reabastecimientoBs = Number((s.totalVenta * newConfig.reabastecimiento).toFixed(2));
+      const pagoMamaBs = Number((s.totalVenta * newConfig.pagoMama).toFixed(2));
+      const luzGasBs = Number((s.totalVenta * newConfig.luzGas).toFixed(3));
+      const gananciaLimpiaBs = Number((s.totalVenta * newConfig.gananciaLimpia).toFixed(2));
+
+      return {
+        ...s,
+        reabastecimientoPorcentaje: newConfig.reabastecimiento,
+        reabastecimientoBs,
+        pagoMamaPorcentaje: newConfig.pagoMama,
+        pagoMamaBs,
+        luzGasPorcentaje: newConfig.luzGas,
+        luzGasBs,
+        gananciaLimpiaPorcentaje: newConfig.gananciaLimpia,
+        gananciaLimpiaBs,
+      };
+    });
+    updateSales(updated);
+
+    if (currentUser) {
+      saveCostConfigToCloud(newConfig).catch(console.error);
+    }
+  };
+
+  const handleSaveCatalog = (newCatalog: ProductCatalogItem[]) => {
+    setCatalog(newCatalog);
+    saveCatalog(newCatalog);
+
+    // Reconcile sales with the updated catalog so products with custom margins
+    // (e.g. Torta Pequeña at 39.9%) are updated to the latest product specifications
+    const reconciled = sales.map((s) => reconcileSaleWithCatalog(s, newCatalog, config));
+    updateSales(reconciled);
+
+    if (currentUser) {
+      bulkUploadCatalogToCloud(newCatalog, currentUser.uid).catch(console.error);
+      bulkUploadSalesToCloud(reconciled, currentUser.uid).catch(console.error);
+    }
+  };
+
+  const handleImportSales = (importedSales: Sale[]) => {
+    // Merge new sales avoiding duplicate IDs
+    const existingIds = new Set(sales.map((s) => s.id));
+    const toAdd = importedSales.filter((s) => !existingIds.has(s.id));
+    const merged = [...toAdd, ...sales];
+    updateSales(merged);
+
+    if (currentUser && toAdd.length > 0) {
+      bulkUploadSalesToCloud(toAdd, currentUser.uid).catch(console.error);
+    }
+  };
+
+  return (
+    <div className="min-h-screen min-h-dvh w-full overflow-x-clip bg-slate-50 dark:bg-[#040508] text-slate-800 dark:text-slate-100 flex transition-colors selection:bg-amber-500 selection:text-slate-950">
+      
+      {/* Left Expandable/Collapsible Sidebar */}
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onOpenCloudSync={() => setIsCloudSyncOpen(true)}
+        onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        currentUser={currentUser}
+        cloudSyncStatus={cloudSyncStatus}
+        isSheetsConnected={Boolean(sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim())}
+        salesCount={sales.length}
+        expensesCount={expenses.length}
+        recipesCount={recipes.length}
+        catalogCount={catalog.length}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={toggleSidebarCollapse}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onOpenTelegramBot={() => setIsTelegramModalOpen(true)}
+        isTelegramConnected={telegramConfig.isConnected}
+      />
+
+      {/* Main App Content Area (Padded on desktop for fixed sidebar) */}
+      <div className={`flex-1 flex flex-col min-w-0 w-full min-h-screen min-h-dvh transition-all duration-300 ${
+        isSidebarCollapsed ? 'md:pl-[72px]' : 'md:pl-64'
+      }`}>
+        {/* Top Main Navigation Header */}
+        <Header
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          onSelectYear={setSelectedYear}
+          onSelectMonth={setSelectedMonth}
+          availableYears={availableYears}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onOpenNewSale={handleOpenCreate}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
+          onOpenCloudSync={() => setIsCloudSyncOpen(true)}
+          currentUser={currentUser}
+          cloudSyncStatus={cloudSyncStatus}
+          currencyMode={currencyMode}
+          onChangeCurrencyMode={setCurrencyMode}
+          theme={theme}
+          defaultTasa={defaultTasa}
+          tasaDolarActual={tasaDolarActual}
+          isSheetsConnected={Boolean(sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim())}
+          sales={sales}
+          expenses={expenses}
+          onToggleSidebar={() => {
+            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+              setIsMobileSidebarOpen((prev) => !prev);
+            } else {
+              toggleSidebarCollapse();
+            }
+          }}
+          isSidebarCollapsed={isSidebarCollapsed}
+        />
+
+      {/* Quota Exhausted Safe-Mode Banner */}
+      {cloudSyncStatus === 'quota-exhausted' && (
+        <aside aria-label="Aviso de sincronización" className="bg-amber-500/10 dark:bg-amber-950/40 border-b border-amber-500/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          <div className="max-w-[1720px] mx-auto w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                <strong>Modo Local Activo:</strong> Se alcanzó la cuota diaria de escrituras gratuitas de Google Cloud Firestore. 
+                <span className="opacity-90 ml-1">Tus ventas, gastos y proveedores se siguen registrando con total normalidad y están 100% seguros en este navegador.</span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCloudSyncOpen(true)}
+              className="text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-white font-semibold underline cursor-pointer shrink-0 ml-auto"
+            >
+              Ver estado de la nube
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {/* Main Page Container */}
+      <main className="flex-1 max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        
+        {/* KPI Financial Metric Cards (Solo visible en Dashboard y Ventas) */}
+        {(activeTab === 'dashboard' || activeTab === 'ventas') && (
+          <SummaryCards
+            summary={currentSummary}
+            config={config}
+            currencyMode={currencyMode}
+            averageExchangeRate={defaultTasa}
+            showArqueo={activeTab !== 'ventas'}
+          />
+        )}
+
+        {/* Dynamic Views Content based on active tab */}
+        {activeTab === 'ventas' && (
+          <SalesTable
+            sales={currentFilteredSales}
+            config={config}
+            currencyMode={currencyMode}
+            onEditSale={handleOpenEdit}
+            onDeleteSale={handleDeleteSale}
+            onAddNewSale={handleOpenCreate}
+            summary={currentSummary}
+            tasaDolarActual={tasaDolarActual}
+            tasaEuroActual={defaultTasa}
+            catalog={catalog}
+          />
+        )}
+
+        <Suspense
+          fallback={
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
+              <div className="w-7 h-7 rounded-full border-2 border-amber-500/30 border-t-amber-500 animate-spin" />
+              <span className="text-xs font-medium">Cargando sección...</span>
+            </div>
+          }
+        >
+          {activeTab === 'dashboard' && (
+            <VisualDashboard
+              sales={currentFilteredSales}
+              allSales={sales}
+              selectedYear={selectedYear}
+              selectedMonth={selectedMonth}
+              summary={currentSummary}
+              config={config}
+              currencyMode={currencyMode}
+              onSelectMonth={setSelectedMonth}
+            />
+          )}
+
+          {activeTab === 'acumulado' && (
+            <AcumuladoSummaryView
+              allSales={sales}
+              expenses={expenses}
+              selectedYear={selectedYear}
+              selectedMonth={selectedMonth}
+              config={config}
+              currencyMode={currencyMode}
+              onSelectMonth={(month) => {
+                setSelectedMonth(month);
+                setActiveTab('dashboard');
+              }}
+              onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
+              summary={currentSummary}
+            />
+          )}
+
+          {activeTab === 'gastos' && (
+            <ExpensesView
+              expenses={expenses}
+              suppliers={suppliers}
+              recipes={recipes}
+              allSales={sales}
+              config={config}
+              selectedYear={selectedYear}
+              selectedMonth={selectedMonth}
+              currencyMode={currencyMode}
+              tasaDolarActual={tasaDolarActual}
+              summary={currentSummary}
+              onSaveExpense={handleSaveExpense}
+              onDeleteExpense={handleDeleteExpense}
+              onSaveSupplier={handleSaveSupplier}
+              onDeleteSupplier={handleDeleteSupplier}
+              onDeleteMultipleSuppliers={handleDeleteMultipleSuppliers}
+              onUpdateTasaDolar={handleUpdateTasaDolar}
+              onUpdateRecipesWithExpense={handleApplyExpenseToRecipes}
+            />
+          )}
+
+          {activeTab === 'recetas' && (
+            <RecipesView
+              recipes={recipes}
+              catalog={catalog}
+              expenses={expenses}
+              tasaCambio={defaultTasa || tasaDolarActual}
+              onSaveRecipe={handleSaveRecipe}
+              onDeleteRecipe={handleDeleteRecipe}
+              onRecalculateAll={handleRecalculateAllRecipes}
+            />
+          )}
+
+          {activeTab === 'productos' && (
+            <ProductsCatalogView
+              catalog={catalog}
+              config={config}
+              defaultTasa={defaultTasa}
+              currencyMode={currencyMode}
+              onSaveCatalog={handleSaveCatalog}
+            />
+          )}
+
+          {activeTab === 'inversion' && (
+            <ExternalInvestmentsView
+              investments={investments}
+              tasaDolarActual={tasaDolarActual}
+              currencyMode={currencyMode}
+              onSaveInvestment={handleSaveInvestment}
+              onDeleteInvestment={handleDeleteInvestment}
+            />
+          )}
+        </Suspense>
+
+      </main>
+
+      {/* Footer */}
+      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+        <div className="max-w-[1720px] w-full mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>
+            Gestor de Ventas & Finanzas • Sincronización continua y cálculo automático de costos
+          </span>
+          <div className="flex items-center gap-3">
+            <span>Reabastecimiento: {(config.reabastecimiento * 100).toFixed(1)}%</span>
+            <span>•</span>
+            <span>Mano de Obra: {(config.pagoMama * 100).toFixed(1)}%</span>
+            <span>•</span>
+            <span>Luz & Gas: {(config.luzGas * 100).toFixed(1)}%</span>
+            <span>•</span>
+            <span className="font-semibold text-emerald-700">Ganancia: {(config.gananciaLimpia * 100).toFixed(1)}%</span>
+          </div>
+        </div>
+      </footer>
+      </div>
+
+      {/* Modals (lazy-loaded on open) */}
+      <Suspense fallback={null}>
+        {isSaleModalOpen && (
+          <SaleModal
+            isOpen={isSaleModalOpen}
+            onClose={() => {
+              setIsSaleModalOpen(false);
+              setEditingSale(null);
+            }}
+            onSave={handleSaveSale}
+            initialSale={editingSale}
+            config={config}
+            catalog={catalog}
+            defaultTasa={defaultTasa}
+          />
+        )}
+
+        {isSettingsOpen && (
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            config={config}
+            onSaveConfig={handleSaveConfig}
+            defaultTasa={defaultTasa}
+            onSaveDefaultTasa={setDefaultTasa}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            uiStyle={uiStyle}
+            onToggleUIStyle={toggleUIStyle}
+          />
+        )}
+
+        {isSheetsSyncOpen && (
+          <GoogleSheetsSyncModal
+            isOpen={isSheetsSyncOpen}
+            onClose={() => setIsSheetsSyncOpen(false)}
+            sales={sales}
+            expenses={expenses}
+            config={config}
+            onImportSales={handleImportSales}
+            sheetsConfig={sheetsConfig}
+            onSaveSheetsConfig={(newCfg) => {
+              setSheetsConfig(newCfg);
+              saveSheetsConfig(newCfg);
+            }}
+          />
+        )}
+
+        {isCloudSyncOpen && (
+          <CloudSyncModal
+            isOpen={isCloudSyncOpen}
+            onClose={() => setIsCloudSyncOpen(false)}
+            currentUser={currentUser}
+            cloudSyncStatus={cloudSyncStatus}
+            salesCount={sales.length}
+            localSales={sales}
+            onForceSync={() => {
+              if (currentUser) {
+                bulkUploadSalesToCloud(sales, currentUser.uid);
+              }
+            }}
+          />
+        )}
+
+        {isTelegramModalOpen && (
+          <TelegramBotModal
+            isOpen={isTelegramModalOpen}
+            onClose={() => setIsTelegramModalOpen(false)}
+            config={telegramConfig}
+            onSaveConfig={(newCfg) => {
+              setTelegramConfig(newCfg);
+              saveTelegramConfig(newCfg);
+            }}
+            catalog={catalog}
+            defaultTasa={defaultTasa}
+            onOrderCreatedFromBot={async (newSale) => {
+              const deletedIds = getDeletedSaleIds();
+              if (deletedIds.has(newSale.id)) return;
+              setSales((prev) => {
+                if (prev.some((s) => s.id === newSale.id)) return prev;
+                const next = [newSale, ...prev];
+                saveSalesToStorage(next);
+                return next;
+              });
+              if (currentUser) {
+                try {
+                  await saveSaleToCloud(newSale, currentUser.uid);
+                } catch (e) {
+                  console.error('Error saving telegram order to cloud:', e);
+                }
+              }
+              setRecentSaleToast(newSale);
+            }}
+          />
+        )}
+      </Suspense>
+
+      {/* Permanently Anchored Floating Menu Button for Mobile
+          Ensures the 3-line hamburger menu is ALWAYS accessible no matter how far down the user scrolls */}
+      <div className="md:hidden fixed bottom-6 left-5 z-40">
+        <button
+          type="button"
+          onClick={() => setIsMobileSidebarOpen(true)}
+          className="p-3 rounded-2xl bg-slate-900/95 dark:bg-[#12151e]/95 text-amber-400 hover:text-white backdrop-blur-md shadow-2xl border border-amber-500/40 hover:border-amber-400 active:scale-95 transition-all flex items-center gap-2 group cursor-pointer"
+          title="Abrir menú de navegación"
+          aria-label="Menú principal"
+        >
+          <Menu className="w-5 h-5 text-amber-500 group-hover:scale-110 transition-transform" />
+          <span className="text-xs font-bold text-white pr-1">Menú</span>
+        </button>
+      </div>
+
+      {/* Floating Shortcut Toast when a sale is created/updated (stacked above FAB) */}
+      {recentSaleToast && (
+        <div className="fixed bottom-24 right-5 z-40 bg-slate-900 text-white dark:bg-[#1a1e2b] dark:text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-500/50 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <span className="p-2 rounded-xl bg-amber-500 text-slate-950 font-bold shrink-0">
+            <Receipt className="w-4 h-4" />
+          </span>
+          <div className="text-left pr-2">
+            <div className="text-xs font-bold truncate max-w-[180px]">
+              Venta de {recentSaleToast.cliente}
+            </div>
+            <div className="text-[11px] text-amber-400 font-semibold">
+              ${(recentSaleToast.totalVentaUSD || 0).toFixed(2)} USD • {(recentSaleToast.totalVenta || 0).toLocaleString('es-VE')} Bs.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setReceiptModalSale(recentSaleToast);
+              setRecentSaleToast(null);
+            }}
+            className="px-3 py-1.5 text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl transition-all shadow-xs cursor-pointer whitespace-nowrap"
+          >
+            Ver Recibo
+          </button>
+          <button
+            type="button"
+            onClick={() => setRecentSaleToast(null)}
+            className="p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            title="Cerrar notificación"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Receipt Modal */}
+      {receiptModalSale && (
+        <Suspense fallback={null}>
+          <ReceiptModal
+            isOpen={Boolean(receiptModalSale)}
+            onClose={() => setReceiptModalSale(null)}
+            sale={receiptModalSale}
+            tasaRefFallback={defaultTasa}
+          />
+        </Suspense>
+      )}
+
+      {/* Voice-to-Order Floating Action Button (Mobile & Desktop) */}
+      <VoiceOrderButton
+        catalog={catalog}
+        defaultTasa={defaultTasa}
+        onOrderParsed={handleVoiceOrderParsed}
+      />
+
+    </div>
+  );
+}
