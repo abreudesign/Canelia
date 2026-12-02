@@ -125,7 +125,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   if (/^\/(?:pedido|pedidos|venta|ventas)\b/i.test(raw)) {
     return 'sale';
   }
-  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv)\b/i.test(raw)) {
+  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa)\b/i.test(raw)) {
     return 'query';
   }
 
@@ -138,8 +138,11 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
     );
 
   const queryStrongPatterns = [
+    /\b(compara|comparar|comparame|comparacion|comparativa)\b/,
+    /\b(sale\s+mejor|sale\s+mas\s+barato|es\s+mas\s+barat[oa]|cuesta\s+menos|cual\s+(?:conviene|es\s+mejor)|cuales?\s+(?:convienen|son\s+mejores)|mejor\s+precio|mejores\s+precios|donde\s+(?:es|sale|esta)\s+mas\s+barat[oa])\b/,
+    /\b(vs\.?|versus|contra\s+(?:los?\s+)?(?:gastos?|insumos?|recetas?|proveedores?|precios?))\b/,
     /\b(en cuanto|a cuanto|a como)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|cuesta|esta)\b/,
-    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|he\s+vendido|he\s+gastado|llevo)\b/,
+    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|he\s+vendido|he\s+gastado|llevo|me\s+ahorro|ahorro)\b/,
     /\bcuantas?\s+(ventas|pedidos|gastos|recetas|porciones|pedazos)\b/,
     /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa|ingredientes|insumos|productos)\b/,
     /^(?:el\s+|la\s+|los\s+|las\s+)?(costo|costos|precio|precios|margen|margenes|ganancia|rentabilidad|rendimiento|receta|ingredientes)\s+(de|del|para)\b/,

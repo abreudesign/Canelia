@@ -1236,7 +1236,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       await sendServerTelegramMessage(
         token,
         chatId,
-        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 3 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"¿Cuánto me cuesta hacer los roles y qué ganancia me queda a $1.25?"</i>\n• <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n🧾 <b>2. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el nombre del proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>) para vincularlo automáticamente.\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos Kiri y 2.130 en leche San Simón en Maraplus por pago móvil"</i>\n• <i>También puedes usar <code>/gasto ...</code> para forzar modo compra.</i>\n\n🎂 <b>3. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Irais Valles 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
+        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 4 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"Costo de la torta de piña"</i> o <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n⚖️ <b>2. Comparar Precios vs. Tus Gastos y Recetas:</b>\n• <code>/comparar</code> <i>30 huevos $4,23 y nueces 100g $2,67 en Saturno</i>\n• O escribe natural: <i>"Compara ciruelas 200g $1,60 contra De Candido"</i>\n\n🧾 <b>3. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>).\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos Kiri en Maraplus por pago móvil"</i>\n\n🎂 <b>4. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Irais Valles 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
       );
       return null;
     }
@@ -1334,20 +1334,29 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
     }
 
     const intent = classifyTelegramMessageIntent(incomingText);
+    const isComparisonCommand = /^\/(?:comparar|compara|comparativa)\b/i.test(incomingText.trim())
+      || /\b(?:comparar|compara|comparame|comparacion|comparativa)\b/i.test(incomingText);
+
     const cleanedText = incomingText
-      .replace(/^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv)\s*/i, '')
+      .replace(/^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa)\s*/i, '')
       .trim();
 
     if (intent === 'query') {
       const statusSent = await sendServerTelegramMessage(
         token,
         chatId,
-        '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
+        isComparisonCommand
+          ? '⚖️ <i>Comparando precios contra tu historial de gastos, proveedores y recetas...</i>'
+          : '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
       );
       await processQueryAndReplyOnTelegram({
         token,
         chatId,
-        question: cleanedText || incomingText,
+        question: cleanedText
+          ? (isComparisonCommand && !/\bcompar/i.test(cleanedText)
+              ? `Compara estos precios contra mis gastos registrados, proveedores y recetas: ${cleanedText}`
+              : cleanedText)
+          : incomingText,
         statusMessageId: statusSent.messageId,
       });
       return null;

@@ -225,6 +225,27 @@ function buildAdvisorContextSnapshot(params: {
     }
   }
 
+  // Build complete recent/historical purchase log so comparisons can contrast ANY store, date & presentation
+  const historialComprasInsumos = expenses
+    .filter((exp) => exp.tipo === 'reabastecimiento')
+    .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+    .slice(0, 100)
+    .map((exp) => {
+      const analysis = analyzeExpenseUnitCost(exp);
+      return {
+        fecha: exp.fecha,
+        nombre: exp.nombre,
+        proveedor: exp.proveedor || 'Sin proveedor',
+        cantidad: exp.cantidad,
+        unidad: exp.unidad,
+        presentacion: exp.pesoOContenido || undefined,
+        costoUSD: Number((exp.costoUSD || 0).toFixed(2)),
+        costoBs: Math.round(exp.costoBs || 0),
+        precioRefUSD: analysis ? Number(analysis.unitReferenceCostUSD.toFixed(2)) : undefined,
+        unidadRef: analysis?.unitReferenceLabel,
+      };
+    });
+
   const currentMonthPrefix = todayDate.slice(0, 7);
   const monthSales = sales.filter((s) => String(s.fecha || '').startsWith(currentMonthPrefix));
   const monthExpenses = expenses.filter((e) => String(e.fecha || '').startsWith(currentMonthPrefix));
@@ -243,7 +264,8 @@ function buildAdvisorContextSnapshot(params: {
       precioUSD: c.precioSugeridoUSD,
       precioBsUSD_BCV: Math.round((c.precioSugeridoUSD || 0) * safeUsd),
     })),
-    insumosMenorPrecio: Array.from(ingredientMap.values()).slice(0, 45),
+    insumosMenorPrecio: Array.from(ingredientMap.values()).slice(0, 50),
+    historialComprasInsumos,
     resumenMesActual: {
       mes: currentMonthPrefix,
       cantidadVentas: monthSales.length,
@@ -307,7 +329,12 @@ Reglas clave:
    - Sé directa, práctica y breve (ideal para leer rápido en el celular durante un bazar o compra).
 4. Si la usuaria pregunta por un producto o ingrediente que no está en sus recetas/gastos todavía, dilo con honestidad sin inventar datos.
 5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Mara Plus").
-6. LISTAS DE COMPRAS / SUPERMERCADO: Si te piden lista de ingredientes para una o varias recetas o para comparar precios en el supermercado, agrupa los ingredientes clave de esas recetas, muestra las cantidades que usa y tu precio de referencia actual (en $ y Bs BCV) para que pueda comparar al momento.`;
+6. LISTAS DE COMPRAS / SUPERMERCADO: Si te piden lista de ingredientes para una o varias recetas o para comparar precios en el supermercado, agrupa los ingredientes clave de esas recetas, muestra las cantidades que usa y tu precio de referencia actual (en $ y Bs BCV) para que pueda comparar al momento.
+7. COMPARATIVAS DE PRECIOS (/comparar o keyword "compara/comparativa"):
+   - Normaliza SIEMPRE al mismo peso o unidad antes de comparar ($/kg, $/100g, $/L, $/unidad o $/huevo), aclarando el empaque (ej. harina 900g vs 1kg, nueces 100g vs 130g, ciruelas 200g vs 500g).
+   - Convierte montos en Bolívares usando Dólar BCV (dolarBCV_Bs) salvo que indiquen otra tasa.
+   - Compara contra TODAS las compras reales relevantes en "historialComprasInsumos" (citando proveedor, fecha y precio anterior) y contra el costo activo de las "recetas".
+   - Indica claramente el ganador, la diferencia exacta ($/Bs y %), si reemplaza al costo más barato actual del recetario y cuánto ahorra por unidad/kg y en las recetas afectadas.`;
 
   const prompt = `${historyBlock}
 Datos actuales reales de Canelia (${todayDate}):

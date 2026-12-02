@@ -436,10 +436,10 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] text-slate-700 dark:text-slate-300">
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
                 <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" /> Consultar Costos y Precios
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-500" /> Consultar y Comparar Precios
                 </span>
                 <p className="leading-snug">
-                  Pregunta por texto o voz: <i>"¿En cuánto puedo vender un pedazo de torta de piña en 8 o 16?"</i> o <i>"/consulta margen de roles a $1.25"</i>.
+                  Pregunta o compara con <i>/comparar</i> o <i>"compara 30 huevos $4,23 y harina $0,97"</i>, o consulta <i>"Costo de la torta de piña"</i>.
                 </p>
               </div>
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
