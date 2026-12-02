@@ -191,6 +191,15 @@ function buildAdvisorContextSnapshot(params: {
       gananciaActualUSD: Number((rec.gananciaEstimadaUSD || 0).toFixed(2)),
       opcionesPrecio: priceScenarios,
       divisionPorPedazos: cakePortions,
+      ingredientes: (rec.ingredientes || []).map((ing) => ({
+        nombre: ing.nombreInsumo,
+        cantidad: ing.cantidadConsumo,
+        unidad: ing.unidadConsumo,
+        categoria: ing.categoriaItem || 'materia_prima',
+        costoRefUSD: Number((ing.costoCompraUSD || 0).toFixed(2)),
+        unidadRef: ing.unidadCompraReferencia,
+        costoRecetaUSD: Number((ing.costoTotalUSD || 0).toFixed(2)),
+      })),
     };
   });
 
@@ -297,7 +306,8 @@ Reglas clave:
    - NUNCA uses Markdown (**negrita**, ### títulos, ni tablas con |). Usa viñetas con "•" y saltos de línea limpios.
    - Sé directa, práctica y breve (ideal para leer rápido en el celular durante un bazar o compra).
 4. Si la usuaria pregunta por un producto o ingrediente que no está en sus recetas/gastos todavía, dilo con honestidad sin inventar datos.
-5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Mara Plus").`;
+5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Mara Plus").
+6. LISTAS DE COMPRAS / SUPERMERCADO: Si te piden lista de ingredientes para una o varias recetas o para comparar precios en el supermercado, agrupa los ingredientes clave de esas recetas, muestra las cantidades que usa y tu precio de referencia actual (en $ y Bs BCV) para que pueda comparar al momento.`;
 
   const prompt = `${historyBlock}
 Datos actuales reales de Canelia (${todayDate}):

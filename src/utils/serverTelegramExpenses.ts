@@ -132,22 +132,26 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   const norm = normalizeText(raw);
   const hasQuestionMark = raw.includes('?') || raw.includes('¿');
 
+  const isExplicitTransactionLog =
+    /\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|vendi\s+\d*\s*\w+|vendio\s+\d*\s*\w+|gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(
+      norm
+    );
+
   const queryStrongPatterns = [
     /\b(en cuanto|a cuanto|a como)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|cuesta|esta)\b/,
     /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|he\s+vendido|he\s+gastado|llevo)\b/,
     /\bcuantas?\s+(ventas|pedidos|gastos|recetas|porciones|pedazos)\b/,
-    /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa)\b/,
-    /\b(dime|calcula|calculame|indicame|muestrame|pasame|dame|revisame|explicame)\b/,
+    /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa|ingredientes|insumos|productos)\b/,
+    /^(?:el\s+|la\s+|los\s+|las\s+)?(costo|costos|precio|precios|margen|margenes|ganancia|rentabilidad|rendimiento|receta|ingredientes)\s+(de|del|para)\b/,
+    /\b(dime|calcula|calculame|indicame|muestrame|pasame|dame|revisame|explicame|hazme|arma|armame|preparame|listame|recomiendame|sugiereme)\b/,
+    /\b(lista\s+de\s+(?:ingredientes|insumos|compras)|que\s+(?:lleva|necesito|ingredientes\s+lleva)|comparar\s+precios|ver\s+la\s+diferencia|ir\s+al\s+supermercado|voy\s+a\s+un\s+supermercado)\b/,
     /\bsi\s+(la|lo|los|las)?\s*(pico|divido|corto|parto|vendo)\s+(en|a)\s+\d+/,
     /\b(precio\s+sugerido|precio\s+ideal|margen\s+de\s+ganancia|tasa\s+bcv|dolar\s+bcv|euro\s+bcv|a\s+bcv\s+hoy)\b/,
     /^(?:y\s+)?(en\s+bolivares|a\s+bcv|en\s+dolares|si\s+la\s+pico|si\s+lo\s+pico|si\s+vendo|por\s+pedazo|entera|y\s+a\s+\d)/,
     /\b(como\s+guardo|como\s+registro|puedo\s+preguntarte|que\s+puedes\s+hacer)\b/,
   ];
 
-  const isExplicitTransactionLog =
-    /\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|vendi\s+una?|gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(norm);
-
-  if (queryStrongPatterns.some((pat) => pat.test(norm))) {
+  if (!isExplicitTransactionLog && queryStrongPatterns.some((pat) => pat.test(norm))) {
     return 'query';
   }
 
@@ -158,14 +162,14 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   const expenseStrongPatterns = [
     /\b(gaste|gasto|compre|compra|pague|factura|recibo|ticket|boleta|nota de entrega)\b/,
     /\b(supermercado|maraplus|mara plus|canta claro|de candido|mundo dulce|makro|farmatodo|automercado|distribuidora|abasto|bodegon)\b/,
-    /\b(insumo|insumos|reabastecimiento|materia prima|equipamiento|bombona|gas comunal)\b/,
+    /\b(insumo|insumos|ingrediente|ingredientes|reabastecimiento|materia prima|equipamiento|bombona|gas comunal)\b/,
     /\b(harina|huevos?|huevo|leche|azucar|mantequilla|margarina|levadura|vainilla|polvo de hornear|cacao|aceite|nueces|nuez|canela|sal|colorante|vinagre|maicena|bicarbonato|esencia|bolsas?|domos?|envases?|cajas?|moldes?|espatula|batidora)\b/,
     /\b(carton|cartones|bulto|bultos|saco|sacos|paquete|paquetes|litro|litros|kilo|kilos|gramos?)\b/,
   ];
 
   const saleStrongPatterns = [
-    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|cliente)\b/,
-    /\b(torta|tortas|ponque|quesillo|marquesa|cupcake|cupcakes|roles de canela|galletas craqueladas|porcion|porciones|rebanada)\b/,
+    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|me pidio|me encargo|cliente)\b/,
+    /\b(torta|tortas|ponque|quesillo|marquesa|cupcake|cupcakes|roles?|borek|galletas?|porcion|porciones|rebanada)\b/,
     /\b(cumpleanos|aniversario|bautizo|delivery|domicilio|retiro en tienda|para llevar)\b/,
     /\b(grande|mediana|pequena|cuarto|medio kilo|1\s*kg)\b/,
   ];
@@ -182,14 +186,32 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   for (const pat of saleStrongPatterns) {
     if (pat.test(norm)) saleScore += 2;
   }
-  // Common sale phrasing: "para Elisabeth", "de Carlos Mendoza" combined with pastry product
-  if (/\bpara\s+[a-z]{3,}\b/.test(norm) && /\b(torta|quesillo|galletas?|roles?|porcion)\b/.test(norm)) {
+
+  const nonClientWords = new Set([
+    'roles', 'rol', 'torta', 'tortas', 'galletas', 'galleta', 'borek', 'quesillo',
+    'bazar', 'evento', 'hacer', 'preparar', 'vender', 'comparar', 'comprar',
+    'hoy', 'manana', 'ayer', 'llevar', 'regalar', 'picar', 'dividir', 'reposteria',
+  ]);
+  const paraMatch = norm.match(/\bpara\s+([a-z]{3,})\b/);
+  const hasRealClientPhrase = Boolean(paraMatch && !nonClientWords.has(paraMatch[1]));
+  if (hasRealClientPhrase && /\b(torta|quesillo|galletas?|roles?|borek|porcion)\b/.test(norm)) {
     saleScore += 2;
   }
 
-  // Disambiguate baked goods purchased vs sold: "galletas craqueladas" or "torta" for a client -> sale
+  const hasMoney =
+    /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) ||
+    /\$\s*\d+/.test(raw);
+  const hasExplicitSaleAction =
+    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|me pidio|me encargo|delivery|retiro en tienda)\b/.test(
+      norm
+    );
+
   if (saleScore > 0 && expenseScore === 0) {
-    return 'sale';
+    // Only auto-register a sale when there is actual sale intent (order verb, money, or explicit client)
+    if (hasExplicitSaleAction || hasMoney || hasRealClientPhrase) {
+      return 'sale';
+    }
+    return 'ambiguous';
   }
   if (expenseScore > 0 && saleScore === 0) {
     return 'expense';
@@ -197,16 +219,14 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   if (expenseScore >= saleScore + 2) {
     return 'expense';
   }
-  if (saleScore >= expenseScore + 2) {
+  if (saleScore >= expenseScore + 2 && (hasExplicitSaleAction || hasMoney || hasRealClientPhrase)) {
     return 'sale';
   }
 
-  // If both scores are close or 0, check if there's an amount; if unsure, ask user with quick buttons
   if (expenseScore > 0 && saleScore > 0) {
     return 'ambiguous';
   }
 
-  const hasMoney = /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) || /\$\s*\d+/.test(raw);
   if (hasMoney) {
     return 'ambiguous';
   }
