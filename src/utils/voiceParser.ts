@@ -334,12 +334,9 @@ export function extractProductDescription(
       .join(' • ');
   }
 
-  // Fallback to matched catalog item description
-  if (matchedItem?.descripcion) {
-    return matchedItem.descripcion;
-  }
-
-  return 'Torta artesanal fresca de repostería';
+  // Leave description empty unless the user explicitly dictated custom details
+  void matchedItem;
+  return '';
 }
 
 /**

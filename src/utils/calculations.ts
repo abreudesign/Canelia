@@ -277,6 +277,13 @@ export function reconcileSaleWithCatalog(
           gananciaLimpiaBs: Number((itemSubtotal * matched.costos.gananciaLimpia).toFixed(2)),
         };
       }
+      if (matched) {
+        return {
+          ...it,
+          catalogId: it.catalogId || matched.id,
+          tipo: it.tipo || matched.tipo,
+        };
+      }
       return it;
     });
 

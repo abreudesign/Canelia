@@ -779,6 +779,31 @@ async function persistConfirmedExpensesAndRecipes(
   }
 }
 
+async function refreshCatalogAndCostConfigFromFirestore(): Promise<void> {
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    const [cfgSnap, prodSnap] = await Promise.all([
+      getDoc(doc(db, 'settings', 'costConfig')),
+      getDocs(collection(db, 'products')),
+    ]);
+    if (cfgSnap.exists()) {
+      cachedCostConfig = { ...DEFAULT_COST_CONFIG, ...(cfgSnap.data() as CostDistributionConfig) };
+    }
+    if (!prodSnap.empty) {
+      const items: ProductCatalogItem[] = [];
+      prodSnap.forEach((docSnap) => {
+        items.push({ ...(docSnap.data() as ProductCatalogItem), id: docSnap.id });
+      });
+      if (items.length > 0) {
+        cachedCatalog = items;
+      }
+    }
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Could not refresh catalog/costConfig:', err?.message || err);
+  }
+}
+
 async function registerSaleFromTelegramText(params: {
   orderText: string;
   updateId: number;
@@ -788,7 +813,10 @@ async function registerSaleFromTelegramText(params: {
   replaceMessageId?: number;
 }): Promise<Sale> {
   const { orderText, updateId, chatId, fromUser, token, replaceMessageId } = params;
-  const currentTasa = await fetchLiveTasa();
+  const [currentTasa] = await Promise.all([
+    fetchLiveTasa(),
+    refreshCatalogAndCostConfigFromFirestore(),
+  ]);
   const parsed = parseVoiceOrder(orderText, cachedCatalog, currentTasa);
   const draftSale = voiceOrderToDraftSale(
     parsed,
