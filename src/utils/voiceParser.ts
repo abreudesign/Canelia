@@ -183,16 +183,17 @@ export function parseSpokenSpanishNumber(text: string): number | null {
  */
 const IGNORED_NAME_WORDS = new Set([
   'a', 'y', 'o', 'e', 'u', 'al', 'del', 'en', 'por', 'con', 'sin', 'de', 'para', 'que',
-  'torta', 'tortas', 'pastel', 'pasteles', 'postre', 'postres', 'dulce', 'dulces',
-  'quesillo', 'marquesa', 'brazo', 'galletas', 'ponque', 'cupcake', 'cupcakes',
-  'vainilla', 'chocolate', 'pina', 'piña', 'marmoleada', 'fresa', 'tres', 'leches',
+  'torta', 'tortas', 'tarta', 'tartas', 'pie', 'pay', 'pastel', 'pasteles', 'postre', 'postres', 'dulce', 'dulces',
+  'quesillo', 'marquesa', 'brazo', 'galletas', 'ponque', 'cupcake', 'cupcakes', 'roles', 'borek',
+  'vainilla', 'chocolate', 'pina', 'piña', 'marmoleada', 'fresa', 'manzana', 'tres', 'leches',
   'red', 'velvet', 'zanahoria', 'limon', 'limón', 'coco', 'arequipe', 'nutella', 'oreo',
   'grande', 'grandes', 'pequena', 'pequeña', 'pequenas', 'pequeñas', 'mini', 'mediana',
   'familiar', 'personal', 'entera', 'enteras', 'porcion', 'porción', 'porciones',
   'pedazo', 'rebanada', 'slice',
-  'canelia', 'pedido', 'pedidos', 'venta', 'ventas', 'delivery', 'pago', 'movil', 'móvil',
+  'canelia', 'pedido', 'pedidos', 'venta', 'ventas', 'cliente', 'clientes', 'delivery', 'pago', 'movil', 'móvil',
   'efectivo', 'transferencia', 'dolar', 'dolares', 'dólar', 'dólares', 'bs', 'bolivar',
-  'bolivares', 'bolívar', 'bolívares', 'precio', 'costo', 'total', 'fueron', 'fue', 'este', 'esta',
+  'bolivares', 'bolívar', 'bolívares', 'precio', 'costo', 'total', 'fueron', 'fue', 'son', 'este', 'esta',
+  'registra', 'registrar', 'anota', 'anotar', 'guarda', 'guardar', 'calcula', 'listo', 'lista',
   'hoy', 'ayer', 'manana', 'mañana', 'una', 'uno', 'dos', 'tres', 'cuatro', 'cinco',
   'seis', 'siete', 'ocho', 'nueve', 'diez', 'el', 'la', 'los', 'las', 'un',
   'cumpleanos', 'cumpleaños', 'fiesta', 'reunion', 'reunión', 'soberanos', 'digitales',
@@ -364,6 +365,7 @@ export function findCatalogItem(
 
   // 2. Flavor recognition: find the earliest mentioned flavor in the sentence
   const flavors: Record<string, string[]> = {
+    manzana: ['manzana', 'pie de manzana', 'tarta de manzana', 'pay de manzana', 'apple'],
     vainilla: ['vainilla', 'vanilla'],
     pina: ['pina', 'piña', 'ananas'],
     marmoleada: ['marmoleada', 'marmoleado', 'marmol'],
@@ -372,6 +374,12 @@ export function findCatalogItem(
     zanahoria: ['zanahoria', 'carrot'],
     quesillo: ['quesillo', 'flan'],
     chocolate: ['chocolate', 'chocolat', 'cacao'],
+    limon: ['limon', 'limón', 'pie de limon'],
+    coco: ['coco', 'coconut'],
+    fresa: ['fresa', 'fresas'],
+    galletas: ['galleta', 'galletas', 'craqueladas'],
+    roles: ['roles', 'rol de canela', 'roles de canela'],
+    borek: ['borek', 'empanada turca'],
   };
 
   let detectedFlavor: string | undefined = undefined;
@@ -402,10 +410,11 @@ export function findCatalogItem(
   // 4. Score each catalog item to find the optimal match
   let bestItem: ProductCatalogItem | undefined = undefined;
   let bestScore = -100;
+  const genericCatalogWords = new Set(['torta', 'tarta', 'grande', 'pequena', 'porcion']);
 
   for (const item of catalog) {
     const normName = normalizeText(item.nombre);
-    const itemWords = normName.split(/\s+/).filter((w) => w.length > 2 && w !== 'torta');
+    const itemWords = normName.split(/\s+/).filter((w) => w.length > 2 && !genericCatalogWords.has(w));
 
     let score = 0;
 
@@ -418,6 +427,11 @@ export function findCatalogItem(
       } else {
         score -= 30;
       }
+    }
+
+    // Pie / Tarta / Pay equivalence
+    if (/\b(pie|pay|tarta)\b/.test(norm) && /\b(tarta|pie|pay)\b/.test(normName)) {
+      score += 10;
     }
 
     // Size matching
@@ -433,10 +447,10 @@ export function findCatalogItem(
       }
     }
 
-    // Word presence bonus
+    // Distinctive word presence bonus
     for (const w of itemWords) {
       if (norm.includes(w)) {
-        score += 5;
+        score += 15;
       }
     }
 
@@ -649,7 +663,7 @@ export function parseVoiceOrder(
     // Fallback if not found in catalog
     const isGrande = /\b(grande|familiar|entera)\b/.test(norm);
     const isPequena = /\b(pequena|pequeña|mini)\b/.test(norm);
-    const flavorKeywords = ['pina', 'piña', 'vainilla', 'chocolate', 'marmoleada', 'tres leches', 'red velvet', 'zanahoria'];
+    const flavorKeywords = ['manzana', 'pina', 'piña', 'vainilla', 'chocolate', 'marmoleada', 'tres leches', 'red velvet', 'zanahoria', 'limon', 'coco', 'fresa', 'galletas', 'roles', 'borek'];
     const flavor = flavorKeywords.find((f) => norm.includes(f)) || 'ESPECIAL';
     const cleanFlavor = flavor.toUpperCase();
     const typeLabel = isGrande ? 'Torta Grande' : isPequena ? 'Torta Pequeña' : 'Torta';

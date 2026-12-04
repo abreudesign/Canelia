@@ -758,7 +758,7 @@ function tryDirectComparisonFallback(params: {
           if (
             expWords.some((w) => {
               const fw = normalizeFuzzyToken(w);
-              return w === t || w.startsWith(t) || (ft.length >= 4 && fw.startsWith(ft));
+              return w === t || (t.length >= 4 && w.startsWith(t)) || (ft.length >= 4 && fw.startsWith(ft));
             })
           ) {
             hits++;
@@ -852,7 +852,7 @@ function tryDirectComparisonFallback(params: {
           (rec.ingredientes || []).some((ing) => {
             const ingWords = normalizeText(ing.nombre).split(/\s+/).filter(Boolean);
             return cand.nameTokens.some((t, idx) =>
-              ingWords.some((w) => w === t || w.startsWith(t) || (fuzzyCand[idx].length >= 4 && normalizeFuzzyToken(w).startsWith(fuzzyCand[idx])))
+              ingWords.some((w) => w === t || (t.length >= 4 && w.startsWith(t)) || (fuzzyCand[idx].length >= 4 && normalizeFuzzyToken(w).startsWith(fuzzyCand[idx])))
             );
           })
         );
@@ -946,12 +946,12 @@ function buildLocalAdvisorFallbackReply(params: {
 
   if (fuzzyTokens.length === 0) return null;
 
-  const genericFoodWords = new Set(['torta', 'tortas', 'tarta', 'tartas', 'grande', 'pequena', 'bolsa', 'bandeja']);
+  const genericFoodWords = new Set(['torta', 'tortas', 'tarta', 'tartas', 'pie', 'pay', 'grande', 'pequena', 'bolsa', 'bandeja']);
   const specificTokens = tokens.filter((t) => !genericFoodWords.has(t));
 
   const tokenMatchesWords = (words: string[], rawTok: string, fuzzyTok: string): boolean => {
     for (const w of words) {
-      if (w === rawTok || w.startsWith(rawTok)) return true;
+      if (w === rawTok || (rawTok.length >= 4 && w.startsWith(rawTok))) return true;
       const fw = normalizeFuzzyToken(w);
       if (fuzzyTok && (fw === fuzzyTok || (fuzzyTok.length >= 4 && fw.startsWith(fuzzyTok)))) {
         return true;

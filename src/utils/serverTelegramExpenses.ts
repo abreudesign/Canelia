@@ -131,11 +131,26 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   const norm = normalizeText(raw);
   const hasQuestionMark = raw.includes('?') || raw.includes('¿');
+  const isHowToQuestion = /\bcomo\s+(?:se\s+)?(?:registra|anota|guarda|carga|hace)\b/.test(norm);
 
-  const isExplicitTransactionLog =
-    /\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|vendi\s+\d*\s*\w+|vendio\s+\d*\s*\w+|gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(
+  const isExplicitSaleLog =
+    !isHowToQuestion &&
+    (/\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|me\s+compro|me\s+compraron|vendimos|vendi\s+\d*\s*\w+|vendio\s+\d*\s*\w+)\b/.test(
       norm
-    );
+    ) ||
+      /\b(?:registra|registrar|registrame|anota|anotar|anotame|guarda|guardar|guardame|agrega|agregar|ingresa|ingresar|carga|cargar|mete|meter)\s+(?:esta\s+|este\s+|la\s+|el\s+|una?\s+|un\s+)?(?:venta|pedido|encargo)\b/.test(
+        norm
+      ) ||
+      /^(?:venta|pedido|encargo)\s+de\b/.test(norm));
+
+  const isExplicitExpenseLog =
+    !isHowToQuestion &&
+    (/\b(gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(norm) ||
+      /\b(?:registra|registrar|registrame|anota|anotar|anotame|guarda|guardar|guardame|agrega|agregar|ingresa|ingresar|carga|cargar|mete|meter)\s+(?:esta\s+|este\s+|la\s+|el\s+|una?\s+|un\s+)?(?:gasto|compra|factura|boleta|recibo)\b/.test(
+        norm
+      ));
+
+  const isExplicitTransactionLog = isExplicitSaleLog || isExplicitExpenseLog;
 
   const queryStrongPatterns = [
     /\b(compara|comparar|comparame|comparacion|comparativa)\b/,
@@ -151,7 +166,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
     /\bsi\s+(la|lo|los|las)?\s*(pico|divido|corto|parto|vendo)\s+(en|a)\s+\d+/,
     /\b(precio\s+sugerido|precio\s+ideal|margen\s+de\s+ganancia|tasa\s+bcv|dolar\s+bcv|euro\s+bcv|a\s+bcv\s+hoy)\b/,
     /^(?:y\s+)?(en\s+bolivares|a\s+bcv|en\s+dolares|si\s+la\s+pico|si\s+lo\s+pico|si\s+vendo|por\s+pedazo|entera|y\s+a\s+\d)/,
-    /\b(como\s+guardo|como\s+registro|puedo\s+preguntarte|que\s+puedes\s+hacer)\b/,
+    /\b(como\s+guardo|como\s+registro|como\s+(?:se\s+)?registra|puedo\s+preguntarte|que\s+puedes\s+hacer)\b/,
   ];
 
   if (!isExplicitTransactionLog && queryStrongPatterns.some((pat) => pat.test(norm))) {
@@ -171,33 +186,35 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   ];
 
   const saleStrongPatterns = [
-    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|me pidio|me encargo|cliente)\b/,
-    /\b(torta|tortas|ponque|quesillo|marquesa|cupcake|cupcakes|roles?|borek|galletas?|porcion|porciones|rebanada)\b/,
+    /\b(pedido|encargo|venta|vendi|vendio|vendimos|entro un pedido|me pidio|me encargo|me compro|me compraron|cliente)\b/,
+    /\b(torta|tortas|tarta|tartas|pie|pay|ponque|quesillo|marquesa|cheesecake|brownie|alfajor|cupcake|cupcakes|roles?|borek|galletas?|porcion|porciones|rebanada)\b/,
     /\b(cumpleanos|aniversario|bautizo|delivery|domicilio|retiro en tienda|para llevar)\b/,
     /\b(grande|mediana|pequena|cuarto|medio kilo|1\s*kg)\b/,
   ];
 
-  let expenseScore = 0;
+  let expenseScore = isExplicitExpenseLog ? 4 : 0;
   for (const pat of expenseStrongPatterns) {
     if (pat.test(norm)) expenseScore += 2;
   }
-  if (/\b(en|de)\s+[a-z\s]+\s+(?:por\s+)?pago\s*movil\b/.test(norm) && !/\btorta\b/.test(norm)) {
+  if (/\b(en|de)\s+[a-z\s]+\s+(?:por\s+)?pago\s*movil\b/.test(norm) && !/\b(torta|tarta|pie)\b/.test(norm)) {
     expenseScore += 1;
   }
 
-  let saleScore = 0;
+  let saleScore = isExplicitSaleLog ? 4 : 0;
   for (const pat of saleStrongPatterns) {
     if (pat.test(norm)) saleScore += 2;
   }
 
   const nonClientWords = new Set([
-    'roles', 'rol', 'torta', 'tortas', 'galletas', 'galleta', 'borek', 'quesillo',
-    'bazar', 'evento', 'hacer', 'preparar', 'vender', 'comparar', 'comprar',
+    'roles', 'rol', 'torta', 'tortas', 'tarta', 'tartas', 'pie', 'pay', 'galletas', 'galleta',
+    'borek', 'quesillo', 'bazar', 'evento', 'hacer', 'preparar', 'vender', 'comparar', 'comprar',
     'hoy', 'manana', 'ayer', 'llevar', 'regalar', 'picar', 'dividir', 'reposteria',
   ]);
   const paraMatch = norm.match(/\bpara\s+([a-z]{3,})\b/);
-  const hasRealClientPhrase = Boolean(paraMatch && !nonClientWords.has(paraMatch[1]));
-  if (hasRealClientPhrase && /\b(torta|quesillo|galletas?|roles?|borek|porcion)\b/.test(norm)) {
+  const hasRealClientPhrase =
+    Boolean(paraMatch && !nonClientWords.has(paraMatch[1])) ||
+    /\bcliente\s+[a-z]{2,}\b/.test(norm);
+  if (hasRealClientPhrase && /\b(torta|tarta|pie|pay|quesillo|galletas?|roles?|borek|porcion|venta|pedido)\b/.test(norm)) {
     saleScore += 2;
   }
 
@@ -205,9 +222,17 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
     /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) ||
     /\$\s*\d+/.test(raw);
   const hasExplicitSaleAction =
-    /\b(pedido|encargo|venta|vendi|vendio|entro un pedido|me pidio|me encargo|delivery|retiro en tienda)\b/.test(
+    isExplicitSaleLog ||
+    /\b(pedido|encargo|venta|vendi|vendio|vendimos|entro un pedido|me pidio|me encargo|delivery|retiro en tienda)\b/.test(
       norm
     );
+
+  if (isExplicitSaleLog && !isExplicitExpenseLog) {
+    return 'sale';
+  }
+  if (isExplicitExpenseLog && !isExplicitSaleLog) {
+    return 'expense';
+  }
 
   if (saleScore > 0 && expenseScore === 0) {
     // Only auto-register a sale when there is actual sale intent (order verb, money, or explicit client)
