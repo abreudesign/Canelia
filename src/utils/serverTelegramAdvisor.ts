@@ -211,6 +211,7 @@ function buildAdvisorContextSnapshot(params: {
   >();
   for (const exp of expenses) {
     if (exp.tipo !== 'reabastecimiento') continue;
+    if (/\banime\b/.test(normalizeText(exp.nombre || ''))) continue;
     const analysis = analyzeExpenseUnitCost(exp);
     if (!analysis || analysis.unitReferenceCostUSD <= 0) continue;
     const key = exp.nombre.trim().toLowerCase();
@@ -228,7 +229,7 @@ function buildAdvisorContextSnapshot(params: {
 
   // Build complete recent/historical purchase log so comparisons can contrast ANY store, date & presentation
   const historialComprasInsumos = expenses
-    .filter((exp) => exp.tipo === 'reabastecimiento')
+    .filter((exp) => exp.tipo === 'reabastecimiento' && !/\banime\b/.test(normalizeText(exp.nombre || '')))
     .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
     .slice(0, 100)
     .map((exp) => {
@@ -399,7 +400,8 @@ Reglas clave:
    - Normaliza SIEMPRE al mismo peso o unidad antes de comparar ($/kg, $/100g, $/L, $/unidad o $/huevo), aclarando el empaque (ej. harina 900g vs 1kg, nueces 100g vs 130g, ciruelas 200g vs 500g).
    - Convierte montos en Bolívares usando Dólar BCV (dolarBCV_Bs) salvo que indiquen otra tasa.
    - Compara contra TODAS las compras reales relevantes en "historialComprasInsumos" (citando proveedor, fecha y precio anterior) y contra el costo activo de las "recetas".
-   - Indica claramente el ganador, la diferencia exacta ($/Bs y %), si reemplaza al costo más barato actual del recetario y cuánto ahorra por unidad/kg y en las recetas afectadas.`;
+   - Indica claramente el ganador, la diferencia exacta ($/Bs y %), si reemplaza al costo más barato actual del recetario y cuánto ahorra por unidad/kg y en las recetas afectadas.
+8. EMPAQUE EN ENTREGA DE PRODUCTOS: Canelia entrega sus tortas únicamente en Domo Alta Visión (o el empaque propio de cada receta); NUNCA agregues base de anime al calcular costos de entrega o empaque.`;
 
   const prompt = `${historyBlock}
 Datos actuales reales de Canelia (${todayDate}):
@@ -616,7 +618,14 @@ function parseComparisonCandidate(
   if (isEgg) {
     baseUnit = 'unidad';
     refUnit = 'unidad';
-    const count = uM?.[1] ? parseInt(uM[1], 10) : cartonM ? parseInt(cartonM[1] || '30', 10) : 30;
+    const isMedio = /\bmedio\s+carton\b/.test(lower);
+    const count = uM?.[1]
+      ? parseInt(uM[1], 10)
+      : isMedio
+      ? 15
+      : cartonM
+      ? parseInt(cartonM[1] || '30', 10)
+      : 30;
     amountInBaseUnit = count > 0 ? count : 30;
     presentationHint = `${amountInBaseUnit} huevos`;
     if (uM) textClean = textClean.replace(uM[0], ' ');
@@ -747,8 +756,9 @@ function tryDirectComparisonFallback(params: {
 
   const findExpenseMatches = (searchTokens: string[]) => {
     const fuzzyCand = searchTokens.map(normalizeFuzzyToken);
+    const wantsAnime = searchTokens.some((t) => t.includes('anime'));
     return expenses
-      .filter((e) => e.tipo === 'reabastecimiento')
+      .filter((e) => e.tipo === 'reabastecimiento' && (wantsAnime || !/\banime\b/.test(normalizeText(e.nombre || ''))))
       .map((exp) => {
         const expWords = normalizeText(exp.nombre).split(/\s+/).filter(Boolean);
         let hits = 0;

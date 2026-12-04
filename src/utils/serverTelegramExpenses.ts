@@ -465,9 +465,10 @@ Reglas estrictas:
 3. MÉTODO DE PAGO: Elige uno de: 'pagomovil', 'efectivo_bs', 'punto', 'efectivo_usd', 'transferencia'. Si el ticket o mensaje dice débito/tarjeta/biopago usa 'punto'; si dice pago móvil usa 'pagomovil'; si no se indica usa 'pagomovil'.
 4. MONTOS Y MONEDA: En Venezuela las facturas suelen usar punto para miles y coma para decimales (ej. "1.682,00" = 1682, "5.915,00" = 5915, "841,00" = 841). Extrae el monto TOTAL pagado por esa línea (si compró 2 unidades a 841 Bs c/u, cantidad=2 y monto=1682).
 5. NOMBRE CORTO, CANTIDAD Y UNIDAD:
-   - En "nombre", escribe SOLO un nombre corto, limpio y directo (ej. "Harina Mary Todo Uso", "Huevos Kiri Grandes", "Leche San Simón"). NO incluyas códigos de barras, precios, descripciones largas ni textos de relleno del ticket.
+   - En "nombre", escribe SOLO un nombre corto, limpio y directo (ej. "Harina Mary Todo Uso", "Huevos Tipo A El Tunal", "Leche San Simón"). NO incluyas códigos de barras, precios, descripciones largas ni textos de relleno del ticket.
    - Usa "unidad" en ['kg', 'g', 'litros', 'ml', 'unidades', 'paquete', 'carton30', 'bulto', 'pieza'].
-   - Extrae el contenido neto en "pesoOContenido" solo si se ve o se indica de forma breve (ej. "900 g", "1 L", "cartón 30 u").
+   - REGLA PARA HUEVOS (CRÍTICA): NUNCA pongas cantidad=30 junto con unidad="carton30" (eso significaría 30 cartones). Si compró 1 cartón de 30 huevos, usa cantidad=30 y unidad="unidades" con pesoOContenido="cartón (30 unidades)" (o bien cantidad=1 y unidad="carton30"). Si compró medio cartón, usa cantidad=15 y unidad="unidades" con pesoOContenido="medio cartón (15 u)". Si compró 12 huevos, usa cantidad=12 y unidad="unidades".
+   - Extrae el contenido neto en "pesoOContenido" solo si se ve o se indica de forma breve (ej. "900 g", "1 L", "cartón (30 unidades)").
    - Deja "notaItem" y "notasGenerales" vacíos a menos que exista un dato crítico (ej. "Sin IVA").
    - Si es un ingrediente cuyo peso/volumen exacto NO se distingue y hace falta confirmarlo, pon requiereVerificarPeso = true.
 6. CLASIFICACIÓN REPOSTERÍA VS COMPRA PERSONAL (esReposteriaSugerido):
@@ -590,11 +591,17 @@ Reglas estrictas:
         ? 'operativo'
         : 'reabastecimiento';
       const moneda: 'Bs' | 'USD' = String(it.moneda || parsed.monedaFactura || 'Bs').toUpperCase() === 'USD' ? 'USD' : 'Bs';
-      return {
+      const normalizedEgg = normalizeEggExtractionFields({
         nombre: String(it.nombre).trim(),
         cantidad: Number(it.cantidad) > 0 ? Number(it.cantidad) : 1,
         unidad: String(it.unidad || 'unidades').trim(),
         pesoOContenido: it.pesoOContenido ? String(it.pesoOContenido).trim() : undefined,
+      });
+      return {
+        nombre: String(it.nombre).trim(),
+        cantidad: normalizedEgg.cantidad,
+        unidad: normalizedEgg.unidad,
+        pesoOContenido: normalizedEgg.pesoOContenido,
         monto: Number(it.monto) >= 0 ? Number(it.monto) : 0,
         moneda,
         categoriaInsumo: cat,
@@ -785,6 +792,48 @@ export function resolveDraftSupplier(params: {
   };
 }
 
+function normalizeEggExtractionFields(params: {
+  nombre: string;
+  cantidad: number;
+  unidad: string;
+  pesoOContenido?: string;
+}): { cantidad: number; unidad: string; pesoOContenido?: string } {
+  const normNombre = normalizeText(params.nombre || '');
+  const normPeso = normalizeText(params.pesoOContenido || '');
+  const normUnit = normalizeText(params.unidad || 'unidades');
+  let cantidad = Number(params.cantidad) > 0 ? Number(params.cantidad) : 1;
+  let unidad = (params.unidad || 'unidades').trim();
+  let pesoOContenido = params.pesoOContenido?.trim() || undefined;
+
+  if (!normNombre.includes('huevo') && !normNombre.includes('huevos') && !normPeso.includes('huevo')) {
+    return { cantidad, unidad, pesoOContenido };
+  }
+
+  const isCartonOrBox =
+    normUnit === 'carton30' ||
+    normUnit === 'carton' ||
+    normUnit === 'cartones' ||
+    normUnit === 'caja' ||
+    normUnit === 'paquete';
+
+  // If Gemini or user combined cantidad=30 (or 12, 15, 24, 60) with unidad='carton30'/'carton',
+  // normalize to individual egg units so it is never multiplied 30 * 30 = 900.
+  if (isCartonOrBox && cantidad >= 6) {
+    unidad = 'unidades';
+    if (!pesoOContenido || /^carton\s*30\s*u?$/i.test(normPeso)) {
+      pesoOContenido = cantidad === 30
+        ? 'cartón (30 unidades)'
+        : cantidad === 15
+        ? 'medio cartón (15 u)'
+        : `${cantidad} unidades`;
+    }
+  } else if (normUnit === 'carton30' && cantidad >= 1 && cantidad <= 5 && !pesoOContenido) {
+    pesoOContenido = 'cartón (30 unidades)';
+  }
+
+  return { cantidad, unidad, pesoOContenido };
+}
+
 export function formatExpenseUnitsLabel(cantidad: number, unidad?: string): string {
   const qty = Number(cantidad) > 0 ? Number(cantidad) : 1;
   const qtyStr = Number.isInteger(qty) ? String(qty) : Number(qty.toFixed(2)).toString();
@@ -803,6 +852,9 @@ export function formatExpenseUnitsLabel(cantidad: number, unidad?: string): stri
     return qty === 1 ? '1 pieza' : `${qtyStr} piezas`;
   }
   if (u === 'carton30' || u === 'carton') {
+    if (qty >= 6) {
+      return `${qtyStr} unidades`;
+    }
     return qty === 1 ? '1 cartón (30 u)' : `${qtyStr} cartones (30 u)`;
   }
   if (u === 'litros' || u === 'litro' || u === 'l') {
@@ -866,6 +918,12 @@ export function buildExpenseDraftFromExtraction(params: {
   const safeRate = tasaDolar > 0 ? tasaDolar : 926.36;
 
   const items: TelegramExpenseDraftItem[] = extraction.items.map((raw, idx) => {
+    const normalizedEgg = normalizeEggExtractionFields({
+      nombre: raw.nombre,
+      cantidad: raw.cantidad,
+      unidad: raw.unidad,
+      pesoOContenido: raw.pesoOContenido,
+    });
     const costoBs = raw.moneda === 'Bs'
       ? Number(raw.monto.toFixed(2))
       : Number((raw.monto * safeRate).toFixed(2));
@@ -883,9 +941,9 @@ export function buildExpenseDraftFromExtraction(params: {
       nombre: raw.nombre,
       tipo: raw.tipo,
       categoriaInsumo: raw.categoriaInsumo,
-      cantidad: raw.cantidad,
-      unidad: raw.unidad,
-      pesoOContenido: raw.pesoOContenido,
+      cantidad: normalizedEgg.cantidad,
+      unidad: normalizedEgg.unidad,
+      pesoOContenido: normalizedEgg.pesoOContenido,
       montoOriginal: raw.monto,
       monedaOriginal: raw.moneda,
       costoBs,
@@ -1097,6 +1155,14 @@ function passesCrossCategoryGuard(expenseNorm: string, ingNorm: string): boolean
     (ingNorm.includes('de fuerza') || ingNorm.includes('panadera')) &&
     (expenseNorm.includes('todo uso') || expenseNorm.includes('leudante'))
   ) {
+    return false;
+  }
+  const ingIsYemaClara = ingNorm.includes('yema') || ingNorm.includes('clara');
+  const expIsYemaClara = expenseNorm.includes('yema') || expenseNorm.includes('clara');
+  if (ingIsYemaClara !== expIsYemaClara) {
+    return false;
+  }
+  if (expenseNorm.includes('anime') && !ingNorm.includes('anime')) {
     return false;
   }
   return true;

@@ -67,12 +67,21 @@ export function analyzeExpenseUnitCost(expense: ExpenseItem): UnitCostAnalysis |
 
   // Check eggs (cartón / unidades)
   if (normNombre.includes('huevo') || normNombre.includes('huevos') || normPeso.includes('huevo')) {
+    const unitPackMatch = normUnit.match(/carton\s*(\d+)/);
     const packMatch =
       normPeso.match(/(\d+)\s*(?:unidades?|huevos?|u\b|pzas?|piezas?)/) ||
       normNombre.match(/(\d+)\s*(?:unidades?|huevos?|u\b|pzas?|piezas?)/) ||
+      normPeso.match(/(?:de|x|con)\s*(\d+)\b/) ||
+      normNombre.match(/(?:de|x|con)\s*(\d+)\b/) ||
       (normPeso.includes('medio carton') || normNombre.includes('medio carton') ? ['15', '15'] : null) ||
-      (normPeso.includes('30') || normNombre.includes('30') ? ['30', '30'] : null);
+      normPeso.match(/(?:^|\s)(6|12|15|18|20|24|30|60)(?:\s|$)/) ||
+      normNombre.match(/(?:^|\s)(6|12|15|18|20|24|30|60)(?:\s|$)/) ||
+      unitPackMatch;
     const parsedPackSize = packMatch ? parseInt(packMatch[1], 10) : 0;
+    const isMedioCarton =
+      normPeso.includes('medio carton') ||
+      normNombre.includes('medio carton') ||
+      normUnit.includes('medio');
     const isCartonPack =
       normUnit.includes('carton') ||
       normUnit.includes('caja') ||
@@ -91,14 +100,20 @@ export function analyzeExpenseUnitCost(expense: ExpenseItem): UnitCostAnalysis |
       normUnit === 'ml';
 
     if (!isWeightOrVol && (isCartonPack || parsedPackSize > 0 || isUnitWord)) {
+      const packSize = parsedPackSize > 1 ? parsedPackSize : (isMedioCarton ? 15 : 30);
       if (isUnitWord) {
-        // When unit is "unidades": if cantidad <= 3 and a carton/pack size (> 1) is indicated (e.g. 1 carton of 30),
+        // When unit is "unidades": if cantidad <= 3 and a carton/pack size (> 1) is indicated (e.g. 1 carton of 30, or "HUEVOS DE 12"),
         // multiply cantidad * packSize; otherwise cantidad IS already the exact egg count (e.g. 6, 12, 15, 30, 60).
         totalUnits = cantidad <= 3 && (parsedPackSize > 1 || isCartonPack)
-          ? cantidad * (parsedPackSize > 1 ? parsedPackSize : 30)
+          ? cantidad * packSize
           : cantidad;
       } else {
-        totalUnits = cantidad * (parsedPackSize > 1 ? parsedPackSize : 30);
+        // Guard against double-multiplying when unit is 'carton30' / 'carton' / 'caja' AND cantidad already equals the individual egg count
+        // (e.g. Telegram/manual entry: cantidad=30, unidad='carton30', costoUSD=4.25 -> 30 eggs, NOT 30 * 30 = 900 eggs!).
+        const multipliedUnits = cantidad * packSize;
+        const unitCostIfMultiplied = multipliedUnits > 0 ? totalUSD / multipliedUnits : 0;
+        const alreadyIndividualCount = cantidad >= 6 && unitCostIfMultiplied < 0.06;
+        totalUnits = alreadyIndividualCount ? cantidad : multipliedUnits;
       }
       const costPerUnit = totalUSD / totalUnits;
       return {
@@ -298,10 +313,19 @@ export function findCheapestExpenseForIngredient(
     if ((targetNorm.includes('de fuerza') || targetNorm.includes('panadera')) && expNorm.includes('leudante')) {
       continue;
     }
+    const targetIsYemaClara = targetNorm.includes('yema') || targetNorm.includes('clara');
+    const expIsYemaClara = expNorm.includes('yema') || expNorm.includes('clara');
+    if (targetIsYemaClara !== expIsYemaClara) {
+      continue;
+    }
+    if (expNorm.includes('anime') && !targetNorm.includes('anime')) {
+      continue;
+    }
 
     // Matching criteria:
     // 1. Direct contains or reverse contains (exact word boundaries for short targets like "sal")
     // 2. Or token intersection (e.g. "azucar" and "blanca" in "azucar refinada blanca montalban")
+    // 3. Or whole-egg singular/plural equivalence ("Huevo" / "Huevos" / "30 HUEVOS")
     const hasFullMatch = targetNorm.length <= 4
       ? hasWord(expNorm, targetNorm)
       : (expNorm.includes(targetNorm) || (expNorm.length > 4 && targetNorm.includes(expNorm)));
@@ -309,8 +333,11 @@ export function findCheapestExpenseForIngredient(
       token.length <= 4 ? hasWord(expNorm, token) : expNorm.includes(token)
     ).length;
     const isTokenMatch = tokenMatchCount >= Math.min(2, targetTokens.length);
+    const targetIsWholeEgg = (hasWord(targetNorm, 'huevo') || hasWord(targetNorm, 'huevos')) && !targetIsYemaClara;
+    const expIsWholeEgg = (hasWord(expNorm, 'huevo') || hasWord(expNorm, 'huevos')) && !expIsYemaClara;
+    const isWholeEggMatch = targetIsWholeEgg && expIsWholeEgg;
 
-    if (hasFullMatch || isTokenMatch) {
+    if (hasFullMatch || isTokenMatch || isWholeEggMatch) {
       const analysis = analyzeExpenseUnitCost(exp);
       if (analysis && analysis.costoBaseUSD > 0) {
         matches.push(analysis);
@@ -806,6 +833,35 @@ export function getAllUniqueRecipeIngredients(recipes: Recipe[]): string[] {
   return Array.from(set).sort();
 }
 
+function isWholeEggText(text: string): boolean {
+  const norm = normalizeText(text);
+  if (!norm) return false;
+  if (norm.includes('yema') || norm.includes('clara')) return false;
+  return /\bhuevos?\b/.test(norm);
+}
+
+/**
+ * Checks whether a recipe ingredient name matches a target ingredient filter (including singular/plural egg variants),
+ * while guarding against cross-category mismatches like "yema de huevo" vs whole "huevos".
+ */
+export function doesIngredientMatchTarget(ingredientName: string, targetName: string): boolean {
+  const ingNorm = normalizeText(ingredientName || '');
+  const normTarget = normalizeText(targetName || '');
+  if (!ingNorm || !normTarget) return false;
+
+  const ingIsYemaClara = ingNorm.includes('yema') || ingNorm.includes('clara');
+  const targetIsYemaClara = normTarget.includes('yema') || normTarget.includes('clara');
+  if (ingIsYemaClara !== targetIsYemaClara) {
+    return false;
+  }
+
+  if (isWholeEggText(ingNorm) && isWholeEggText(normTarget)) {
+    return true;
+  }
+
+  return ingNorm.includes(normTarget) || normTarget.includes(ingNorm);
+}
+
 /**
  * Intelligent detector: maps an expense name (e.g. "5 Azúcar blanca Montalbán", "Margarina Mavesa 500g", "Huevos Cartón 30")
  * to the most likely recipe ingredient in the system.
@@ -816,21 +872,31 @@ export function detectRecipeIngredientForExpense(
 ): string | null {
   if (!expenseName) return null;
   const normExpense = normalizeText(expenseName);
+  if (normExpense.includes('anime')) return null;
+  const expIsYemaClara = normExpense.includes('yema') || normExpense.includes('clara');
 
   // 1. Direct or partial match against known recipe ingredients
   for (const ing of knownIngredients) {
     const normIng = normalizeText(ing);
+    const ingIsYemaClara = normIng.includes('yema') || normIng.includes('clara');
+    if (expIsYemaClara !== ingIsYemaClara) continue;
     if (normExpense.includes(normIng) || normIng.includes(normExpense)) {
       return ing;
     }
   }
 
-  // 2. Keyword rules for bakery essentials with Venezuelan brand recognition
+  // 2. Whole-egg equivalence against known ingredients (e.g. "Huevos Tipo A El Tunal" -> "Huevo (Masa)", "30 HUEVOS")
+  if (isWholeEggText(normExpense)) {
+    const wholeEggMatch = knownIngredients.find((k) => isWholeEggText(k));
+    if (wholeEggMatch) return wholeEggMatch;
+  }
+
+  // 3. Keyword rules for bakery essentials with Venezuelan brand recognition
   const keywordRules: Array<{ keywords: string[]; targetCandidate: string }> = [
     { keywords: ['azucar glass', 'azucar pulverizada', 'glass', 'impalpable'], targetCandidate: 'Azúcar Glass' },
     { keywords: ['azucar', 'sugar', 'montalban', 'azucar refinada', 'azucar blanca', 'refinada', 'papelon', 'konfit'], targetCandidate: 'Azúcar blanca' },
     { keywords: ['harina', 'leudante', 'todo uso', 'flour', 'robin hood', 'blanca flor', 'oro', 'trigo'], targetCandidate: 'Harina de trigo todo uso' },
-    { keywords: ['huevo', 'huevos', 'eggs', 'carton de huevo', 'carton', 'postura'], targetCandidate: 'Huevos' },
+    { keywords: ['huevo', 'huevos', 'eggs', 'carton de huevo', 'carton huevos', 'postura'], targetCandidate: 'Huevos' },
     { keywords: ['mantequilla', 'margarina', 'butter', 'mavesa', 'mirasol', 'chiguire', 'coronado', 'manteca'], targetCandidate: 'Mantequilla sin sal' },
     { keywords: ['pina', 'piña', 'rodajas de pina', 'pina en lata'], targetCandidate: 'Piña en rodajas' },
     { keywords: ['leche condensada', 'condensada', 'natulac condensada'], targetCandidate: 'Leche condensada' },
@@ -851,7 +917,7 @@ export function detectRecipeIngredientForExpense(
     { keywords: ['pimienta'], targetCandidate: 'Pimienta negra molida' },
     { keywords: ['sal corona', 'sal refinada'], targetCandidate: 'Sal' },
     { keywords: ['canela', 'canela en polvo', 'canela molida'], targetCandidate: 'Canela en polvo' },
-    { keywords: ['base', 'carton dorado', 'bases', 'disco'], targetCandidate: 'Base de cartón dorada 24cm' },
+    { keywords: ['base de carton', 'carton dorado', 'bases de torta'], targetCandidate: 'Base de cartón dorada 24cm' },
     { keywords: ['caja', 'empaque', 'acetato', 'domo'], targetCandidate: 'Caja protectora para torta' },
   ];
 
@@ -859,7 +925,12 @@ export function detectRecipeIngredientForExpense(
     for (const kw of rule.keywords) {
       if (normExpense.includes(kw)) {
         // If knownIngredients has a similar item, return that exact name
-        const found = knownIngredients.find((k) => normalizeText(k).includes(kw));
+        const found = knownIngredients.find((k) => {
+          const normK = normalizeText(k);
+          const kIsYemaClara = normK.includes('yema') || normK.includes('clara');
+          if (expIsYemaClara !== kIsYemaClara) return false;
+          return normK.includes(kw);
+        });
         return found || rule.targetCandidate;
       }
     }
@@ -883,7 +954,6 @@ export function applyExpensePriceToRecipes(
   affectedRecipeNames: string[];
   unitCostFormatted: string;
 } {
-  const normTarget = normalizeText(targetIngredientName);
   const analysis = analyzeExpenseUnitCost(expense);
   
   // Calculate unit cost in USD
@@ -908,8 +978,7 @@ export function applyExpensePriceToRecipes(
     const effectiveTasa = recipe.tasaCambioAplicada && recipe.tasaCambioAplicada > 0 ? recipe.tasaCambioAplicada : tasaCambio;
     let hasTarget = false;
     const updatedIngredients = recipe.ingredientes.map((ing) => {
-      const ingNorm = normalizeText(ing.nombreInsumo);
-      if (ingNorm.includes(normTarget) || normTarget.includes(ingNorm)) {
+      if (doesIngredientMatchTarget(ing.nombreInsumo, targetIngredientName)) {
         hasTarget = true;
         const calc = calculateIngredientCost(
           ing.cantidadConsumo,

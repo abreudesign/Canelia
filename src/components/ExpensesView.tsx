@@ -58,6 +58,7 @@ import { calculateMonthCashFlow, getPreviousMonth } from '../utils/cashFlowEngin
 import { fetchCurrentDolarVzlaRate } from '../utils/dolarVzlaApi';
 import { 
   detectRecipeIngredientForExpense, 
+  doesIngredientMatchTarget,
   getAllUniqueRecipeIngredients, 
   analyzeExpenseUnitCost,
   POPULAR_BAKERY_INGREDIENTS,
@@ -1598,6 +1599,46 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   const scrollBodyRef = useRef<HTMLDivElement>(null);
   const backdropTouchYRef = useRef<number | null>(null);
 
+  const modalUnitAnalysis = useMemo(() => {
+    const qtyNum = Number(cantidad) || 0;
+    const usdNum = Number(costoUSD) || 0;
+    const bsNum = Number(costoBs) || 0;
+    const rateNum = Number(tasaDolar) || 1;
+    if (qtyNum <= 0 || (usdNum <= 0 && bsNum <= 0)) return null;
+    return analyzeExpenseUnitCost({
+      id: initialExpense?.id || 'preview',
+      fecha,
+      tipo,
+      nombre: nombre.trim() || selectedTargetIngredient || 'Insumo',
+      categoriaInsumo: categoriaInsumo || 'ingredientes',
+      cantidad: qtyNum,
+      unidad: unidad || 'unidades',
+      pesoOContenido: pesoOContenido.trim(),
+      costoBs: bsNum,
+      tasaDolar: rateNum,
+      costoUSD: usdNum,
+      proveedor: supplierCustomName.trim(),
+      metodoPago: metodoPago || 'pagomovil',
+      createdAt: initialExpense?.createdAt || 0,
+    });
+  }, [
+    initialExpense?.id,
+    initialExpense?.createdAt,
+    fecha,
+    tipo,
+    nombre,
+    selectedTargetIngredient,
+    categoriaInsumo,
+    cantidad,
+    unidad,
+    pesoOContenido,
+    costoBs,
+    tasaDolar,
+    costoUSD,
+    supplierCustomName,
+    metodoPago,
+  ]);
+
   useEffect(() => {
     if (isOpen && scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
@@ -1696,15 +1737,27 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
       return;
     }
 
+    const parsedQty = Number(cantidad) || 1;
+    const normExpName = normalizeText(nombre);
+    const normExpUnit = normalizeText(unidad);
+    const isEggWithRedundantCarton =
+      (normExpName.includes('huevo') || normExpName.includes('huevos')) &&
+      (normExpUnit === 'carton30' || normExpUnit === 'carton') &&
+      parsedQty >= 6;
+    const normalizedUnidad = isEggWithRedundantCarton ? 'unidades' : (unidad || 'unidades');
+    const normalizedPeso = isEggWithRedundantCarton && !pesoOContenido.trim()
+      ? (parsedQty === 30 ? 'cartón (30 unidades)' : `${parsedQty} unidades`)
+      : pesoOContenido.trim();
+
     const payload: ExpenseItem = {
       id: initialExpense?.id || `exp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       fecha,
       tipo,
       nombre: nombre.trim(),
       categoriaInsumo: categoriaInsumo || 'ingredientes',
-      cantidad: Number(cantidad) || 1,
-      unidad: unidad || 'unidades',
-      pesoOContenido: pesoOContenido.trim(),
+      cantidad: parsedQty,
+      unidad: normalizedUnidad,
+      pesoOContenido: normalizedPeso,
       costoBs: Number(costoBs) || 0,
       tasaDolar: Number(tasaDolar) || 1,
       costoUSD: Number(costoUSD) || 0,
@@ -2006,6 +2059,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] text-slate-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:bg-white dark:focus:bg-[#0f121a] outline-none"
               >
                 <option value="unidades">Unidades (Piezas)</option>
+                <option value="carton30">Cartón (30 huevos)</option>
                 <option value="bulto">Bulto (Saco)</option>
                 <option value="kg">Kilogramos (kg)</option>
                 <option value="gramos">Gramos (g)</option>
@@ -2122,16 +2176,39 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
                   Precio unitario calculado ({cantidad} {unidad || 'unidades'}):
                 </span>
                 <span className="font-extrabold text-amber-950 dark:text-amber-100">
-                  {Number(costoUSD) > 0 && (
-                    <span>
-                      {(Number(costoUSD) / Number(cantidad)) < 0.01 
-                        ? `$${(Number(costoUSD) / Number(cantidad)).toFixed(3)}` 
-                        : formatUSD(Number(costoUSD) / Number(cantidad))} C/U
-                    </span>
-                  )}
-                  {Number(costoBs) > 0 && Number(costoUSD) > 0 && <span className="mx-1 text-amber-400">•</span>}
-                  {Number(costoBs) > 0 && (
-                    <span>{formatBs(Number(costoBs) / Number(cantidad))} C/U</span>
+                  {modalUnitAnalysis ? (
+                    <>
+                      <span>
+                        {modalUnitAnalysis.unitReferenceCostUSD < 0.01
+                          ? `$${modalUnitAnalysis.unitReferenceCostUSD.toFixed(3)}`
+                          : formatUSD(modalUnitAnalysis.unitReferenceCostUSD)}{' '}
+                        / {modalUnitAnalysis.unitReferenceLabel}
+                      </span>
+                      {Number(tasaDolar) > 0 && (
+                        <>
+                          <span className="mx-1 text-amber-400">•</span>
+                          <span>
+                            {formatBs(modalUnitAnalysis.unitReferenceCostUSD * Number(tasaDolar))} /{' '}
+                            {modalUnitAnalysis.unitReferenceLabel}
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {Number(costoUSD) > 0 && (
+                        <span>
+                          {(Number(costoUSD) / Number(cantidad)) < 0.01
+                            ? `$${(Number(costoUSD) / Number(cantidad)).toFixed(3)}`
+                            : formatUSD(Number(costoUSD) / Number(cantidad))}{' '}
+                          C/U
+                        </span>
+                      )}
+                      {Number(costoBs) > 0 && Number(costoUSD) > 0 && <span className="mx-1 text-amber-400">•</span>}
+                      {Number(costoBs) > 0 && (
+                        <span>{formatBs(Number(costoBs) / Number(cantidad))} C/U</span>
+                      )}
+                    </>
                   )}
                 </span>
               </div>
@@ -2242,7 +2319,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
                     ⚡ Actualizar precio en Recetario y Costos
                   </span>
                   <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                    Actualiza el costo de las recetas que lleven este ingrediente al precio unitario de esta compra ({Number(cantidad) > 0 && Number(costoUSD) > 0 ? `$${(Number(costoUSD) / Number(cantidad)).toFixed(2)} c/u` : 'calculado'}).
+                    Actualiza el costo de las recetas que lleven este ingrediente al precio unitario de esta compra ({modalUnitAnalysis ? `$${modalUnitAnalysis.unitReferenceCostUSD.toFixed(2)} / ${modalUnitAnalysis.unitReferenceLabel}` : Number(cantidad) > 0 && Number(costoUSD) > 0 ? `$${(Number(costoUSD) / Number(cantidad)).toFixed(2)} c/u` : 'calculado'}).
                   </p>
                 </div>
               </label>
@@ -2388,17 +2465,13 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
 
   // Find affected recipes based on selected ingredient
   const effectiveTarget = isCustomMode ? customIngredient.trim() : selectedIngredient;
-  const normTarget = effectiveTarget.toLowerCase().trim();
 
   const affectedRecipes = useMemo(() => {
-    if (!normTarget) return [];
+    if (!effectiveTarget) return [];
     return recipes.filter((r) =>
-      r.ingredientes.some((ing) => {
-        const ingNorm = ing.nombreInsumo.toLowerCase().trim();
-        return ingNorm.includes(normTarget) || normTarget.includes(ingNorm);
-      })
+      r.ingredientes.some((ing) => doesIngredientMatchTarget(ing.nombreInsumo, effectiveTarget))
     );
-  }, [recipes, normTarget]);
+  }, [recipes, effectiveTarget]);
 
   const handleUpdate = () => {
     if (!effectiveTarget) return;
@@ -2467,7 +2540,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
             </span>
           </div>
           <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80">
-            Se aplicará el precio unitario de <strong>${unitRefUSD.toFixed(2)} por 1 {unitRefLabel}</strong> (calculado desde {formatUSD(totalUSD)} ÷ {expense.cantidad} {expense.unidad || 'unidades'}).
+            Se aplicará el precio unitario de <strong>${unitRefUSD.toFixed(2)} por 1 {unitRefLabel}</strong>{analysis?.descripcionCompra ? ` (${analysis.descripcionCompra})` : ` (calculado desde ${formatUSD(totalUSD)} ÷ ${expense.cantidad} ${expense.unidad || 'unidades'})`}.
           </p>
         </div>
 
@@ -2548,10 +2621,9 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
             {affectedRecipes.length > 0 ? (
               <ul className="divide-y divide-slate-200/60 dark:divide-slate-700/60 text-xs text-slate-800 dark:text-slate-200">
                 {affectedRecipes.map((r) => {
-                  const matchingIng = r.ingredientes.find((i) => {
-                    const normI = i.nombreInsumo.toLowerCase();
-                    return normI.includes(normTarget) || normTarget.includes(normI);
-                  });
+                  const matchingIng = r.ingredientes.find((i) =>
+                    doesIngredientMatchTarget(i.nombreInsumo, effectiveTarget)
+                  );
                   return (
                     <li key={r.id} className="py-2 flex items-center justify-between">
                       <div>
