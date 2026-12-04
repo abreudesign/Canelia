@@ -51,7 +51,10 @@ import {
   TelegramInlineKeyboardMarkup,
   toggleExpenseDraftItem,
 } from './serverTelegramExpenses.js';
-import { answerTelegramQueryWithGemini } from './serverTelegramAdvisor.js';
+import {
+  answerTelegramQueryWithGemini,
+  tryAnswerTelegramQueryDirectlyFromDb,
+} from './serverTelegramAdvisor.js';
 
 export interface ServerTelegramState {
   botToken: string;
@@ -218,6 +221,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
     : 'audio/ogg';
 
   let transcript = '';
+  let lastTranscriptionErr: any = null;
 
   try {
     const ai = getAI();
@@ -239,11 +243,13 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
     });
     transcript = extractTranscript(response);
   } catch (primaryErr: any) {
+    lastTranscriptionErr = primaryErr;
     console.warn('[Telegram Voice] gemini-3.5-transcribe failed, trying fallback:', primaryErr?.message);
   }
 
   if (!transcript) {
     for (const fallbackModel of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+      await new Promise((r) => setTimeout(r, 350));
       try {
         const ai = getAI();
         const fallbackRes = await ai.models.generateContent({
@@ -263,11 +269,19 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
           },
         });
         transcript = extractTranscript(fallbackRes);
-        if (transcript) break;
+        if (transcript) {
+          lastTranscriptionErr = null;
+          break;
+        }
       } catch (fallbackErr: any) {
+        lastTranscriptionErr = fallbackErr;
         console.error(`[Telegram Voice] Fallback (${fallbackModel}) failed:`, fallbackErr?.message);
       }
     }
+  }
+
+  if (!transcript && lastTranscriptionErr) {
+    throw lastTranscriptionErr;
   }
 
   console.log(`[Telegram Voice] Transcribed (${base64Audio.length} bytes): "${transcript}"`);
@@ -297,6 +311,26 @@ let pollingTimer: ReturnType<typeof setTimeout> | null = null;
 let isPollingActive = false;
 let isCheckingUpdates = false;
 let lastTasaFetchAt = 0;
+
+let cachedUsdRate = 928.55;
+let lastUsdRateFetchAt = 0;
+
+async function sendServerTelegramChatAction(
+  token: string,
+  chatId: number | string,
+  action: 'typing' | 'upload_document' = 'typing'
+): Promise<void> {
+  try {
+    await fetch(`https://api.telegram.org/bot${token.trim()}/sendChatAction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, action }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // Non-fatal
+  }
+}
 
 async function sendServerTelegramMessage(
   token: string,
@@ -389,27 +423,63 @@ async function answerTelegramCallbackQuery(
   }
 }
 
-async function fetchLiveTasa(): Promise<number> {
+async function fetchBcvRatesTodayServer(): Promise<{ usd: number; eur: number }> {
   const now = Date.now();
-  if (now - lastTasaFetchAt < 30 * 60 * 1000 && state.defaultTasa > 0) {
-    return state.defaultTasa;
+  if (
+    now - lastUsdRateFetchAt < 30 * 60 * 1000 &&
+    now - lastTasaFetchAt < 30 * 60 * 1000 &&
+    cachedUsdRate > 0 &&
+    state.defaultTasa > 0
+  ) {
+    return { usd: cachedUsdRate, eur: state.defaultTasa };
   }
-  try {
-    const res = await fetch('https://api.dolarvzla.com/public/exchange-rate', {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) {
+
+  for (const endpoint of [
+    'https://rates.dolarvzla.com/bcv/current.json',
+    'https://api.dolarvzla.com/public/exchange-rate',
+  ]) {
+    try {
+      const res = await fetch(endpoint, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
       const json: any = await res.json();
-      const eurRate = Number(json?.current?.eur || json?.eur || 0);
-      if (eurRate > 0) {
-        state.defaultTasa = Number(eurRate.toFixed(2));
-        lastTasaFetchAt = now;
+      const usdVal = Number(json?.current?.usd || json?.usd || 0);
+      const eurVal = Number(json?.current?.eur || json?.eur || 0);
+      if (usdVal > 0 || eurVal > 0) {
+        if (usdVal > 0) {
+          cachedUsdRate = Number(usdVal.toFixed(2));
+          lastUsdRateFetchAt = now;
+        }
+        if (eurVal > 0) {
+          state.defaultTasa = Number(eurVal.toFixed(2));
+          lastTasaFetchAt = now;
+        }
+        return { usd: cachedUsdRate, eur: state.defaultTasa };
       }
+    } catch {
+      // Try next endpoint
     }
-  } catch {
-    // Keep existing defaultTasa on network timeout
   }
-  return state.defaultTasa;
+
+  // Fallback to dated helper for USD if both current endpoints failed
+  if (now - lastUsdRateFetchAt >= 30 * 60 * 1000) {
+    try {
+      const info = await fetchBcvUsdRateForDateServer(getCaracasTodayDate(), cachedUsdRate);
+      if (info.rate > 0) {
+        cachedUsdRate = info.rate;
+        lastUsdRateFetchAt = now;
+      }
+    } catch {}
+  }
+
+  return { usd: cachedUsdRate, eur: state.defaultTasa };
+}
+
+async function fetchLiveTasa(): Promise<number> {
+  const rates = await fetchBcvRatesTodayServer();
+  return rates.eur;
 }
 
 async function loadStateFromFirestore(): Promise<void> {
@@ -417,7 +487,12 @@ async function loadStateFromFirestore(): Promise<void> {
   if (!db) return;
 
   try {
-    const botSnap = await getDoc(doc(db, 'settings', 'telegramBot'));
+    const [botSnap, cfgSnap, prodSnap] = await Promise.all([
+      getDoc(doc(db, 'settings', 'telegramBot')),
+      getDoc(doc(db, 'settings', 'costConfig')),
+      getDocs(collection(db, 'products')),
+    ]);
+
     if (botSnap.exists()) {
       const data = botSnap.data() as Partial<ServerTelegramState>;
       if (data.botToken) state.botToken = String(data.botToken).trim();
@@ -434,14 +509,18 @@ async function loadStateFromFirestore(): Promise<void> {
       }
       if (data.sheetsWebhookUrl !== undefined) state.sheetsWebhookUrl = data.sheetsWebhookUrl;
       if (data.sheetsAutoSync !== undefined) state.sheetsAutoSync = data.sheetsAutoSync;
+      if (data.mode === 'webhook' || data.mode === 'polling' || data.mode === 'idle') {
+        state.mode = data.mode;
+      }
+      if (data.webhookUrl !== undefined) {
+        state.webhookUrl = data.webhookUrl || undefined;
+      }
     }
 
-    const cfgSnap = await getDoc(doc(db, 'settings', 'costConfig'));
     if (cfgSnap.exists()) {
       cachedCostConfig = { ...DEFAULT_COST_CONFIG, ...(cfgSnap.data() as CostDistributionConfig) };
     }
 
-    const prodSnap = await getDocs(collection(db, 'products'));
     if (!prodSnap.empty) {
       const items: ProductCatalogItem[] = [];
       prodSnap.forEach((docSnap) => {
@@ -471,6 +550,8 @@ async function persistTelegramConfigToFirestore(): Promise<void> {
       defaultTasa: state.defaultTasa,
       sheetsWebhookUrl: state.sheetsWebhookUrl,
       sheetsAutoSync: state.sheetsAutoSync,
+      mode: state.mode,
+      webhookUrl: state.webhookUrl || '',
       updatedAt: Date.now(),
     });
     await setDoc(doc(db, 'settings', 'telegramBot'), payload, { merge: true });
@@ -524,11 +605,14 @@ async function syncExpenseToGoogleSheetsServer(expense: ExpenseItem): Promise<vo
   }
 }
 
-async function loadExpensesRecipesSuppliersFromFirestore(): Promise<{
+async function loadExpensesRecipesSuppliersFromFirestore(options?: {
+  includeSuppliers?: boolean;
+}): Promise<{
   expenses: ExpenseItem[];
   recipes: Recipe[];
   suppliers: Supplier[];
 }> {
+  const includeSuppliers = options?.includeSuppliers !== false;
   const db = getServerDb();
   let expenses: ExpenseItem[] = [...INITIAL_EXPENSES];
   let recipes: Recipe[] = [...INITIAL_RECIPES];
@@ -542,7 +626,7 @@ async function loadExpensesRecipesSuppliersFromFirestore(): Promise<{
     const [expSnap, recSnap, supSnap] = await Promise.all([
       getDocs(collection(db, 'expenses')),
       getDocs(collection(db, 'recipes')),
-      getDocs(collection(db, 'suppliers')),
+      includeSuppliers ? getDocs(collection(db, 'suppliers')) : Promise.resolve(null),
     ]);
 
     if (!expSnap.empty) {
@@ -565,7 +649,7 @@ async function loadExpensesRecipesSuppliersFromFirestore(): Promise<{
       }
       recipes = list;
     }
-    if (!supSnap.empty) {
+    if (supSnap && !supSnap.empty) {
       const list: Supplier[] = [];
       supSnap.forEach((d) => list.push({ ...(d.data() as Supplier), id: d.id }));
       suppliers = list;
@@ -838,29 +922,67 @@ async function processQueryAndReplyOnTelegram(params: {
   chatId: number | string;
   question: string;
   statusMessageId?: number;
+  isComparisonCommand?: boolean;
 }): Promise<void> {
-  const { token, chatId, question, statusMessageId } = params;
+  const { token, chatId, question, statusMessageId, isComparisonCommand = false } = params;
+  let activeMessageId = statusMessageId;
+
   try {
-    const [{ expenses, recipes }, sales, usdRateInfo, eurRate] = await Promise.all([
-      loadExpensesRecipesSuppliersFromFirestore(),
+    if (!activeMessageId) {
+      sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+    }
+
+    const [{ expenses, recipes }, sales, rates] = await Promise.all([
+      loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: false }),
       loadSalesFromFirestore(),
-      fetchBcvUsdRateForDateServer(getCaracasTodayDate(), 928.55),
-      fetchLiveTasa(),
+      fetchBcvRatesTodayServer(),
     ]);
 
-    const answerHtml = await answerTelegramQueryWithGemini({
+    const queryPayload = {
       chatId: String(chatId),
       question,
       recipes,
       expenses,
       catalog: cachedCatalog,
       sales,
-      usdRate: usdRateInfo.rate,
-      eurRate,
-    });
+      usdRate: rates.usd,
+      eurRate: rates.eur,
+    };
 
-    if (statusMessageId) {
-      const edited = await editServerTelegramMessage(token, chatId, statusMessageId, answerHtml, {
+    // Fast-path direct DB answer without waking Gemini or creating a temporary placeholder
+    const directDbAnswer = tryAnswerTelegramQueryDirectlyFromDb(queryPayload);
+    if (directDbAnswer) {
+      if (activeMessageId) {
+        const edited = await editServerTelegramMessage(token, chatId, activeMessageId, directDbAnswer, {
+          inline_keyboard: [],
+        });
+        if (!edited) {
+          await sendServerTelegramMessage(token, chatId, directDbAnswer);
+        }
+      } else {
+        await sendServerTelegramMessage(token, chatId, directDbAnswer);
+      }
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // Complex query or comparison -> show progress placeholder only if needed before invoking AI
+    if (!activeMessageId) {
+      const placeholder = await sendServerTelegramMessage(
+        token,
+        chatId,
+        isComparisonCommand
+          ? '⚖️ <i>Comparando precios contra tu historial de gastos, proveedores y recetas...</i>'
+          : '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
+      );
+      activeMessageId = placeholder.messageId;
+    }
+
+    const answerHtml = await answerTelegramQueryWithGemini(queryPayload);
+
+    if (activeMessageId) {
+      const edited = await editServerTelegramMessage(token, chatId, activeMessageId, answerHtml, {
         inline_keyboard: [],
       });
       if (!edited) {
@@ -877,8 +999,8 @@ async function processQueryAndReplyOnTelegram(params: {
     console.error('[ServerTelegram] Query advisor error:', rawMsg);
     const friendlyReason = formatFriendlyGeminiError(err);
     const errMsg = `⏳ No pude responder esa consulta en este momento por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
-    if (statusMessageId) {
-      await editServerTelegramMessage(token, chatId, statusMessageId, errMsg, { inline_keyboard: [] });
+    if (activeMessageId) {
+      await editServerTelegramMessage(token, chatId, activeMessageId, errMsg, { inline_keyboard: [] });
     } else {
       await sendServerTelegramMessage(token, chatId, errMsg);
     }
@@ -1194,6 +1316,8 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
     return null;
   }
 
+  let isReadOnlyQuery = false;
+
   try {
     // 1. Handle Inline Keyboard button presses (callback_query)
     if (update.callback_query) {
@@ -1306,6 +1430,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         `🎙️ <i>Escuchando y transcribiendo tu nota de voz (${voiceObj.duration || 1}s)...</i>`
       );
 
+      let voiceTranscribedError: any = null;
       try {
         incomingText = await transcribeTelegramVoiceFile(token, fileId);
         if (incomingText && incomingText.trim().length > 3) {
@@ -1316,15 +1441,15 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
           );
         }
       } catch (err: any) {
+        voiceTranscribedError = err;
         console.error('[ServerTelegram] Voice transcription error:', err?.message || err);
       }
 
       if (!incomingText || incomingText.trim().length <= 3) {
-        await sendServerTelegramMessage(
-          token,
-          chatId,
-          `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido o gasto en texto o graba más cerca del micrófono.`
-        );
+        const voiceErrMsg = voiceTranscribedError
+          ? `⏳ No pude transcribir tu nota de voz en este momento por ${formatFriendlyGeminiError(voiceTranscribedError)}. Intenta de nuevo en unos segundos o envíalo en texto.`
+          : `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido, consulta o gasto en texto o graba más cerca del micrófono.`;
+        await sendServerTelegramMessage(token, chatId, voiceErrMsg);
         return null;
       }
     }
@@ -1342,22 +1467,16 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       .trim();
 
     if (intent === 'query') {
-      const statusSent = await sendServerTelegramMessage(
-        token,
-        chatId,
-        isComparisonCommand
-          ? '⚖️ <i>Comparando precios contra tu historial de gastos, proveedores y recetas...</i>'
-          : '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
-      );
+      isReadOnlyQuery = true;
       await processQueryAndReplyOnTelegram({
         token,
         chatId,
         question: cleanedText
           ? (isComparisonCommand && !/\bcompar/i.test(cleanedText)
-              ? `Compara estos precios contra mis gastos registrados, proveedores y recetas: ${cleanedText}`
+              ? `Compara ${cleanedText}`
               : cleanedText)
           : incomingText,
-        statusMessageId: statusSent.messageId,
+        isComparisonCommand,
       });
       return null;
     }
@@ -1428,7 +1547,9 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       token,
     });
   } finally {
-    await persistTelegramConfigToFirestore();
+    if (!(isServerlessRuntime && state.mode === 'webhook' && isReadOnlyQuery)) {
+      await persistTelegramConfigToFirestore();
+    }
   }
 }
 
@@ -1853,10 +1974,8 @@ export async function disableTelegramWebhookOnServer(): Promise<{ ok: boolean; e
 }
 
 export async function handleTelegramWebhookUpdate(update: any): Promise<Sale | null> {
-  // Ensure state is loaded in case Cloud Run woke from cold start directly on webhook hit!
-  if (!state.botToken) {
-    await loadStateFromFirestore();
-  }
+  // Ensure Firestore state (catalog, costConfig, authorizedChatId, mode) is loaded on serverless cold start
+  await ensureServerTelegramLoaded();
   return processTelegramUpdate(update);
 }
 
