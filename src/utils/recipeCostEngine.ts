@@ -404,20 +404,40 @@ export function calculateIngredientCost(
       normDesc.includes('molde') ||
       normDesc.includes('juego');
 
-    // If bulk-packaged dry/liquid goods were stored as generic "unidad" (e.g. 9 bags of 1 kg) while recipe uses g/ml,
-    // treat 1 unit as 1000 g/ml. NEVER divide discrete pieces (eggs, fruit slices, packaging) by 1000!
-    if (unitCostAnalysis.baseUnit === 'unidad' && isWeightOrVolumeConsumption && !isDiscreteUnitItem) {
-      costoUnitarioBaseUSD = unitCostAnalysis.costoBaseUSD / 1000;
+    const isPowderedMilk =
+      unitCostAnalysis.baseUnit === 'g' &&
+      normDesc.includes('leche') &&
+      normDesc.includes('polvo');
+    const isLiquidConsumption = unidadConsumo === 'ml' || unidadConsumo === 'l';
+
+    // Reconstituted powdered milk conversion: 4 tbsp (48 g) yields 500 ml -> 0.096 g per ml (96 g per L)
+    if (isPowderedMilk && isLiquidConsumption) {
+      const gramsPerMl = 48 / 500; // 0.096 g/ml
+      const costPerReconstitutedMl = unitCostAnalysis.costoBaseUSD * gramsPerMl;
+      const costPerReconstitutedLiter = costPerReconstitutedMl * 1000;
+      costoUnitarioBaseUSD = costPerReconstitutedMl;
+      insumoGastoDetalle = `${unitCostAnalysis.descripcionCompra} → Reconstituida (4 cdas/500ml: $${costPerReconstitutedLiter.toFixed(2)}/L)`;
+      matchedExpenseId = unitCostAnalysis.expenseId;
+      cantidadCompraReferencia = 1;
+      unidadCompraReferencia = 'L';
+      costoCompraUSD = Number(costPerReconstitutedLiter.toFixed(2));
+      origenPrecio = 'menor_precio';
     } else {
-      costoUnitarioBaseUSD = unitCostAnalysis.costoBaseUSD;
+      // If bulk-packaged dry/liquid goods were stored as generic "unidad" (e.g. 9 bags of 1 kg) while recipe uses g/ml,
+      // treat 1 unit as 1000 g/ml. NEVER divide discrete pieces (eggs, fruit slices, packaging) by 1000!
+      if (unitCostAnalysis.baseUnit === 'unidad' && isWeightOrVolumeConsumption && !isDiscreteUnitItem) {
+        costoUnitarioBaseUSD = unitCostAnalysis.costoBaseUSD / 1000;
+      } else {
+        costoUnitarioBaseUSD = unitCostAnalysis.costoBaseUSD;
+      }
+      insumoGastoDetalle = unitCostAnalysis.descripcionCompra;
+      matchedExpenseId = unitCostAnalysis.expenseId;
+      // ALWAYS store the 1-unit / 1-kg / 1-L price in costoCompraUSD (never bulk total like 9 kg)
+      cantidadCompraReferencia = 1;
+      unidadCompraReferencia = unitCostAnalysis.unitReferenceLabel;
+      costoCompraUSD = Number(unitCostAnalysis.unitReferenceCostUSD.toFixed(2));
+      origenPrecio = 'menor_precio';
     }
-    insumoGastoDetalle = unitCostAnalysis.descripcionCompra;
-    matchedExpenseId = unitCostAnalysis.expenseId;
-    // ALWAYS store the 1-unit / 1-kg / 1-L price in costoCompraUSD (never bulk total like 9 kg)
-    cantidadCompraReferencia = 1;
-    unidadCompraReferencia = unitCostAnalysis.unitReferenceLabel;
-    costoCompraUSD = Number(unitCostAnalysis.unitReferenceCostUSD.toFixed(2));
-    origenPrecio = 'menor_precio';
   } else if (fallbackCostoCompraUSD !== undefined && fallbackCostoCompraUSD >= 0) {
     costoCompraUSD = fallbackCostoCompraUSD;
     // Treat fallback as price per 1 kg, 1 L, or 1 unit
@@ -902,6 +922,7 @@ export function detectRecipeIngredientForExpense(
     { keywords: ['leche condensada', 'condensada', 'natulac condensada'], targetCandidate: 'Leche condensada' },
     { keywords: ['leche evaporada', 'evaporada', 'carnation'], targetCandidate: 'Leche evaporada' },
     { keywords: ['crema de leche', 'crema para batir', 'chantilly'], targetCandidate: 'Crema de leche' },
+    { keywords: ['leche en polvo', 'catatumbo'], targetCandidate: 'Leche en Polvo Catatumbo (Reconstituida)' },
     { keywords: ['leche', 'milk', 'leche liquida', 'leche completa', 'campestre', 'parmalat', 'inlat', 'san simon'], targetCandidate: 'Leche líquida completa' },
     { keywords: ['cacao', 'cocoa', 'chocolate', 'cacao alcalino', 'el rey', 'savoy'], targetCandidate: 'Cacao en polvo alcalino' },
     { keywords: ['arequipe', 'dulce de leche', 'manjar'], targetCandidate: 'Arequipe / Dulce de leche' },
@@ -992,13 +1013,13 @@ export function applyExpensePriceToRecipes(
           ...ing,
           matchedExpenseId: expense.id,
           cantidadCompraReferencia: 1,
-          unidadCompraReferencia: analysis?.unitReferenceLabel || calc.unidadCompraReferencia,
-          costoCompraUSD: Number(referenceUnitCostUSD.toFixed(2)),
+          unidadCompraReferencia: calc.unidadCompraReferencia || analysis?.unitReferenceLabel,
+          costoCompraUSD: calc.costoCompraUSD,
           costoUnitarioBaseUSD: calc.costoUnitarioBaseUSD,
           costoTotalUSD: calc.costoTotalUSD,
           costoTotalBs: calc.costoTotalBs,
           origenPrecio: 'menor_precio' as const,
-          insumoGastoDetalle: analysis?.descripcionCompra || `${expense.nombre} (${unitCostDisplay})`,
+          insumoGastoDetalle: calc.insumoGastoDetalle || analysis?.descripcionCompra || `${expense.nombre} (${unitCostDisplay})`,
         };
       }
       return ing;

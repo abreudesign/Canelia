@@ -1272,13 +1272,13 @@ export function applyConfirmedExpensesToRecipes(params: {
         ...ing,
         matchedExpenseId: winningExpense.id,
         cantidadCompraReferencia: 1,
-        unidadCompraReferencia: winningAnalysis.unitReferenceLabel || calc.unidadCompraReferencia,
-        costoCompraUSD: Number(winningAnalysis.unitReferenceCostUSD.toFixed(2)),
+        unidadCompraReferencia: calc.unidadCompraReferencia || winningAnalysis.unitReferenceLabel,
+        costoCompraUSD: calc.costoCompraUSD,
         costoUnitarioBaseUSD: calc.costoUnitarioBaseUSD,
         costoTotalUSD: calc.costoTotalUSD,
         costoTotalBs: calc.costoTotalBs,
         origenPrecio: 'menor_precio' as const,
-        insumoGastoDetalle: winningAnalysis.descripcionCompra,
+        insumoGastoDetalle: calc.insumoGastoDetalle || winningAnalysis.descripcionCompra,
       };
     });
 
