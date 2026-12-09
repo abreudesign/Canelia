@@ -3,28 +3,16 @@ import {
   Calendar, 
   Plus, 
   Settings, 
-  FileSpreadsheet, 
-  Sparkles,
-  DollarSign,
-  LayoutDashboard,
   Table,
   Layers,
-  Cloud,
-  CloudCheck,
-  Smartphone,
   Package,
   ShoppingBag,
-  TrendingUp,
-  AlertTriangle,
   ChevronDown,
   Check,
-  X,
   Menu
 } from 'lucide-react';
 import { MONTH_NAMES_ES } from '../utils/calculations';
 import { ExpenseItem, Sale, ViewTab } from '../types';
-import { ThemeMode } from '../utils/storage';
-import { User } from '../firebase';
 
 interface HeaderProps {
   selectedYear: number;
@@ -33,19 +21,12 @@ interface HeaderProps {
   onSelectMonth: (month: number | 'all') => void;
   availableYears: number[];
   activeTab: ViewTab;
-  onSelectTab: (tab: ViewTab) => void;
   onOpenNewSale: () => void;
   onOpenSettings: () => void;
-  onOpenSheetsSync: () => void;
-  onOpenCloudSync: () => void;
-  currentUser: User | null;
-  cloudSyncStatus?: 'synced' | 'syncing' | 'offline' | 'disconnected' | 'quota-exhausted';
   currencyMode: 'Bs' | 'USD' | 'both';
   onChangeCurrencyMode: (mode: 'Bs' | 'USD' | 'both') => void;
-  theme: ThemeMode;
   defaultTasa?: number;
   tasaDolarActual?: number;
-  isSheetsConnected?: boolean;
   sales?: Sale[];
   expenses?: ExpenseItem[];
   onToggleSidebar?: () => void;
@@ -59,25 +40,18 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectMonth,
   availableYears,
   activeTab,
-  onSelectTab,
   onOpenNewSale,
   onOpenSettings,
-  onOpenSheetsSync,
-  onOpenCloudSync,
-  currentUser,
-  cloudSyncStatus,
   currencyMode,
   onChangeCurrencyMode,
-  theme,
   defaultTasa,
   tasaDolarActual,
-  isSheetsConnected,
   sales = [],
   expenses = [],
   onToggleSidebar,
   isSidebarCollapsed,
 }) => {
-  const isDark = theme === 'dark';
+  const isDark = true;
 
   // Calendar / Period Popover States (inspired by the reference image)
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -150,85 +124,95 @@ export const Header: React.FC<HeaderProps> = ({
     <header className={`${isDark ? 'bg-[#181a20] border-[#F3E9DD]/10' : 'bg-white border-slate-200'} border-b sticky top-0 z-30 shadow-md backdrop-blur-md bg-opacity-95 transition-colors`}>
       <div className="max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8">
         {/* Main top bar */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between py-3 gap-3">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between py-2.5 sm:py-3 gap-2.5 sm:gap-3 min-w-0">
           
           {/* Brand Logo & Sidebar Toggle */}
-          <div className="flex items-center gap-2.5 py-0.5">
-            {onToggleSidebar && (
-              <button
-                type="button"
-                onClick={onToggleSidebar}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer text-slate-300 hover:text-white bg-[#1a1e2b] hover:bg-[#252b3d] border-white/10"
-                title={isSidebarCollapsed ? "Expandir menú lateral" : "Colapsar menú lateral"}
-                aria-label="Menú lateral"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-            )}
-            <img 
-              id="header-brand-logo"
-              src="/logo-canelia-white-256.png"
-              onError={(e) => {
-                const target = e.currentTarget;
-                if (!target.src.endsWith('/logo-canelia-white.png')) {
-                  target.src = '/logo-canelia-white.png';
-                }
-              }}
-              alt="Canelia" 
-              style={{ height: '38px', width: '128px' }}
-              className="object-contain select-none transition-all drop-shadow-xs"
-            />
+          <div className="flex items-center justify-between gap-2.5 py-0.5 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {onToggleSidebar && (
+                <button
+                  type="button"
+                  onClick={onToggleSidebar}
+                  className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer text-slate-300 hover:text-white bg-[#1a1e2b] hover:bg-[#252b3d] border-white/10"
+                  title={isSidebarCollapsed ? "Expandir menú lateral" : "Colapsar menú lateral"}
+                  aria-label="Menú lateral"
+                >
+                  <Menu className="w-4 h-4" />
+                </button>
+              )}
+              <img 
+                id="header-brand-logo"
+                src="/logo-canelia-white-256.png"
+                onError={(e) => {
+                  const target = e.currentTarget;
+                  if (!target.src.endsWith('/logo-canelia-white.png')) {
+                    target.src = '/logo-canelia-white.png';
+                  }
+                }}
+                alt="Canelia" 
+                style={{ height: '38px', width: '128px' }}
+                className="object-contain select-none transition-all drop-shadow-xs shrink-0"
+              />
+            </div>
+
+            {/* Compact Live Rate Chips on mobile header row */}
+            <div className="flex md:hidden items-center gap-1.5 min-w-0">
+              {tasaDolarActual && tasaDolarActual > 0 && (
+                <a
+                  href="https://www.dolarvzla.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold bg-emerald-950/70 text-emerald-200 border-emerald-500/40 whitespace-nowrap"
+                  title="Tasa oficial Dólar BCV"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="font-bold">BCV ${tasaDolarActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </a>
+              )}
+            </div>
           </div>
 
           {/* Quick Actions */}
-          <div className="flex items-center flex-wrap gap-2">
+          <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 min-w-0">
             
-            {/* Live Dólar Rate Badge from dolarvzla.com */}
+            {/* Live Dólar Rate Badge (Desktop) */}
             {tasaDolarActual && tasaDolarActual > 0 && (
               <a
                 href="https://www.dolarvzla.com"
                 target="_blank"
                 rel="noreferrer"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs ${
-                  isDark
-                    ? 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-200 border-emerald-500/40'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
-                }`}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-200 border-emerald-500/40 whitespace-nowrap"
                 title="Tasa oficial Dólar BCV obtenida de dolarvzla.com para compras de insumos"
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className={`text-[11px] font-medium ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>Dólar BCV:</span>
-                <span className={`font-extrabold ${isDark ? 'text-emerald-200' : 'text-emerald-950'}`}>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="text-[11px] font-medium text-emerald-400">Dólar BCV:</span>
+                <span className="font-extrabold text-emerald-200">
                   {tasaDolarActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
                 </span>
               </a>
             )}
 
-            {/* Live Euro Rate Badge from dolarvzla.com */}
+            {/* Live Euro Rate Badge (Desktop) */}
             {defaultTasa && defaultTasa > 0 && (
               <a
                 href="https://www.dolarvzla.com"
                 target="_blank"
                 rel="noreferrer"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs ${
-                  isDark
-                    ? 'bg-[#242730] hover:bg-[#2e323e] text-[#F3E9DD] border-[#F3E9DD]/20'
-                    : 'bg-amber-50/80 hover:bg-amber-100 text-amber-900 border-amber-200'
-                }`}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs bg-[#242730] hover:bg-[#2e323e] text-[#F3E9DD] border-[#F3E9DD]/20 whitespace-nowrap"
                 title="Tasa oficial Euro BCV obtenida de dolarvzla.com"
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                 <span className="text-[11px] font-medium text-slate-400">Euro BCV:</span>
                 <span className="font-extrabold">{defaultTasa.toLocaleString('es-VE')} Bs.</span>
               </a>
             )}
 
             {/* Currency selector toggle */}
-            <div className="inline-flex p-0.5 rounded-xl border text-xs font-medium bg-[#121316] border-[#F3E9DD]/15">
+            <div className="inline-flex p-0.5 rounded-xl border text-xs font-medium bg-[#121316] border-[#F3E9DD]/15 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('Bs')}
-                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'Bs'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
@@ -240,7 +224,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('USD')}
-                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'USD'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
@@ -252,7 +236,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('both')}
-                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'both'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
@@ -267,7 +251,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2.5 rounded-xl border text-xs transition-colors cursor-pointer text-slate-200 hover:text-white bg-[#242730] hover:bg-[#2e323e] border-[#F3E9DD]/15"
+              className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center p-2.5 rounded-xl border text-xs transition-colors cursor-pointer text-slate-200 hover:text-white bg-[#242730] hover:bg-[#2e323e] border-[#F3E9DD]/15"
               title="Configuración de tasas, catálogo y distribución"
               aria-label="Configuración"
             >
@@ -278,70 +262,54 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenNewSale}
-              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-xs font-semibold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer transform hover:-translate-y-0.5 text-slate-950 bg-[#F8801D] hover:bg-[#ffa04d] ring-1 ring-white/20 shadow-[#F8801D]/25 shadow-lg"
+              className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 text-xs font-semibold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer transform hover:-translate-y-0.5 text-slate-950 bg-[#F8801D] hover:bg-[#ffa04d] ring-1 ring-white/20 shadow-[#F8801D]/25 shadow-lg whitespace-nowrap min-w-0"
             >
-              <div className="p-1 rounded-lg bg-slate-950/20">
+              <div className="p-1 rounded-lg bg-slate-950/20 shrink-0">
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </div>
-              <span className="text-xs sm:text-sm tracking-tight font-semibold whitespace-nowrap">Registrar Venta</span>
+              <span className="text-xs sm:text-sm tracking-tight font-semibold truncate">Registrar Venta</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation & Period Filter Sub-Bar (Hidden in Recetario y Costos) */}
+        {/* Navigation & Period Filter Sub-Bar (Hidden in Recetario) */}
         {activeTab !== 'recetas' && (
-        <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between border-t py-2.5 gap-2 text-xs ${
-          isDark ? 'border-white/[0.07]' : 'border-slate-100'
-        }`}>
+        <div className="flex items-center justify-between border-t py-2 gap-2 text-xs border-white/[0.07] min-w-0">
           
           {/* Current Active View Indicator */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.06] text-xs">
+          <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.06] text-xs min-w-0">
             {activeTab === 'ventas' && (
               <>
-                <Table className="w-3.5 h-3.5 text-amber-500" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Registros Detallados</span>
-                <span className="hidden sm:inline text-slate-400">• Control de ventas y pedidos</span>
+                <Table className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="font-semibold text-slate-200 truncate">Registros</span>
+                <span className="hidden sm:inline text-slate-400 truncate">• Control de ventas y pedidos</span>
               </>
             )}
             {activeTab === 'gastos' && (
               <>
-                <Package className="w-3.5 h-3.5 text-sky-400" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Gastos e Insumos</span>
-                <span className="hidden sm:inline text-slate-400">• Compras, insumos y proveedores</span>
-              </>
-            )}
-            {activeTab === 'acumulado' && (
-              <>
-                <Layers className="w-3.5 h-3.5 text-amber-500" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Resumen Acumulado</span>
-                <span className="hidden sm:inline text-slate-400">• Consolidado anual y meses</span>
-              </>
-            )}
-            {activeTab === 'dashboard' && (
-              <>
-                <LayoutDashboard className="w-3.5 h-3.5 text-amber-500" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Dashboard & Gráficos</span>
-                <span className="hidden sm:inline text-slate-400">• Métricas financieras y KPIs</span>
+                <Package className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="font-semibold text-slate-200 truncate">Gastos e Insumos</span>
+                <span className="hidden sm:inline text-slate-400 truncate">• Compras, insumos y proveedores</span>
               </>
             )}
             {activeTab === 'productos' && (
               <>
-                <ShoppingBag className="w-3.5 h-3.5 text-amber-500" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Catálogo y Productos</span>
-                <span className="hidden sm:inline text-slate-400">• Precios, tamaños y márgenes</span>
+                <ShoppingBag className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="font-semibold text-slate-200 truncate">Catálogo</span>
+                <span className="hidden sm:inline text-slate-400 truncate">• Precios, tamaños y márgenes</span>
               </>
             )}
-            {activeTab === 'inversion' && (
+            {activeTab === 'resumen' && (
               <>
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Inversión Externa</span>
-                <span className="hidden sm:inline text-slate-400">• Inversiones y amortizaciones</span>
+                <Layers className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="font-semibold text-slate-200 truncate">Resumen</span>
+                <span className="hidden sm:inline text-slate-400 truncate">• Gráficos, acumulado e inversión</span>
               </>
             )}
           </div>
 
-          {/* Calendar & Period Popover Selector (Inspired by reference image) */}
-          <div className="relative self-end sm:self-auto" ref={datePickerRef}>
+          {/* Calendar & Period Popover Selector */}
+          <div className="relative shrink-0" ref={datePickerRef}>
             {/* Trigger Button styled like a modern pill */}
             <button
               type="button"
@@ -389,11 +357,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Popover Card */}
             {isDatePickerOpen && (
-              <div className={`absolute right-0 top-full mt-2 z-50 w-[330px] sm:w-[370px] p-4 sm:p-5 rounded-3xl shadow-2xl border transition-all animate-in fade-in zoom-in-95 duration-150 ${
-                isDark 
-                  ? 'bg-[#181a20] border-[#F3E9DD]/15 text-[#F3E9DD] shadow-black/60' 
-                  : 'bg-white border-slate-200 text-slate-800 shadow-slate-900/15'
-              }`}>
+              <div className="absolute right-0 top-full mt-2 z-40 w-[min(350px,calc(100vw-2rem))] sm:w-[370px] p-4 sm:p-5 rounded-3xl shadow-2xl border transition-all animate-in fade-in zoom-in-95 duration-150 bg-[#181a20] border-[#F3E9DD]/15 text-[#F3E9DD] shadow-black/60">
                 {/* Header row: Title + Stylized Orange Calendar Icon (as in user reference image) */}
                 <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-[#242838]">
                   <div>

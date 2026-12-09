@@ -4,14 +4,12 @@ import {
   ChefHat, 
   Plus, 
   Search, 
-  RefreshCw, 
   Layers, 
   TrendingUp, 
   Eye, 
   Edit3, 
   Copy, 
   Trash2, 
-  CheckCircle2, 
   Sparkles,
   PieChart,
   DollarSign,
@@ -30,7 +28,6 @@ interface RecipesViewProps {
   tasaCambio: number;
   onSaveRecipe: (recipe: Recipe) => void;
   onDeleteRecipe: (id: string) => void;
-  onRecalculateAll: () => void;
 }
 
 export const RecipesView: React.FC<RecipesViewProps> = ({
@@ -40,7 +37,6 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   tasaCambio,
   onSaveRecipe,
   onDeleteRecipe,
-  onRecalculateAll,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'grande' | 'pequena' | 'porcion'>('all');
@@ -50,7 +46,6 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   const [recipeToEdit, setRecipeToEdit] = useState<Recipe | null>(null);
   const [selectedDetailRecipe, setSelectedDetailRecipe] = useState<Recipe | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
-  const [recalculateFeedback, setRecalculateFeedback] = useState<string | null>(null);
   const deleteModalA11y = useModalAccessibility({
     isOpen: Boolean(recipeToDelete),
     onClose: () => setRecipeToDelete(null),
@@ -123,12 +118,6 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
     onSaveRecipe(duplicated);
   };
 
-  const handleRecalculateClick = () => {
-    onRecalculateAll();
-    setRecalculateFeedback('¡Precios actualizados automáticamente con el menor costo de tus insumos!');
-    setTimeout(() => setRecalculateFeedback(null), 4000);
-  };
-
   return (
     <div className="space-y-6">
       
@@ -150,31 +139,14 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
 
         <div className="flex items-center gap-2.5">
           <button
-            onClick={handleRecalculateClick}
-            className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs transition-all flex items-center gap-2"
-            title="Recalcula todas las recetas con las últimas compras más baratas"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-amber-500" />
-            Recalcular con Gastos
-          </button>
-
-          <button
             onClick={handleOpenCreate}
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-md shadow-amber-500/20 transition-all flex items-center gap-2"
+            className="px-4 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-md shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Nueva Receta
           </button>
         </div>
       </div>
-
-      {/* Recalculate Feedback Alert */}
-      {recalculateFeedback && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-center gap-2 animate-in fade-in slide-in-from-top-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>{recalculateFeedback}</span>
-        </div>
-      )}
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 shadow-2xs">
@@ -373,7 +345,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       )}
 
       {/* Compact KPI Stats Strip (Bottom above footer) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
         {/* Total Recipes */}
         <div className="px-3 py-2.5 rounded-xl bg-white dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2">
           <div className="min-w-0">

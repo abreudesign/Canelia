@@ -57,6 +57,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   const [parsedPreview, setParsedPreview] = useState<ParsedVoiceSale | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showHud, setShowHud] = useState(false);
+  const [isAnyModalOpen, setIsAnyModalOpen] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,17 +86,19 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
     };
   }, []);
 
-  // Lock body scroll when voice HUD is open
+  // Hide FAB automatically whenever any dialog/modal is open
   useEffect(() => {
-    if (!showHud) return;
-    const origOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = origOverflow;
+    if (typeof document === 'undefined') return;
+    const syncDialogState = () => {
+      setIsAnyModalOpen(Boolean(document.querySelector('[role="dialog"]')));
     };
-  }, [showHud]);
+    syncDialogState();
+    const observer = new MutationObserver(syncDialogState);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
 
-  // Global trigger listener: allows Header, SalesTable, or Sidebar to trigger voice mode
+  // Global trigger listener: allows external controls to trigger voice mode
   useEffect(() => {
     const handleTrigger = () => {
       startListeningRef.current();
@@ -230,56 +233,56 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
 
   return (
     <>
-      {/* Floating Action Button (FAB) at Bottom-Right - High Z-Index & Clear Pill Badge */}
-      <div className="fixed bottom-6 right-5 sm:bottom-7 sm:right-7 z-50 flex flex-col items-end gap-2 select-none">
-        
-        {/* Floating Voice Button */}
-        <button
-          type="button"
-          onClick={() => {
-            if (isListening) {
-              handleConfirmDraft();
-            } else {
-              startListening();
-            }
-          }}
-          className={`relative group flex items-center gap-2.5 px-4 py-3 rounded-full transition-all duration-300 shadow-2xl cursor-pointer active:scale-95 border border-white/20 ring-2 ring-amber-500/30 ${
-            isListening
-              ? 'bg-rose-600 text-white ring-4 ring-rose-500/40 animate-pulse'
-              : 'bg-gradient-to-r from-[#EA580C] via-[#F8801D] to-[#fb923c] text-white hover:scale-105 hover:shadow-orange-500/40'
-          }`}
-          title={isListening ? 'Toca para finalizar y crear pedido' : 'Hablar para registrar venta (Dictar por voz)'}
-          aria-label="Dictar pedido por voz"
-        >
-          {/* Animated radar rings when listening */}
-          {isListening && (
-            <span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-35" />
-          )}
+      {/* Floating Action Button (FAB) at Bottom-Right - hidden while any modal is open */}
+      {!showHud && !isAnyModalOpen && (
+        <div className="fixed bottom-6 right-5 sm:bottom-7 sm:right-7 z-40 flex flex-col items-end gap-2 select-none">
+          {/* Floating Voice Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (isListening) {
+                handleConfirmDraft();
+              } else {
+                startListening();
+              }
+            }}
+            className={`relative group flex items-center gap-2.5 px-4 py-3 rounded-full transition-all duration-300 shadow-2xl cursor-pointer active:scale-95 border border-white/20 ring-2 ring-amber-500/30 ${
+              isListening
+                ? 'bg-rose-600 text-white ring-4 ring-rose-500/40 animate-pulse'
+                : 'bg-gradient-to-r from-[#EA580C] via-[#F8801D] to-[#fb923c] text-white hover:scale-105 hover:shadow-orange-500/40'
+            }`}
+            title={isListening ? 'Toca para finalizar y crear pedido' : 'Hablar para registrar venta (Dictar por voz)'}
+            aria-label="Dictar pedido por voz"
+          >
+            {/* Animated radar rings when listening */}
+            {isListening && (
+              <span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-35" />
+            )}
 
-          {isListening ? (
-            <Check className="w-5 h-5 relative z-10" />
-          ) : (
-            <Mic className="w-5 h-5 relative z-10 animate-pulse" />
-          )}
+            {isListening ? (
+              <Check className="w-5 h-5 relative z-10" />
+            ) : (
+              <Mic className="w-5 h-5 relative z-10 animate-pulse" />
+            )}
 
-          <span className="text-xs font-black tracking-tight relative z-10 whitespace-nowrap shadow-xs">
-            {isListening ? 'Finalizar y Crear' : 'Dictar Pedido'}
-          </span>
-        </button>
-      </div>
+            <span className="text-xs font-black tracking-tight relative z-10 whitespace-nowrap shadow-xs">
+              {isListening ? 'Finalizar y Crear' : 'Dictar Pedido'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Voice Listening Sheet / HUD (Modal Dialog when listening or reviewing) */}
       {showHud && (
         <div 
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto overscroll-contain animate-in fade-in"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 overscroll-contain animate-in fade-in"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="min-h-full flex items-end sm:items-center justify-center p-3 sm:p-4">
-            <div 
-              {...dialogProps}
-              className="w-full max-w-lg bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-5 space-y-4 animate-in slide-in-from-bottom duration-200 flex flex-col my-auto outline-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
+          <div 
+            {...dialogProps}
+            className="w-full max-w-lg max-h-[92dvh] bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-4 sm:p-5 space-y-4 animate-in slide-in-from-bottom duration-200 flex flex-col overflow-hidden outline-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             
             {/* Header with status */}
             <div className="flex items-center justify-between border-b border-white/10 pb-3 shrink-0">
@@ -482,7 +485,6 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
               </div>
             </div>
 
-            </div>
           </div>
         </div>
       )}

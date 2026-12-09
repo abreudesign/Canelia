@@ -242,18 +242,17 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
 
   return (
     <div 
-      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overscroll-contain"
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="min-h-full flex items-start sm:items-center justify-center p-3 sm:p-5 py-4 sm:py-6">
-        <div 
-          {...dialogProps}
-          className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 my-auto outline-hidden"
-          onClick={(e) => e.stopPropagation()}
-        >
+      <div 
+        {...dialogProps}
+        className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 outline-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Header */}
-        <div className="sticky top-0 z-20 px-6 py-4 bg-gradient-to-r from-sky-600 via-sky-500 to-blue-600 text-white flex items-center justify-between shrink-0 shadow-md rounded-t-3xl">
+        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-sky-600 via-sky-500 to-blue-600 text-white flex items-center justify-between shrink-0 shadow-md">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-white/20 backdrop-blur-xs text-white shadow-inner">
               <Send className="w-5 h-5 -rotate-12 translate-x-0.5" />
@@ -282,8 +281,8 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
           </button>
         </div>
 
-        {/* Content Body */}
-        <div className="p-5 sm:p-6 space-y-6 text-xs sm:text-sm">
+        {/* Content Body (Single internal scroller) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6 text-xs sm:text-sm">
           
           {/* Status banner */}
           {(() => {
@@ -629,7 +628,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-slate-50 dark:bg-black/30 border-t border-slate-200 dark:border-white/10 flex items-center justify-between shrink-0 rounded-b-3xl">
+        <div className="p-4 bg-slate-50 dark:bg-black/30 border-t border-slate-200 dark:border-white/10 flex items-center justify-between shrink-0">
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             Sincronización en tiempo real vía Firebase Cloud Firestore
           </span>
@@ -643,7 +642,6 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
           </button>
         </div>
 
-        </div>
       </div>
     </div>
   );

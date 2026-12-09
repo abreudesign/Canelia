@@ -18,36 +18,34 @@ import {
   loadSalesFromStorage, 
   loadSheetsConfig, 
   loadSuppliersFromStorage, 
-  loadTasaDolar, 
-  loadThemeMode, 
-  saveCatalog, 
-  saveCostConfig, 
-  saveExpensesToStorage, 
-  saveInvestmentsToStorage, 
-  saveRecipesToStorage, 
-  saveSalesToStorage, 
-  saveSheetsConfig, 
-  saveSuppliersToStorage, 
-  saveTasaDolar, 
-  saveThemeMode, 
-  getDeletedExpenseIds, 
-  markExpenseAsDeleted, 
-  unmarkExpenseAsDeleted, 
-  getDeletedInvestmentIds, 
-  markInvestmentAsDeleted, 
-  unmarkInvestmentAsDeleted, 
-  getDeletedRecipeIds, 
-  markRecipeAsDeleted, 
-  unmarkRecipeAsDeleted, 
-  getDeletedSaleIds, 
-  markSaleAsDeleted, 
-  unmarkSaleAsDeleted, 
-  getDeletedSupplierIds, 
-  markSupplierAsDeleted, 
-  unmarkSupplierAsDeleted, 
-  SheetsSyncConfig, 
-  ThemeMode, 
-  UIStyleMode, 
+  loadTasaDolar,
+  saveCatalog,
+  saveCostConfig,
+  saveExpensesToStorage,
+  saveInvestmentsToStorage,
+  saveRecipesToStorage,
+  saveSalesToStorage,
+  saveSheetsConfig,
+  saveSuppliersToStorage,
+  saveTasaDolar,
+  saveThemeMode,
+  getDeletedExpenseIds,
+  markExpenseAsDeleted,
+  unmarkExpenseAsDeleted,
+  getDeletedInvestmentIds,
+  markInvestmentAsDeleted,
+  unmarkInvestmentAsDeleted,
+  getDeletedRecipeIds,
+  markRecipeAsDeleted,
+  unmarkRecipeAsDeleted,
+  getDeletedSaleIds,
+  markSaleAsDeleted,
+  unmarkSaleAsDeleted,
+  getDeletedSupplierIds,
+  markSupplierAsDeleted,
+  unmarkSupplierAsDeleted,
+  SheetsSyncConfig,
+  UIStyleMode,
   loadUIStyleMode, 
   saveUIStyleMode,
   loadProducerName,
@@ -64,10 +62,8 @@ import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecip
 import { INITIAL_RECIPES, BATCH_20261126_EXPENSES, BATCH_20261126_RELINK_MAP } from './data/initialData';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
 
-const VisualDashboard = lazy(() => import('./components/VisualDashboard').then((m) => ({ default: m.VisualDashboard })));
-const AcumuladoSummaryView = lazy(() => import('./components/AcumuladoSummaryView').then((m) => ({ default: m.AcumuladoSummaryView })));
+const ResumenView = lazy(() => import('./components/ResumenView').then((m) => ({ default: m.ResumenView })));
 const ExpensesView = lazy(() => import('./components/ExpensesView').then((m) => ({ default: m.ExpensesView })));
-const ExternalInvestmentsView = lazy(() => import('./components/ExternalInvestmentsView').then((m) => ({ default: m.ExternalInvestmentsView })));
 const RecipesView = lazy(() => import('./components/RecipesView').then((m) => ({ default: m.RecipesView })));
 const ProductsCatalogView = lazy(() => import('./components/ProductsCatalogView').then((m) => ({ default: m.ProductsCatalogView })));
 const SaleModal = lazy(() => import('./components/SaleModal').then((m) => ({ default: m.SaleModal })));
@@ -129,8 +125,7 @@ import {
 } from './utils/cloudSync';
 
 export default function App() {
-  // Theme & Style states (dark mode locked for v1)
-  const [theme, setTheme] = useState<ThemeMode>(loadThemeMode);
+  // Style state (dark mode locked for v1)
   const [uiStyle, setUiStyle] = useState<UIStyleMode>(loadUIStyleMode);
   const [producerName, setProducerName] = useState<string>(loadProducerName);
 
@@ -214,16 +209,13 @@ export default function App() {
     };
   }, []);
 
-  // Synchronize theme and ui style with documentElement and storage (always dark)
+  // Enforce forced dark mode on documentElement and storage
   useEffect(() => {
     const root = document.documentElement;
     root.classList.add('dark');
     root.classList.remove('light');
-    if (theme !== 'dark') {
-      setTheme('dark');
-    }
     saveThemeMode('dark');
-  }, [theme]);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -236,10 +228,6 @@ export default function App() {
     }
     saveUIStyleMode(uiStyle);
   }, [uiStyle]);
-
-  const toggleTheme = () => {
-    setTheme('dark');
-  };
 
   const toggleUIStyle = () => {
     setUiStyle((prev) => (prev === 'luminous' ? 'classic' : 'luminous'));
@@ -828,16 +816,6 @@ export default function App() {
         }
       }
 
-      // Celebratory confetti on receiving order
-      try {
-        fireConfetti({
-          particleCount: 35,
-          spread: 55,
-          origin: { y: 0.8 },
-          colors: ['#0284c7', '#10b981', '#f59e0b', '#ec4899'],
-        });
-      } catch {}
-
       showRecentSaleToast(newSale);
     };
 
@@ -1057,12 +1035,6 @@ export default function App() {
     });
   };
 
-  const handleRecalculateAllRecipes = () => {
-    const updated = recalculateAllRecipes(recipes, expenses, defaultTasa || tasaDolarActual);
-    setRecipes(updated);
-    saveRecipesToStorage(updated);
-  };
-
   const handleApplyExpenseToRecipes = (
     expense: ExpenseItem, 
     targetIngredientName: string
@@ -1084,12 +1056,6 @@ export default function App() {
         } else {
           console.error('Error syncing updated recipes to cloud:', err);
         }
-      });
-
-      fireConfetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.7 }
       });
     }
 
@@ -1430,7 +1396,6 @@ export default function App() {
         onSelectTab={setActiveTab}
         onOpenCloudSync={() => setIsCloudSyncOpen(true)}
         onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
         currentUser={currentUser}
         cloudSyncStatus={cloudSyncStatus}
         isSheetsConnected={Boolean(sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim())}
@@ -1458,19 +1423,12 @@ export default function App() {
           onSelectMonth={setSelectedMonth}
           availableYears={availableYears}
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
           onOpenNewSale={handleOpenCreate}
           onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
-          onOpenCloudSync={() => setIsCloudSyncOpen(true)}
-          currentUser={currentUser}
-          cloudSyncStatus={cloudSyncStatus}
           currencyMode={currencyMode}
           onChangeCurrencyMode={setCurrencyMode}
-          theme={theme}
           defaultTasa={defaultTasa}
           tasaDolarActual={tasaDolarActual}
-          isSheetsConnected={Boolean(sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim())}
           sales={sales}
           expenses={expenses}
           onToggleSidebar={() => {
@@ -1508,14 +1466,14 @@ export default function App() {
       {/* Main Page Container */}
       <main className="flex-1 max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         
-        {/* KPI Financial Metric Cards (Solo visible en Dashboard y Ventas) */}
-        {(activeTab === 'dashboard' || activeTab === 'ventas') && (
+        {/* KPI Financial Metric Cards (Visible en Registros de Ventas; en Resumen va integrado dentro de ResumenView) */}
+        {activeTab === 'ventas' && (
           <SummaryCards
             summary={currentSummary}
             config={config}
             currencyMode={currencyMode}
             averageExchangeRate={defaultTasa}
-            showArqueo={activeTab !== 'ventas'}
+            showArqueo={false}
             producerName={producerName}
           />
         )}
@@ -1545,35 +1503,24 @@ export default function App() {
             </div>
           }
         >
-          {activeTab === 'dashboard' && (
-            <VisualDashboard
+          {activeTab === 'resumen' && (
+            <ResumenView
               sales={currentFilteredSales}
               allSales={sales}
-              selectedYear={selectedYear}
-              selectedMonth={selectedMonth}
-              summary={currentSummary}
-              config={config}
-              currencyMode={currencyMode}
-              onSelectMonth={setSelectedMonth}
-              producerName={producerName}
-            />
-          )}
-
-          {activeTab === 'acumulado' && (
-            <AcumuladoSummaryView
-              allSales={sales}
               expenses={expenses}
+              investments={investments}
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
+              summary={currentSummary}
               config={config}
               currencyMode={currencyMode}
-              onSelectMonth={(month) => {
-                setSelectedMonth(month);
-                setActiveTab('dashboard');
-              }}
-              onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
-              summary={currentSummary}
+              defaultTasa={defaultTasa}
+              tasaDolarActual={tasaDolarActual}
               producerName={producerName}
+              onSelectMonth={setSelectedMonth}
+              onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
+              onSaveInvestment={handleSaveInvestment}
+              onDeleteInvestment={handleDeleteInvestment}
             />
           )}
 
@@ -1607,7 +1554,6 @@ export default function App() {
               tasaCambio={defaultTasa || tasaDolarActual}
               onSaveRecipe={handleSaveRecipe}
               onDeleteRecipe={handleDeleteRecipe}
-              onRecalculateAll={handleRecalculateAllRecipes}
             />
           )}
 
@@ -1621,22 +1567,12 @@ export default function App() {
               producerName={producerName}
             />
           )}
-
-          {activeTab === 'inversion' && (
-            <ExternalInvestmentsView
-              investments={investments}
-              tasaDolarActual={tasaDolarActual}
-              currencyMode={currencyMode}
-              onSaveInvestment={handleSaveInvestment}
-              onDeleteInvestment={handleDeleteInvestment}
-            />
-          )}
         </Suspense>
 
       </main>
 
-      {/* Footer */}
-      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+      {/* Footer (with bottom clearance for Voice FAB) */}
+      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] pt-4 pb-24 sm:pb-20 text-center text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-[1720px] w-full mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
             Gestor de Ventas & Finanzas • Sincronización continua y cálculo automático de costos
@@ -1681,8 +1617,6 @@ export default function App() {
             onSaveProducerName={handleSaveProducerName}
             defaultTasa={defaultTasa}
             onSaveDefaultTasa={setDefaultTasa}
-            theme={theme}
-            onToggleTheme={toggleTheme}
             uiStyle={uiStyle}
             onToggleUIStyle={toggleUIStyle}
           />

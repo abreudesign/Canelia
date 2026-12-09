@@ -24,7 +24,6 @@ import {
   Coins,
   RotateCcw,
   Receipt,
-  Mic,
   Sparkles
 } from 'lucide-react';
 import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail } from '../types';
@@ -266,7 +265,6 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
-  const backdropTouchYRef = useRef<number | null>(null);
 
   // Reset form scroll to top whenever modal opens or sale changes
   useEffect(() => {
@@ -274,16 +272,6 @@ export const SaleModal: React.FC<SaleModalProps> = ({
       scrollBodyRef.current.scrollTop = 0;
     }
   }, [isOpen, initialSale?.id]);
-
-  // Prevent background scroll behind modal while allowing smooth scroll inside modal
-  useEffect(() => {
-    if (!isOpen) return;
-    const origOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = origOverflow;
-    };
-  }, [isOpen]);
 
   // Derived calculations for multi-item order
   const totalCantidad = useMemo(() => {
@@ -759,34 +747,10 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/80 backdrop-blur-sm overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overscroll-contain"
       onClick={(e) => {
         // Background cannot be clicked to exit; user specified only X closes the window
         e.stopPropagation();
-      }}
-      onWheel={(e) => {
-        // Allow mouse wheel / trackpad scrolling anywhere outside the modal box too
-        if (scrollBodyRef.current && !scrollBodyRef.current.contains(e.target as Node)) {
-          scrollBodyRef.current.scrollTop += e.deltaY;
-        }
-      }}
-      onTouchStart={(e) => {
-        if (e.touches.length === 1 && scrollBodyRef.current && !scrollBodyRef.current.contains(e.target as Node)) {
-          backdropTouchYRef.current = e.touches[0].clientY;
-        } else {
-          backdropTouchYRef.current = null;
-        }
-      }}
-      onTouchMove={(e) => {
-        if (backdropTouchYRef.current !== null && e.touches.length === 1 && scrollBodyRef.current) {
-          const currentY = e.touches[0].clientY;
-          const deltaY = backdropTouchYRef.current - currentY;
-          scrollBodyRef.current.scrollTop += deltaY;
-          backdropTouchYRef.current = currentY;
-        }
-      }}
-      onTouchEnd={() => {
-        backdropTouchYRef.current = null;
       }}
     >
       <div
@@ -825,20 +789,6 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 ml-2">
-            {!isVoiceDraft && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  window.dispatchEvent(new CustomEvent('open-voice-order'));
-                }}
-                className="px-2.5 sm:px-3 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs rounded-lg transition-all shadow-xs cursor-pointer whitespace-nowrap active:scale-95 flex items-center gap-1.5"
-                title="Dictar el pedido por voz"
-              >
-                <Mic className="w-3.5 h-3.5 shrink-0" />
-                <span>Dictar con Voz</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
@@ -893,7 +843,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
               </span>
             </div>
             
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-2">
               {catalog.map((catItem) => {
                 const isGrande = catItem.tipo === 'grande' || (!catItem.tipo && (
                   catItem.nombre.toLowerCase().includes('grande') || 
@@ -1153,7 +1103,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                         </div>
 
                         {/* Line subtotal */}
-                        <div className="text-right min-w-[110px]">
+                        <div className="text-right min-w-0 sm:min-w-[110px]">
                           <div className="text-xs font-black text-slate-900 dark:text-white">
                             {formatBs(itemSubtotalBs)}
                           </div>
@@ -1513,7 +1463,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => setMetodoPago(m.id)}
-                      className={`px-2.5 py-2 rounded-lg border text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`px-2 sm:px-2.5 py-2 rounded-lg border text-[11px] sm:text-xs transition-all flex items-center justify-center gap-1 cursor-pointer min-w-0 ${
                         isSelected
                           ? 'bg-amber-500/20 border-amber-500 text-amber-200 ring-1 ring-amber-500/40 font-bold'
                           : 'bg-[#1c202c] border-[#2d3448] text-slate-200 hover:border-slate-500 font-semibold'

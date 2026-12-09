@@ -1302,7 +1302,6 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   const [isFetchingRate, setIsFetchingRate] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
-  const backdropTouchYRef = useRef<number | null>(null);
 
   const modalUnitAnalysis = useMemo(() => {
     const qtyNum = Number(cantidad) || 0;
@@ -1349,15 +1348,6 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
       scrollBodyRef.current.scrollTop = 0;
     }
   }, [isOpen, initialExpense?.id]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const origOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = origOverflow;
-    };
-  }, [isOpen]);
 
   // When costoBs or tasaDolar changes, auto-calculate costoUSD
   const handleBsChange = (newBs: number) => {
@@ -1489,31 +1479,8 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain"
       onClick={(e) => e.stopPropagation()}
-      onWheel={(e) => {
-        if (scrollBodyRef.current && !scrollBodyRef.current.contains(e.target as Node)) {
-          scrollBodyRef.current.scrollTop += e.deltaY;
-        }
-      }}
-      onTouchStart={(e) => {
-        if (e.touches.length === 1 && scrollBodyRef.current && !scrollBodyRef.current.contains(e.target as Node)) {
-          backdropTouchYRef.current = e.touches[0].clientY;
-        } else {
-          backdropTouchYRef.current = null;
-        }
-      }}
-      onTouchMove={(e) => {
-        if (backdropTouchYRef.current !== null && e.touches.length === 1 && scrollBodyRef.current) {
-          const currentY = e.touches[0].clientY;
-          const deltaY = backdropTouchYRef.current - currentY;
-          scrollBodyRef.current.scrollTop += deltaY;
-          backdropTouchYRef.current = currentY;
-        }
-      }}
-      onTouchEnd={() => {
-        backdropTouchYRef.current = null;
-      }}
     >
       <div
         {...dialogProps}
@@ -1547,7 +1514,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
           {/* Form Body */}
-          <form id="expense-modal-form" onSubmit={handleSubmit} className="p-5 space-y-5">
+          <form id="expense-modal-form" onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-5">
           {formError && (
             <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 text-xs rounded-xl flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -2193,7 +2160,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
       <div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-4 sm:p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-[#292f42]">

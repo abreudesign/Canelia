@@ -150,13 +150,13 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
       <div
         {...mainA11y.dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-[#292f42]">
+        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 dark:border-[#292f42] shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/50">
               <Building2 className="w-5 h-5" />
@@ -186,7 +186,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
         </div>
 
         {/* Informational Callout */}
-        <div className="px-5 pt-4 pb-2">
+        <div className="px-5 pt-4 pb-2 shrink-0">
           <div className="p-3 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/40 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
@@ -196,7 +196,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
         </div>
 
         {/* Toolbar: Search, Demo Cleanup & Batch Actions */}
-        <div className="p-5 pb-3 border-b border-slate-100 dark:border-[#292f42] flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div className="p-4 sm:p-5 pb-3 border-b border-slate-100 dark:border-[#292f42] flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shrink-0">
           {/* Search bar */}
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -240,7 +240,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
         {/* Batch selection bar if there are items */}
         {filteredSuppliers.length > 0 && (
-          <div className="px-5 py-2.5 bg-slate-50/70 dark:bg-[#1a1e2b] border-b border-slate-100 dark:border-[#292f42] flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+          <div className="px-5 py-2.5 bg-slate-50/70 dark:bg-[#1a1e2b] border-b border-slate-100 dark:border-[#292f42] flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 shrink-0">
             <button
               type="button"
               onClick={selectAll}
@@ -271,8 +271,8 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
           </div>
         )}
 
-        {/* Suppliers List (Scrollable) */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+        {/* Suppliers List (Single internal scroller) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-3">
           {filteredSuppliers.length === 0 ? (
             <div className="text-center py-12">
               <Building2 className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
@@ -419,7 +419,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between bg-slate-50/50 dark:bg-[#13161f]">
+        <div className="p-4 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between bg-slate-50/50 dark:bg-[#13161f] shrink-0">
           <span className="text-xs text-slate-500 dark:text-slate-400">
             {filteredSuppliers.length} de {suppliers.length} proveedores visibles
           </span>
@@ -435,7 +435,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
       {/* Confirmation Modal: Single Supplier Delete */}
       {supplierToDelete && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div
             {...singleDeleteA11y.dialogProps}
             className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
@@ -491,7 +491,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
       {/* Confirmation Modal: Batch Delete */}
       {showBatchDeleteConfirm && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div
             {...batchDeleteA11y.dialogProps}
             className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
@@ -547,7 +547,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
       {/* Confirmation Modal: Delete Demo Suppliers */}
       {showDemoDeleteConfirm && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div
             {...demoDeleteA11y.dialogProps}
             className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"

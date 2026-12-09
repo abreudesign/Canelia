@@ -6,13 +6,12 @@ import {
   RotateCcw, 
   CheckCircle2, 
   AlertCircle,
-  Moon,
   Sparkles,
   Globe
 } from 'lucide-react';
 import { CostDistributionConfig } from '../types';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
-import { ThemeMode, UIStyleMode, formatProducerLabel } from '../utils/storage';
+import { UIStyleMode, formatProducerLabel } from '../utils/storage';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SettingsModalProps {
@@ -24,8 +23,6 @@ interface SettingsModalProps {
   onSaveProducerName?: (name: string) => void;
   defaultTasa?: number;
   onSaveDefaultTasa?: (tasa: number) => void;
-  theme?: ThemeMode;
-  onToggleTheme?: () => void;
   uiStyle?: UIStyleMode;
   onToggleUIStyle?: () => void;
 }
@@ -100,14 +97,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs overscroll-contain">
       <div
         {...dialogProps}
-        className="bg-[#151821] rounded-2xl max-w-2xl w-full shadow-2xl border border-[#292f42] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 outline-none"
+        className="bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-[#292f42] overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-none"
       >
         
         {/* Header */}
-        <div className="px-6 py-4 bg-[#0f121a] text-white flex items-center justify-between border-b border-[#292f42]">
+        <div className="px-5 sm:px-6 py-4 bg-[#0f121a] text-white flex items-center justify-between border-b border-[#292f42] shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-amber-500 text-slate-950 font-bold rounded-xl">
               <SettingsIcon className="w-4 h-4" />
@@ -130,7 +127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Tab switcher */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f121a] px-6 pt-2 gap-4 text-xs font-semibold">
+        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f121a] px-5 sm:px-6 pt-2 gap-4 text-xs font-semibold shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('porcentajes')}
@@ -155,8 +152,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body */}
-        <form onSubmit={handleSavePercentages} className="p-6 space-y-5 max-h-[75vh] overflow-y-auto text-xs">
+        {/* Modal Body (Single internal scroller) */}
+        <form
+          id="settings-modal-form"
+          onSubmit={handleSavePercentages}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 text-xs"
+        >
           
           {/* TAB 1: Matriz de Costos */}
           {activeTab === 'porcentajes' && (
@@ -300,24 +301,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Appearance / Dark Mode (Locked v1) */}
-              <div className="p-4 bg-slate-800/40 rounded-xl border border-slate-700 flex items-center justify-between gap-3">
-                <div>
-                  <label className="block font-bold text-slate-200 text-sm">
-                    Tema Visual de la Aplicación:
-                  </label>
-                  <p className="text-[11px] text-slate-400">
-                    La interfaz opera exclusivamente en modo oscuro optimizado.
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-bold bg-slate-800 text-slate-200 border-slate-600 shrink-0">
-                  <Moon className="w-4 h-4 text-[#F8801D]" />
-                  <span>Solo tema oscuro (v1)</span>
-                </span>
-              </div>
-
               {/* Acabado Visual: Luminous Gradients vs. Flat Classic */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div className="p-4 bg-slate-800/40 rounded-xl border border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <label className="block font-bold text-slate-800 dark:text-slate-200 text-sm">
                     Acabado de Interfaz & Segmentación:
@@ -347,37 +332,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* Footer Actions */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        </form>
+
+        {/* Pinned Footer Actions */}
+        <div className="px-5 sm:px-6 py-3.5 border-t border-[#292f42] bg-[#0f121a] flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleResetDefaults}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Restablecer Valores
+          </button>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleResetDefaults}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Restablecer Valores
+              Cancelar
             </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={!isSumValid}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition-all cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                Guardar Configuración
-              </button>
-            </div>
+            <button
+              type="submit"
+              form="settings-modal-form"
+              disabled={!isSumValid}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition-all cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              Guardar Configuración
+            </button>
           </div>
-
-        </form>
+        </div>
 
       </div>
     </div>

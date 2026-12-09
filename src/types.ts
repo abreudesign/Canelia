@@ -95,7 +95,7 @@ export interface SummaryTotals {
   totalDigitalBs: number;
 }
 
-export type ViewTab = 'dashboard' | 'ventas' | 'acumulado' | 'gastos' | 'inversion' | 'recetas' | 'productos' | 'configuracion';
+export type ViewTab = 'ventas' | 'gastos' | 'recetas' | 'productos' | 'resumen';
 
 export type ConsumptionUnit = 'g' | 'kg' | 'ml' | 'l' | 'unidad' | 'rodaja' | 'cucharada' | 'taza' | 'pizca';
 export type PurchaseUnit = 'kg' | 'g' | 'l' | 'ml' | 'unidad' | 'paquete' | 'carton30' | 'bulto';

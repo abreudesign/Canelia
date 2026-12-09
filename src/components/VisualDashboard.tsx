@@ -39,6 +39,7 @@ interface VisualDashboardProps {
   currencyMode: 'Bs' | 'USD' | 'both';
   onSelectMonth: (month: number | 'all') => void;
   producerName?: string;
+  embedded?: boolean;
 }
 
 const PIE_COLORS = ['#f59e0b', '#ec4899', '#a855f7', '#059669'];
@@ -53,6 +54,7 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
   currencyMode,
   onSelectMonth,
   producerName = '',
+  embedded = false,
 }) => {
   const isUSD = currencyMode === 'USD';
   const isBs = currencyMode === 'Bs';
@@ -238,11 +240,19 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
             <span className="p-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
               <Calendar className="w-4 h-4" />
             </span>
-            <h1 className="text-base font-semibold text-white">
-              {selectedMonth === 'all'
-                ? `Análisis Anual Consolidado (${selectedYear})`
-                : `Dashboard Financiero: ${getMonthName(selectedMonth)} ${selectedYear}`}
-            </h1>
+            {embedded ? (
+              <h2 className="text-base font-semibold text-white">
+                {selectedMonth === 'all'
+                  ? `Análisis Anual Consolidado (${selectedYear})`
+                  : `Dashboard Financiero: ${getMonthName(selectedMonth)} ${selectedYear}`}
+              </h2>
+            ) : (
+              <h1 className="text-base font-semibold text-white">
+                {selectedMonth === 'all'
+                  ? `Análisis Anual Consolidado (${selectedYear})`
+                  : `Dashboard Financiero: ${getMonthName(selectedMonth)} ${selectedYear}`}
+              </h1>
+            )}
           </div>
           <p className="text-xs text-slate-300 mt-1 font-normal">
             {sales.length} transacciones registradas • Ganancia limpia neta: {formatPercent(config.gananciaLimpia)} ({formatVal(summary.totalGananciaLimpiaBs, summary.totalVentasUSD * config.gananciaLimpia)})
@@ -405,12 +415,12 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
           {/* Legend Items with amounts */}
           <div className="space-y-1.5 pt-2 border-t border-[#292f42] text-xs">
             {pieCostData.map((item) => (
-              <div key={item.name} className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-slate-200">
+              <div key={item.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 min-w-0">
+                <span className="flex items-center gap-1.5 text-slate-200 min-w-0">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                   <span className="truncate max-w-[140px]">{item.name}</span>
                 </span>
-                <span className="font-semibold text-white">
+                <span className="font-semibold text-white break-words text-right">
                   {formatPercent(item.percentage)} ({isUSD ? formatUSD(item.valueUSD) : isBs ? formatBs(item.valueBs) : `${formatBs(item.valueBs)} / ${formatUSD(item.valueUSD)}`})
                 </span>
               </div>
@@ -474,7 +484,7 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
           )}
 
           {/* Product Quick List */}
-          <div className="mt-4 pt-3 border-t border-[#292f42] grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="mt-4 pt-3 border-t border-[#292f42] grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
             {productPerformance.map((p) => {
               const productMargin = p.totalBs > 0 ? (p.gananciaBs / p.totalBs) : 0;
               return (
@@ -557,15 +567,15 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
           )}
 
           {/* Quick Metrics Footer */}
-          <div className="mt-4 pt-3 border-t border-[#292f42] flex items-center justify-between text-xs text-slate-300">
-            <span>Ticket Promedio: <strong className="text-white">
+          <div className="mt-4 pt-3 border-t border-[#292f42] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+            <span className="min-w-0 break-words">Ticket Promedio: <strong className="text-white">
               {isUSD 
                 ? formatUSD(summary.totalPedidos > 0 ? summary.totalVentasUSD / summary.totalPedidos : 0) 
                 : isBs 
                 ? formatBs(summary.promedioTicketBs) 
                 : `${formatBs(summary.promedioTicketBs)} (${formatUSD(summary.totalPedidos > 0 ? summary.totalVentasUSD / summary.totalPedidos : 0)})`}
             </strong></span>
-            <span>Envíos con Delivery: <strong className="text-white">{summary.totalDeliveryCount}</strong></span>
+            <span className="shrink-0">Envíos con Delivery: <strong className="text-white">{summary.totalDeliveryCount}</strong></span>
           </div>
         </div>
 

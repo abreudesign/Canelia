@@ -5,7 +5,6 @@ import {
   ShoppingBag,
   Flame,
   Wallet,
-  FileSpreadsheet,
   ArrowRight,
   Wrench,
   ChevronDown,
@@ -32,9 +31,10 @@ interface AcumuladoSummaryViewProps {
   config: CostDistributionConfig;
   currencyMode: 'Bs' | 'USD' | 'both';
   onSelectMonth: (month: number) => void;
-  onOpenSheetsSync: () => void;
+  onOpenSheetsSync?: () => void;
   summary?: SummaryTotals;
   producerName?: string;
+  embedded?: boolean;
 }
 
 type AuditScope = 'year' | 'quarter' | 'month';
@@ -47,8 +47,8 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
   config,
   currencyMode,
   onSelectMonth,
-  onOpenSheetsSync,
   producerName = '',
+  embedded = false,
 }) => {
   const producerLabel = formatProducerLabel(producerName);
   const isUSD = currencyMode === 'USD';
@@ -145,9 +145,15 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
             <span className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40">
               <Layers className="w-4 h-4" />
             </span>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-              Auditoría de Caja y Flujo de Inversión
-            </h1>
+            {embedded ? (
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                Auditoría de Caja y Flujo de Inversión
+              </h2>
+            ) : (
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                Auditoría de Caja y Flujo de Inversión
+              </h1>
+            )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Ingresos reales por ventas vs. egresos registrados (insumos, operativos y equipamiento) en{' '}
@@ -201,15 +207,6 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
               </select>
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={onOpenSheetsSync}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-700/50 rounded-xl transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span className="hidden sm:inline">Exportar Sheets</span>
-          </button>
         </div>
       </div>
 
@@ -248,9 +245,9 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
           {/* Card 1: Ingresos por Ventas */}
           <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl p-4 transition-all">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span className="text-xs font-medium text-slate-300 block">Ingresos por Ventas</span>
-                <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-1.5">
+                <div className="text-lg sm:text-xl font-black text-emerald-400 mt-1.5 break-words">
                   {displayAmt(auditSummary.totalVentasBs, auditSummary.totalVentasUSD)}
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1">
@@ -266,15 +263,15 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
           {/* Card 2: Salidas Operativas (Insumos + Servicios) */}
           <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl p-4 transition-all">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span className="text-xs font-medium text-slate-300 block">Compras Insumos + Operativo</span>
-                <div className="text-xl sm:text-2xl font-black text-sky-300 mt-1.5">
+                <div className="text-lg sm:text-xl font-black text-sky-300 mt-1.5 break-words">
                   {displayAmt(
                     auditSummary.totalInsumosBs + auditSummary.totalOperativoBs,
                     auditSummary.totalInsumosUSD + auditSummary.totalOperativoUSD
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1">
+                <p className="text-[11px] text-slate-400 mt-1 break-words">
                   Insumos: {displayAmt(auditSummary.totalInsumosBs, auditSummary.totalInsumosUSD)}
                 </p>
               </div>
@@ -292,9 +289,9 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
           {/* Card 3: Inversión en Moldes y Equipos */}
           <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-2xl p-4 transition-all">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span className="text-xs font-medium text-slate-300 block">Inversión (Moldes / Equipos)</span>
-                <div className="text-xl sm:text-2xl font-black text-amber-300 mt-1.5">
+                <div className="text-lg sm:text-xl font-black text-amber-300 mt-1.5 break-words">
                   {displayAmt(auditSummary.totalInversionBs, auditSummary.totalInversionUSD)}
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1">
@@ -321,7 +318,7 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
             }`}
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span
                   className={`text-xs font-medium block ${
                     isPositiveNet ? 'text-emerald-200' : 'text-rose-200'
@@ -330,7 +327,7 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
                   Balance Neto Real
                 </span>
                 <div
-                  className={`text-xl sm:text-2xl font-black mt-1.5 ${
+                  className={`text-lg sm:text-xl font-black mt-1.5 break-words ${
                     isPositiveNet ? 'text-emerald-300' : 'text-rose-300'
                   }`}
                 >

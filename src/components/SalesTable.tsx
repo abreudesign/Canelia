@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { 
   Search, 
-  Download, 
   Plus, 
   Edit3, 
   Trash2, 
@@ -11,7 +10,7 @@ import {
   X
 } from 'lucide-react';
 import { CostDistributionConfig, CustomerDebt, ProductCatalogItem, Sale, SummaryTotals } from '../types';
-import { formatBs, formatPercent, formatUSD, generateCSV, getCaracasTodayDate } from '../utils/calculations';
+import { formatBs, formatPercent, formatUSD } from '../utils/calculations';
 import { formatProducerLabel } from '../utils/storage';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
@@ -93,19 +92,6 @@ export const SalesTable: React.FC<SalesTableProps> = ({
       });
   }, [sales, searchTerm, deliveryFilter, sortField, sortAsc]);
 
-  const handleExportCSV = () => {
-    const csvContent = generateCSV(sales, config, producerName);
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `ventas_registro_${getCaracasTodayDate()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   const toggleSort = (field: typeof sortField) => {
     if (sortField === field) {
       setSortAsc(!sortAsc);
@@ -183,17 +169,6 @@ export const SalesTable: React.FC<SalesTableProps> = ({
               Retiro ({sales.length - summary.totalDeliveryCount})
             </button>
           </div>
-
-          {/* Export CSV button */}
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 bg-[#1c202c] hover:bg-[#252b3d] border border-[#2d3448] rounded-xl transition-colors shadow-xs cursor-pointer"
-            title="Descargar archivo CSV compatible con Google Sheets y Excel"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-300" />
-            <span>Exportar CSV</span>
-          </button>
 
           {/* New Sale button */}
           <button

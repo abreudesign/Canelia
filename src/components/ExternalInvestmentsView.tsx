@@ -6,7 +6,6 @@ import {
   Calendar,
   User,
   ShoppingBag,
-  FileSpreadsheet,
   Edit2,
   Trash2,
   ChevronDown,
@@ -34,6 +33,7 @@ interface ExternalInvestmentsViewProps {
   currencyMode: 'Bs' | 'USD' | 'both';
   onSaveInvestment: (investment: ExternalInvestment) => void;
   onDeleteInvestment: (investmentId: string) => void;
+  embedded?: boolean;
 }
 
 export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = ({
@@ -42,6 +42,7 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
   currencyMode,
   onSaveInvestment,
   onDeleteInvestment,
+  embedded = false,
 }) => {
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
@@ -147,63 +148,6 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
     });
   }, [investments, statusFilter, searchTerm]);
 
-  // Export CSV
-  const handleExportCSV = () => {
-    if (investments.length === 0) return;
-    const headers = [
-      'ID Inversion',
-      'Fecha Aporte',
-      'Inversionista',
-      'Monto Aportado USD',
-      'Monto Aportado Bs',
-      'Tasa Cambio',
-      'Metodo Entrada',
-      'Destino / Proposito',
-      'Descripcion',
-      'Total Gastado USD',
-      'Total Gastado Bs',
-      'Saldo Disponible USD',
-      'Saldo Disponible Bs',
-      'Estado',
-      'Detalle Gastos',
-    ];
-
-    const rows = investments.map((inv) => {
-      const gastosStr = (inv.gastos || [])
-        .map((g) => `${g.fecha}: ${g.concepto} ($${g.montoUSD})`)
-        .join(' | ');
-
-      return [
-        inv.id,
-        inv.fecha,
-        `"${(inv.inversionista || '').replace(/"/g, '""')}"`,
-        inv.montoUSD.toFixed(2),
-        inv.montoBs.toFixed(2),
-        inv.tasaCambio.toFixed(2),
-        inv.metodoEntrada,
-        `"${(inv.destino || '').replace(/"/g, '""')}"`,
-        `"${(inv.descripcion || '').replace(/"/g, '""')}"`,
-        inv.totalGastadoUSD.toFixed(2),
-        inv.totalGastadoBs.toFixed(2),
-        inv.saldoDisponibleUSD.toFixed(2),
-        inv.saldoDisponibleBs.toFixed(2),
-        inv.estado,
-        `"${gastosStr.replace(/"/g, '""')}"`,
-      ].join(',');
-    });
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `canelia_inversiones_externas_${getCaracasTodayDate()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   // Helper format based on currencyMode
   const renderDualAmount = (bs: number, usd: number) => {
     if (currencyMode === 'Bs') return formatBs(bs);
@@ -225,9 +169,15 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Capital y Socios de Canelia</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
-            Inversión Externa
-          </h1>
+          {embedded ? (
+            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
+              Inversión Externa
+            </h2>
+          ) : (
+            <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
+              Inversión Externa
+            </h1>
+          )}
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-2xl font-normal">
             Control de entradas de capital del inversionista / hermano calculado en Dólares y Bolívares, con desglose de para qué fue el dinero y en qué se gastó.
           </p>
@@ -235,17 +185,6 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={investments.length === 0}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-[#292f42] bg-slate-50 dark:bg-[#1a1e2b] hover:bg-slate-100 dark:hover:bg-[#242938] text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-50"
-            title="Descargar reporte en formato Excel/CSV"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Exportar CSV</span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -542,7 +481,7 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
                     </div>
 
                     {/* Right: Amounts & Financial Balance */}
-                    <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 lg:gap-2 bg-slate-50 dark:bg-[#1a1e2b] p-3.5 rounded-xl border border-slate-200 dark:border-[#2d3448] min-w-[260px]">
+                    <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 lg:gap-2 bg-slate-50 dark:bg-[#1a1e2b] p-3.5 rounded-xl border border-slate-200 dark:border-[#2d3448] w-full lg:w-auto lg:min-w-[260px]">
                       <div>
                         <div className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400">
                           Aporte Recibido
@@ -1089,22 +1028,22 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto overscroll-contain">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
       <div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
       >
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300">
+        <div className="shrink-0 p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 shrink-0">
               <TrendingUp className="w-5 h-5" />
             </div>
-            <div>
-              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white truncate">
                 {initialData ? 'Editar Inversión Externa' : 'Registrar Entrada de Inversión'}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Aporte de capital para Canelia calculado en dólares y bolívares
               </p>
             </div>
@@ -1113,14 +1052,14 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938]"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938] shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <form id="investment-form" onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
           {formError && (
             <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1296,23 +1235,25 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
             />
           </div>
 
-          {/* Submit buttons */}
-          <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-200 dark:border-[#292f42]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
-            >
-              {initialData ? 'Guardar Cambios' : 'Registrar Inversión'}
-            </button>
-          </div>
         </form>
+
+        {/* Pinned Footer */}
+        <div className="shrink-0 p-4 sm:px-6 flex items-center justify-end gap-3 border-t border-slate-200 dark:border-[#292f42] bg-slate-50/80 dark:bg-[#1a1e2b]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="investment-form"
+            className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+          >
+            {initialData ? 'Guardar Cambios' : 'Registrar Inversión'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1412,22 +1353,22 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
   const isExceeding = numUSD > currentAvailable;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto overscroll-contain">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
       <div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
       >
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300">
+        <div className="shrink-0 p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 shrink-0">
               <ShoppingBag className="w-5 h-5" />
             </div>
-            <div>
-              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white truncate">
                 {initialExpense ? 'Editar Gasto de Inversión' : 'Registrar en qué se Gastó el Dinero'}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Inversión: <strong>{investment.inversionista}</strong> (Saldo disponible: {formatUSD(currentAvailable)})
               </p>
             </div>
@@ -1436,14 +1377,14 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938]"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938] shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <form id="investment-expense-form" onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
           {formError && (
             <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1601,23 +1542,25 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
             />
           </div>
 
-          {/* Submit buttons */}
-          <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-200 dark:border-[#292f42]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
-            >
-              {initialExpense ? 'Guardar Cambios' : 'Registrar Gasto'}
-            </button>
-          </div>
         </form>
+
+        {/* Pinned Footer */}
+        <div className="shrink-0 p-4 sm:px-6 flex items-center justify-end gap-3 border-t border-slate-200 dark:border-[#292f42] bg-slate-50/80 dark:bg-[#1a1e2b]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="investment-expense-form"
+            className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+          >
+            {initialExpense ? 'Guardar Cambios' : 'Registrar Gasto'}
+          </button>
+        </div>
       </div>
     </div>
   );

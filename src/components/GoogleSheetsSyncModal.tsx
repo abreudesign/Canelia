@@ -236,14 +236,14 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   const isConfigured = Boolean(sheetsConfig.webhookUrl && sheetsConfig.webhookUrl.trim());
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-900/70 backdrop-blur-xs flex items-start justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overscroll-contain">
       <div
         {...dialogProps}
-        className="bg-white dark:bg-[#181a20] rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 outline-hidden"
+        className="bg-white dark:bg-[#181a20] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-hidden"
       >
         
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-900 text-white flex items-center justify-between shadow-md">
+        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-900 text-white flex items-center justify-between shadow-md shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-white/15 backdrop-blur-xs rounded-xl text-white font-bold ring-1 ring-white/20">
               <FileSpreadsheet className="w-6 h-6 text-emerald-300" />
@@ -278,7 +278,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#121316] px-6 pt-2 gap-4 text-xs font-semibold">
+        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#121316] px-5 sm:px-6 pt-2 gap-4 text-xs font-semibold shrink-0 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('webhook')}
@@ -317,8 +317,8 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="p-6 space-y-5 max-h-[72vh] overflow-y-auto text-xs text-slate-700 dark:text-slate-300">
+        {/* Modal Body (Single internal scroller) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 text-xs text-slate-700 dark:text-slate-300">
           
           {/* TAB 1: WEBHOOK (OPCIÓN A) */}
           {activeTab === 'webhook' && (
@@ -590,7 +590,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3 bg-slate-50 dark:bg-[#121316] border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 sm:px-6 py-3 bg-slate-50 dark:bg-[#121316] border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Las ventas van a la hoja <strong>"Ventas"</strong> y las compras a <strong>"Gastos de Insumos"</strong>.</span>

@@ -96,7 +96,6 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
   const [proyeccionMoldes, setProyeccionMoldes] = useState<MoldProjectionConfig[]>([]);
   const [highlightedIngredientId, setHighlightedIngredientId] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const backdropTouchYRef = useRef<number | null>(null);
   const pendingScrollIngredientIdRef = useRef<{ id: string; focusName: boolean } | null>(null);
   const ingredientRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const ingredientNameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -642,29 +641,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overscroll-contain"
-      onWheel={(e) => {
-        if (formRef.current && !formRef.current.contains(e.target as Node)) {
-          formRef.current.scrollTop += e.deltaY;
-        }
-      }}
-      onTouchStart={(e) => {
-        if (e.touches.length === 1 && formRef.current && !formRef.current.contains(e.target as Node)) {
-          backdropTouchYRef.current = e.touches[0].clientY;
-        } else {
-          backdropTouchYRef.current = null;
-        }
-      }}
-      onTouchMove={(e) => {
-        if (backdropTouchYRef.current !== null && e.touches.length === 1 && formRef.current) {
-          const currentY = e.touches[0].clientY;
-          formRef.current.scrollTop += backdropTouchYRef.current - currentY;
-          backdropTouchYRef.current = currentY;
-        }
-      }}
-      onTouchEnd={() => {
-        backdropTouchYRef.current = null;
-      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain"
     >
       <div
         {...dialogProps}
@@ -672,7 +649,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
       >
 
         {/* Modal Header */}
-        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-transparent">
+        <div className="shrink-0 flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-transparent">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white shadow-md shadow-amber-500/20">
               <ChefHat className="w-5 h-5" />
@@ -701,7 +678,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
           ref={formRef}
           onSubmit={handleSubmit}
           style={{ WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable' }}
-          className="flex-1 min-h-0 overflow-y-scroll overscroll-contain touch-pan-y p-6 space-y-6"
+          className="flex-1 min-h-0 overflow-y-scroll overscroll-contain touch-pan-y p-4 sm:p-6 space-y-6"
         >
 
           {/* General Information Card */}
@@ -1074,12 +1051,12 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
 
                         <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500">
                           {expenseUnitOptions.length > 0 && (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1 min-w-0 w-full sm:w-auto">
                               <Link2 className="w-3 h-3 text-amber-500 shrink-0" />
                               <select
                                 value={ing.matchedExpenseId || ''}
                                 onChange={(e) => handleUpdateIngredient(idx, 'matchedExpenseId', e.target.value)}
-                                className="max-w-[260px] px-1.5 py-0.5 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                className="flex-1 min-w-0 w-full sm:w-auto max-w-full sm:max-w-[260px] px-1.5 py-0.5 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
                                 title="Conectar con un gasto registrado (ordenado del más reciente hacia atrás)"
                               >
                                 <option value="">Vincular gasto (precio unit.)...</option>
@@ -1303,7 +1280,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
           </div>
 
           {/* Modal Actions */}
-          <div className="sticky bottom-0 z-10 -mx-6 -mb-6 px-6 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
+          <div className="sticky bottom-0 z-10 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}

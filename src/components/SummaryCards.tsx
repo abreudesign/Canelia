@@ -33,15 +33,15 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
     const usdVal = customUsd !== undefined ? customUsd : (averageExchangeRate > 0 ? amountBs / averageExchangeRate : 0);
     
     if (currencyMode === 'Bs') {
-      return <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">{formatBs(amountBs)}</div>;
+      return <div className="text-lg sm:text-xl xl:text-2xl font-bold text-slate-900 dark:text-white tracking-tight break-words">{formatBs(amountBs)}</div>;
     }
     if (currencyMode === 'USD') {
-      return <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">{formatUSD(usdVal)}</div>;
+      return <div className="text-lg sm:text-xl xl:text-2xl font-bold text-slate-900 dark:text-white tracking-tight break-words">{formatUSD(usdVal)}</div>;
     }
     return (
-      <div>
-        <div className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white leading-tight tracking-tight">{formatBs(amountBs)}</div>
-        <div className="text-xs font-medium text-slate-500 dark:text-slate-300 mt-0.5">{formatUSD(usdVal)}</div>
+      <div className="min-w-0">
+        <div className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white leading-tight tracking-tight break-words">{formatBs(amountBs)}</div>
+        <div className="text-xs font-medium text-slate-500 dark:text-slate-300 mt-0.5 truncate">{formatUSD(usdVal)}</div>
       </div>
     );
   };
@@ -63,7 +63,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-blue-500/10 dark:bg-blue-500/15 blur-2xl group-hover:scale-125 transition-transform" />
           
           <div className="flex items-start justify-between gap-2 relative z-10">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
                 Total Ventas
               </span>
@@ -88,7 +88,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-amber-500/10 dark:bg-amber-500/20 blur-2xl group-hover:scale-125 transition-transform" />
 
           <div className="flex items-start justify-between gap-2 relative z-10">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
                 Reabastecimiento
               </span>
@@ -113,7 +113,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-pink-500/10 dark:bg-pink-500/15 blur-2xl group-hover:scale-125 transition-transform" />
 
           <div className="flex items-start justify-between gap-2 relative z-10">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-300 block">
                 {formatProducerLabel(producerName)}
               </span>
@@ -138,7 +138,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-purple-500/10 dark:bg-purple-500/15 blur-2xl group-hover:scale-125 transition-transform" />
 
           <div className="flex items-start justify-between gap-2 relative z-10">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
                 Fondo Luz y Gas
               </span>
@@ -163,21 +163,21 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           <div className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full bg-emerald-400/25 blur-2xl group-hover:scale-125 transition-transform" />
 
           <div className="flex items-start justify-between gap-2 relative z-10">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium text-emerald-300 block">
                 Ganancia Limpia
               </span>
               <div className="mt-1">
                 {currencyMode === 'Bs' ? (
-                  <div className="text-xl sm:text-2xl font-bold text-white tracking-tight">{formatBs(summary.totalGananciaLimpiaBs)}</div>
+                  <div className="text-lg sm:text-xl xl:text-2xl font-bold text-white tracking-tight break-words">{formatBs(summary.totalGananciaLimpiaBs)}</div>
                 ) : currencyMode === 'USD' ? (
-                  <div className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                  <div className="text-lg sm:text-xl xl:text-2xl font-bold text-white tracking-tight break-words">
                     {formatUSD(summary.totalGananciaLimpiaUSD || (averageExchangeRate > 0 ? summary.totalGananciaLimpiaBs / averageExchangeRate : 0))}
                   </div>
                 ) : (
-                  <div>
-                    <div className="text-lg sm:text-xl font-bold text-white leading-tight tracking-tight">{formatBs(summary.totalGananciaLimpiaBs)}</div>
-                    <div className="text-xs font-medium text-emerald-200 mt-0.5">
+                  <div className="min-w-0">
+                    <div className="text-lg sm:text-xl font-bold text-white leading-tight tracking-tight break-words">{formatBs(summary.totalGananciaLimpiaBs)}</div>
+                    <div className="text-xs font-medium text-emerald-200 mt-0.5 truncate">
                       {formatUSD(summary.totalGananciaLimpiaUSD || (averageExchangeRate > 0 ? summary.totalGananciaLimpiaBs / averageExchangeRate : 0))}
                     </div>
                   </div>
@@ -199,24 +199,24 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
 
       {/* Arqueo de Entradas en Caja (Efectivo USD, Efectivo Bs, Banco/Digital) */}
       {showArqueo && (
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#171a26] dark:to-[#11131b] rounded-2xl p-4 border border-slate-200 dark:border-white/[0.08] shadow-xs dark:shadow-[0_8px_20px_rgba(0,0,0,0.3)] flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300/40">
+        <div className="bg-white dark:bg-gradient-to-b dark:from-[#171a26] dark:to-[#11131b] rounded-2xl p-4 border border-slate-200 dark:border-white/[0.08] shadow-xs dark:shadow-[0_8px_20px_rgba(0,0,0,0.3)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300/40 shrink-0">
               <Coins className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <span className="font-semibold text-slate-900 dark:text-white text-xs block">
                 Entradas en Efectivo y Banco (Arqueo de Caja)
               </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal block">
                 Efectivo real en caja tras vueltos y pagos digitales
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 flex-wrap">
             {/* Efectivo USD */}
-            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 shadow-2xs">
+            <div className="flex items-center justify-between sm:justify-start gap-2 px-3.5 py-2 sm:py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 shadow-2xs">
               <span className="text-emerald-800 dark:text-emerald-300 font-medium text-xs">💵 Efectivo USD:</span>
               <span className="font-semibold text-emerald-950 dark:text-emerald-100 text-sm">
                 {formatUSD(summary.totalEfectivoUSD || 0)}
@@ -224,7 +224,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
             </div>
 
             {/* Banco / Pago Móvil / Digital */}
-            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 shadow-2xs">
+            <div className="flex items-center justify-between sm:justify-start gap-2 px-3.5 py-2 sm:py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 shadow-2xs">
               <span className="text-blue-800 dark:text-blue-300 font-medium text-xs">📲 Banco / Pago Móvil:</span>
               <span className="font-semibold text-blue-950 dark:text-blue-100 text-sm">
                 {formatBs(summary.totalDigitalBs || 0)}

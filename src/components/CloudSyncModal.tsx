@@ -183,19 +183,19 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overscroll-contain">
       <div
         {...dialogProps}
-        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col my-auto outline-hidden"
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[92dvh] overflow-hidden flex flex-col outline-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800 bg-linear-to-r from-amber-500/10 via-orange-500/5 to-transparent">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400">
+        <div className="shrink-0 flex items-center justify-between px-4 py-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 bg-linear-to-r from-amber-500/10 via-orange-500/5 to-transparent">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
               <Cloud className="w-6 h-6" />
             </div>
-            <div>
-              <h3 id={titleId} className="font-bold text-lg text-slate-800 dark:text-slate-100">
+            <div className="min-w-0">
+              <h3 id={titleId} className="font-bold text-base sm:text-lg text-slate-800 dark:text-slate-100 truncate">
                 Sincronización en la Nube
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-300">
@@ -207,14 +207,14 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-6">
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-6">
           {/* Status Banner */}
           <div className={`p-4 rounded-xl border flex items-start gap-3.5 ${
             currentUser || cloudSyncStatus === 'synced'

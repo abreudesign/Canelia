@@ -241,7 +241,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-[60] overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-4 sm:p-5">
       
       {/* Print-only CSS to isolate the ticket on printing */}
       <style>{`

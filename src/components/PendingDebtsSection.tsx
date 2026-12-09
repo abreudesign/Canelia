@@ -712,7 +712,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/70 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <div
             {...formA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
           >
             
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-[#292f42]">
@@ -817,7 +817,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                     <div key={item.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white dark:bg-[#151821] p-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448]">
                       
                       {/* Nombre / Tipo de torta */}
-                      <div className="col-span-5 sm:col-span-6">
+                      <div className="col-span-12 sm:col-span-6">
                         <label className="text-[10px] font-semibold text-slate-400 block mb-0.5">Torta o Producto</label>
                         <input
                           type="text"
@@ -830,7 +830,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                       </div>
 
                       {/* Cantidad */}
-                      <div className="col-span-2">
+                      <div className="col-span-4 sm:col-span-2">
                         <label className="text-[10px] font-semibold text-slate-400 block mb-0.5">Cant.</label>
                         <input
                           type="number"
@@ -844,7 +844,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                       </div>
 
                       {/* Precio Unitario USD */}
-                      <div className="col-span-3 sm:col-span-3">
+                      <div className="col-span-6 sm:col-span-3">
                         <label className="text-[10px] font-semibold text-slate-400 block mb-0.5">Precio ($ c/u)</label>
                         <div className="relative">
                           <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">$</span>
@@ -983,7 +983,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div
             {...payA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
           >
             
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#292f42]">

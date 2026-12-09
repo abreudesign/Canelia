@@ -1,21 +1,17 @@
 import React, { useState, useEffect } from 'react';
+import { acquireBodyScrollLock, releaseBodyScrollLock } from '../hooks/useModalAccessibility';
 import { 
   ClipboardList, 
   Package, 
   Layers, 
-  LayoutDashboard, 
-  TrendingUp, 
-  Cloud, 
   CloudCheck, 
   Smartphone, 
   AlertTriangle, 
   FileSpreadsheet, 
-  Settings, 
   ChevronLeft, 
   ChevronRight,
   Sparkles,
   X,
-  Send,
   Bot,
   ChefHat,
   ShoppingBag
@@ -28,7 +24,6 @@ interface SidebarProps {
   onSelectTab: (tab: ViewTab) => void;
   onOpenCloudSync: () => void;
   onOpenSheetsSync: () => void;
-  onOpenSettings: () => void;
   currentUser: User | null;
   cloudSyncStatus?: 'synced' | 'syncing' | 'offline' | 'disconnected' | 'quota-exhausted';
   isSheetsConnected?: boolean;
@@ -50,7 +45,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   onOpenCloudSync,
   onOpenSheetsSync,
-  onOpenSettings,
   currentUser,
   cloudSyncStatus,
   isSheetsConnected,
@@ -70,10 +64,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Lock body scroll when mobile drawer is open so user doesn't scroll background
   useEffect(() => {
     if (!isMobileOpen) return;
-    const origOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    acquireBodyScrollLock();
     return () => {
-      document.body.style.overflow = origOverflow;
+      releaseBodyScrollLock();
     };
   }, [isMobileOpen]);
 
@@ -103,7 +96,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'recetas',
-      label: 'Recetario y Costos',
+      label: 'Recetario',
       icon: ChefHat,
       count: recipesCount,
       badgeColor: 'text-amber-400 bg-amber-400/10 border-amber-400/20',
@@ -111,29 +104,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'productos',
-      label: 'Catálogo y Productos',
+      label: 'Catálogo',
       icon: ShoppingBag,
       count: catalogCount,
       badgeColor: 'text-orange-400 bg-orange-400/10 border-orange-400/20',
       description: 'Precios, tamaños y márgenes'
     },
     {
-      id: 'acumulado',
-      label: 'Resumen Acumulado',
+      id: 'resumen',
+      label: 'Resumen',
       icon: Layers,
-      description: 'Consolidado anual y meses'
-    },
-    {
-      id: 'dashboard',
-      label: 'Dashboard & Gráficos',
-      icon: LayoutDashboard,
-      description: 'Métricas financieras y KPIs'
-    },
-    {
-      id: 'inversion',
-      label: 'Inversión Externa',
-      icon: TrendingUp,
-      description: 'Inversiones y amortizaciones'
+      description: 'Gráficos, acumulado e inversión'
     }
   ];
 
@@ -267,7 +248,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               {/* Floating Tooltip in Collapsed State */}
               {isCollapsed && hoveredItem === item.id && (
-                <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
                   <div className="bg-slate-900/95 dark:bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap min-w-[130px]">
                     <div className="font-semibold text-amber-400 flex items-center justify-between gap-2">
                       <span>{item.label}</span>
@@ -343,7 +324,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           {isCollapsed && hoveredItem === 'cloud' && (
-            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
               <div className="bg-slate-900/95 dark:bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
                 <div className="font-semibold text-emerald-400">
                   {cloudDetails.label}
@@ -402,7 +383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           {isCollapsed && hoveredItem === 'sheets' && (
-            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
               <div className="bg-slate-900/95 dark:bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
                 <div className="font-semibold text-emerald-400">
                   Google Sheets
@@ -466,7 +447,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
 
             {isCollapsed && hoveredItem === 'telegram' && (
-              <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
                 <div className="bg-slate-900/95 dark:bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
                   <div className="font-semibold text-sky-400">
                     Bot de Telegram
@@ -479,47 +460,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         )}
-
-        {/* Configuración / Settings */}
-        <div className="relative group">
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            onMouseEnter={() => setHoveredItem('settings')}
-            onMouseLeave={() => setHoveredItem(null)}
-            className={`w-full flex items-center gap-2.5 rounded-xl transition-all duration-200 cursor-pointer ${
-              isCollapsed ? 'justify-center p-2.5' : 'px-3 py-2 text-left'
-            } text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white border border-transparent`}
-          >
-            <div className="p-1.5 rounded-lg shrink-0 text-slate-400 group-hover:text-amber-500 dark:group-hover:text-amber-400">
-              <Settings className="w-4 h-4" />
-            </div>
-
-            {!isCollapsed && (
-              <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-xs font-medium truncate">
-                  Configuración
-                </span>
-                <span className="text-[10px] text-slate-400 truncate">
-                  Costos, apariencia & tasa
-                </span>
-              </div>
-            )}
-          </button>
-
-          {isCollapsed && hoveredItem === 'settings' && (
-            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
-              <div className="bg-slate-900/95 dark:bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
-                <div className="font-semibold text-white">
-                  Configuración
-                </div>
-                <div className="text-[11px] text-slate-400 font-normal mt-0.5">
-                  Ajustes de costos y porcentajes
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
 
       </div>
     </div>
@@ -538,12 +478,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Mobile Backdrop & Drawer (Always anchored to viewport regardless of scroll position) */}
       {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex items-stretch">
+        <div className="md:hidden fixed inset-0 z-40 flex items-stretch">
           <div 
             className="fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
           />
-          <aside className="fixed inset-y-0 left-0 w-72 max-w-[85vw] h-full overflow-y-auto overscroll-contain bg-white dark:bg-[#080a12] shadow-2xl border-r border-slate-200 dark:border-white/[0.08] z-50 flex flex-col animate-in slide-in-from-left duration-200">
+          <aside className="fixed inset-y-0 left-0 w-72 max-w-[85vw] h-full overflow-y-auto overscroll-contain bg-white dark:bg-[#080a12] shadow-2xl border-r border-slate-200 dark:border-white/[0.08] z-40 flex flex-col animate-in slide-in-from-left duration-200">
             <div className="absolute top-3.5 right-3.5 z-20">
               <button
                 type="button"

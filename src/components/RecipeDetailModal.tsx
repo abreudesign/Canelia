@@ -83,7 +83,6 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const backdropTouchYRef = useRef<number | null>(null);
   const closeHandlerRef = useRef<() => void>(onClose);
   const { titleId, dialogProps } = useModalAccessibility({
     isOpen: Boolean(isOpen && recipe),
@@ -256,33 +255,11 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overscroll-contain print:static print:p-0 print:bg-transparent print:block"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain print:static print:p-0 print:bg-transparent print:block"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           handleCloseWithFlush();
         }
-      }}
-      onWheel={(e) => {
-        if (contentRef.current && !contentRef.current.contains(e.target as Node)) {
-          contentRef.current.scrollTop += e.deltaY;
-        }
-      }}
-      onTouchStart={(e) => {
-        if (e.touches.length === 1 && contentRef.current && !contentRef.current.contains(e.target as Node)) {
-          backdropTouchYRef.current = e.touches[0].clientY;
-        } else {
-          backdropTouchYRef.current = null;
-        }
-      }}
-      onTouchMove={(e) => {
-        if (backdropTouchYRef.current !== null && e.touches.length === 1 && contentRef.current) {
-          const currentY = e.touches[0].clientY;
-          contentRef.current.scrollTop += backdropTouchYRef.current - currentY;
-          backdropTouchYRef.current = currentY;
-        }
-      }}
-      onTouchEnd={() => {
-        backdropTouchYRef.current = null;
       }}
     >
       <div
@@ -345,7 +322,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
         <div
           ref={contentRef}
           style={{ WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable' }}
-          className="flex-1 min-h-0 overflow-y-scroll overscroll-contain touch-pan-y p-5 sm:p-7 space-y-6 print:p-0 print:overflow-visible"
+          className="flex-1 min-h-0 overflow-y-scroll overscroll-contain touch-pan-y p-4 sm:p-7 space-y-6 print:p-0 print:overflow-visible"
         >
           
           {/* Sheet Header */}

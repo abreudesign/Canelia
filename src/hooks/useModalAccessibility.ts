@@ -49,6 +49,35 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+let bodyLockCount = 0;
+let savedBodyOverflow = '';
+let savedBodyPaddingRight = '';
+
+export function acquireBodyScrollLock() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  if (bodyLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    savedBodyPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    if (scrollbarWidth > 0) {
+      const currentPaddingRight = Number.parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
+      document.body.style.paddingRight = `${currentPaddingRight + scrollbarWidth}px`;
+    }
+    document.body.style.overflow = 'hidden';
+  }
+  bodyLockCount += 1;
+}
+
+export function releaseBodyScrollLock() {
+  if (typeof document === 'undefined') return;
+  if (bodyLockCount <= 0) return;
+  bodyLockCount -= 1;
+  if (bodyLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+    document.body.style.paddingRight = savedBodyPaddingRight;
+  }
+}
+
 export interface UseModalAccessibilityOptions {
   isOpen: boolean;
   onClose: () => void;
@@ -70,6 +99,7 @@ export function useModalAccessibility({
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
 
+    acquireBodyScrollLock();
     const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     previousFocusRef.current = activeEl;
 
@@ -124,6 +154,7 @@ export function useModalAccessibility({
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener('keydown', handleKeyDown, true);
+      releaseBodyScrollLock();
 
       const targetToRestore = previousFocusRef.current;
       previousFocusRef.current = null;

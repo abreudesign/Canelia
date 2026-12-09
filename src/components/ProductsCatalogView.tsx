@@ -757,7 +757,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
                       Tipo de Torta / Tamaño:
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => setEditProdTipo('grande')}
