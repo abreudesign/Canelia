@@ -99,7 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Package,
       count: expensesCount,
       badgeColor: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
-      description: 'Materia prima y sobrecosto'
+      description: 'Compras, insumos y proveedores'
     },
     {
       id: 'recetas',

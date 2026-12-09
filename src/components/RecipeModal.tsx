@@ -33,6 +33,11 @@ import {
   Percent,
   Link2,
 } from 'lucide-react';
+import {
+  ProductSymbolIcon,
+  PRODUCT_SYMBOL_OPTIONS,
+  resolveProductSymbol,
+} from './ProductSymbolIcon';
 
 interface RecipeModalProps {
   isOpen: boolean;
@@ -77,6 +82,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
   const [nombre, setNombre] = useState('');
   const [catalogProductId, setCatalogProductId] = useState<string>('');
   const [tipo, setTipo] = useState<'grande' | 'pequena' | 'porcion' | 'otro'>('grande');
+  const [icono, setIcono] = useState<string>('');
   const [rendimientoPorciones, setRendimientoPorciones] = useState(12);
   const [pesoFinalGramos, setPesoFinalGramos] = useState<number>(1300);
   const [precioVentaUSD, setPrecioVentaUSD] = useState<number>(14);
@@ -179,6 +185,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
       setNombre(recipeToEdit.nombre);
       setCatalogProductId(recipeToEdit.catalogProductId || '');
       setTipo(recipeToEdit.tipo || 'grande');
+      setIcono(recipeToEdit.icono || '');
       setRendimientoPorciones(recipeToEdit.rendimientoPorciones || 12);
       setPesoFinalGramos(recipeToEdit.pesoFinalGramos ?? (recipeToEdit.tipo === 'grande' ? 1300 : 650));
       setPrecioVentaUSD(recipeToEdit.precioVentaUSD ?? 14);
@@ -253,6 +260,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
       setNombre('');
       setCatalogProductId('');
       setTipo('grande');
+      setIcono('');
       setRendimientoPorciones(tpl.rendimientoPorciones);
       setPesoFinalGramos(tpl.pesoFinalGramos);
       setPrecioVentaUSD(tpl.precioVentaUSD);
@@ -570,6 +578,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
       nombre: nombre.trim(),
       ...(catalogProductId ? { catalogProductId } : {}),
       tipo,
+      icono: icono || resolveProductSymbol(nombre.trim(), undefined, recipeToEdit?.id),
       rendimientoPorciones: Number(rendimientoPorciones) || 1,
       pesoFinalGramos: Number(pesoFinalGramos) || 0,
       precioVentaUSD: Number(precioVentaUSD) || 0,
@@ -836,6 +845,46 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
                     Bs/€ (BCV: {tasaCambio.toLocaleString('es-VE')})
                   </span>
                 </div>
+              </div>
+            </div>
+
+            {/* Simplified Vector Symbol Selector */}
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/60">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Símbolo Visual en Recetario (para identificar rápido sin leer)
+                </label>
+                {icono && (
+                  <button
+                    type="button"
+                    onClick={() => setIcono('')}
+                    className="text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                  >
+                    Auto-detectar por nombre
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {PRODUCT_SYMBOL_OPTIONS.map((opt) => {
+                  const activeSymbol = icono || resolveProductSymbol(nombre, undefined, recipeToEdit?.id);
+                  const isSelected = activeSymbol === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setIcono(opt.key)}
+                      title={opt.label}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs transition-all cursor-pointer ${
+                        isSelected
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-900 dark:text-amber-200 font-bold ring-1 ring-amber-500/50'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-400/60'
+                      }`}
+                    >
+                      <ProductSymbolIcon symbol={opt.key} size="sm" withBadge={false} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

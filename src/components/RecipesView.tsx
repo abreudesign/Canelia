@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { RecipeModal } from './RecipeModal';
 import { RecipeDetailModal } from './RecipeDetailModal';
+import { ProductSymbolIcon } from './ProductSymbolIcon';
 
 interface RecipesViewProps {
   recipes: Recipe[];
@@ -222,10 +223,6 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredRecipes.map((recipe) => {
             const margin = recipe.margenGananciaPorcentaje || 0;
-            const isPinaRecipe =
-              recipe.id.toLowerCase().includes('pina') ||
-              recipe.nombre.toLowerCase().includes('piña') ||
-              /\bpina\b/i.test(recipe.nombre);
             const marginBadgeClass = 
               margin >= 50
                 ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
@@ -238,39 +235,33 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                 key={recipe.id}
                 className="group flex flex-col rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/90 shadow-2xs hover:shadow-lg hover:border-amber-400/60 dark:hover:border-amber-500/60 transition-all duration-200 overflow-hidden"
               >
-                {/* Top Card Gradient Header */}
+                {/* Top Card Gradient Header with Simplified Vector Symbol */}
                 <div className="relative overflow-hidden p-4 border-b border-slate-100 dark:border-slate-700/60 bg-gradient-to-r from-amber-500/5 via-orange-500/5 to-transparent">
-                  {isPinaRecipe && (
-                    <>
-                      {/* Large clear cake image centered in the open space between title and util badge */}
-                      <img
-                        src="/images/productos/torta-pina.webp"
-                        alt={recipe.nombre}
-                        loading="lazy"
-                        decoding="async"
-                        className="pointer-events-none select-none absolute left-[58%] sm:left-[56%] -translate-x-1/2 top-1/2 -translate-y-1/2 h-[155px] sm:h-[165px] w-auto max-w-none object-contain opacity-100 [mask-image:radial-gradient(ellipse_58%_53%_at_50%_50%,black_68%,transparent_96%)]"
+                  <div className="relative z-10 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <ProductSymbolIcon
+                        name={recipe.nombre}
+                        symbol={recipe.icono}
+                        recipeId={recipe.id}
+                        size="lg"
+                        className="group-hover:scale-105 transition-transform duration-200"
                       />
-
-                      {/* Frosted blur zone behind the left text area */}
-                      <div className="pointer-events-none absolute inset-y-0 left-0 w-[48%] backdrop-blur-md bg-gradient-to-r from-white/85 via-white/55 to-transparent dark:from-slate-800/90 dark:via-slate-800/60 dark:to-transparent [mask-image:linear-gradient(to_right,black_62%,transparent_100%)]" />
-                    </>
-                  )}
-                  <div className="relative z-10 flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300">
-                          {recipe.tipo || 'Grande'}
-                        </span>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                          {recipe.rendimientoPorciones} porc.{recipe.pesoFinalGramos ? ` • ${recipe.pesoFinalGramos} g` : ''}
-                        </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300">
+                            {recipe.tipo || 'Grande'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                            {recipe.rendimientoPorciones} porc.{recipe.pesoFinalGramos ? ` • ${recipe.pesoFinalGramos} g` : ''}
+                          </span>
+                        </div>
+                        <h3 className="font-bold text-base text-slate-900 dark:text-white line-clamp-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
+                          {recipe.nombre}
+                        </h3>
                       </div>
-                      <h3 className="font-bold text-base text-slate-900 dark:text-white line-clamp-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-                        {recipe.nombre}
-                      </h3>
                     </div>
 
-                    <div className={`text-xs px-2.5 py-1 rounded-full font-bold border ${marginBadgeClass} font-mono shrink-0`}>
+                    <div className={`text-xs px-2.5 py-1 rounded-full font-bold border ${marginBadgeClass} font-mono shrink-0 self-start`}>
                       {margin}% util.
                     </div>
                   </div>

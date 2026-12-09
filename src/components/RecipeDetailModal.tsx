@@ -11,6 +11,7 @@ import {
 import { MoldProjectionTable } from './MoldProjectionTable';
 import { PriceScenarioProjectionTable } from './PriceScenarioProjectionTable';
 import { CakePortionProjectionTable } from './CakePortionProjectionTable';
+import { ProductSymbolIcon } from './ProductSymbolIcon';
 import { 
   X, 
   Printer, 
@@ -339,25 +340,33 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           
           {/* Sheet Header */}
           <div className="border-b-2 border-amber-500/80 pb-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs font-bold tracking-wider uppercase px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                  Canelia • Repostería Artesanal
-                </span>
-                <span className="text-xs text-slate-400 flex items-center gap-1">
-                  <Calendar className="w-3 h-3" />
-                  Actualizado: {new Date(recipe.updatedAt || recipe.createdAt).toLocaleDateString('es-VE')}
-                </span>
+            <div className="flex items-center gap-3.5">
+              <ProductSymbolIcon
+                name={recipe.nombre}
+                symbol={recipe.icono}
+                recipeId={recipe.id}
+                size="xl"
+              />
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-xs font-bold tracking-wider uppercase px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                    Canelia • Repostería Artesanal
+                  </span>
+                  <span className="text-xs text-slate-400 flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    Actualizado: {new Date(recipe.updatedAt || recipe.createdAt).toLocaleDateString('es-VE')}
+                  </span>
+                </div>
+                <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                  {recipe.nombre}
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tamaño: <span className="font-semibold text-slate-700 dark:text-slate-200 capitalize">{recipe.tipo || 'Grande'}</span> • Rendimiento: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.rendimientoPorciones} porciones</span>
+                  {recipe.pesoFinalGramos ? (
+                    <> • Peso Final: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.pesoFinalGramos.toLocaleString('es-VE')} g</span></>
+                  ) : null}
+                </p>
               </div>
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                {recipe.nombre}
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tamaño: <span className="font-semibold text-slate-700 dark:text-slate-200 capitalize">{recipe.tipo || 'Grande'}</span> • Rendimiento: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.rendimientoPorciones} porciones</span>
-                {recipe.pesoFinalGramos ? (
-                  <> • Peso Final: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.pesoFinalGramos.toLocaleString('es-VE')} g</span></>
-                ) : null}
-              </p>
             </div>
 
             {/* Price & Margin Pill */}

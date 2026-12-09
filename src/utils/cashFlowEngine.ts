@@ -1,116 +1,99 @@
-import { CostDistributionConfig, ExpenseItem, Sale } from '../types';
-import { calculateSummaries, MONTH_NAMES_ES, parseYearMonth } from './calculations';
+import { CostDistributionConfig, ExpenseItem, Sale } from '../types.js';
+import { calculateSummaries, MONTH_NAMES_ES, parseYearMonth } from './calculations.js';
 
 export interface MonthlyCashFlowRecord {
   year: number;
   month: number;
   monthName: string;
   salesCount: number;
+  totalCantidad: number;
+  totalEfectivoUSD: number;
+  totalEfectivoBs: number;
+  totalDigitalBs: number;
+
+  // Ingresos por ventas reales
   totalVentasBs: number;
   totalVentasUSD: number;
-  gananciaTeoricaBs: number;
-  gananciaTeoricaUSD: number;
-  
-  // Presupuesto y gasto de insumos (reabastecimiento)
-  reabastecimientoPresupuestoBs: number;
-  reabastecimientoPresupuestoUSD: number;
-  reabastecimientoGastadoBs: number;
-  reabastecimientoGastadoUSD: number;
-  reabastecimientoExcesoBs: number; // Sobrecosto de insumos en stock
-  reabastecimientoExcesoUSD: number;
 
-  // Inversión en activos (moldes, equipos, utensilios)
+  // Distribución referencial de ventas
+  pagoMamaBs: number;
+  pagoMamaUSD: number;
+  gananciaVentasBs: number;
+  gananciaVentasUSD: number;
+
+  // Salidas reales registradas en Gastos
+  insumosGastadoBs: number;
+  insumosGastadoUSD: number;
+  insumosCount: number;
+
+  operativoGastadoBs: number;
+  operativoGastadoUSD: number;
+  operativoCount: number;
+
   inversionGastadaBs: number;
   inversionGastadaUSD: number;
   inversionCount: number;
   inversionItems: ExpenseItem[];
 
-  // Operativo (luz, gas, servicios)
-  operativoGastadoBs: number;
-  operativoGastadoUSD: number;
+  totalEgresosBs: number;
+  totalEgresosUSD: number;
 
-  // Fondo y arrastre del mes anterior (Cross-month Carryover)
-  fondoTraidoMesAnteriorUSD: number;
-  fondoTraidoMesAnteriorBs: number;
-  inversionCubiertaPorMesAnteriorUSD: number;
-  inversionCubiertaPorMesAnteriorBs: number;
-  remanenteFondoMesAnteriorUSD: number;
-  remanenteFondoMesAnteriorBs: number;
+  // Flujo Operativo = Ventas - Insumos - Operativos (antes de compra de activos)
+  flujoOperativoBs: number;
+  flujoOperativoUSD: number;
 
-  // Saldo líquido real al final del mes
-  saldoLiquidoMesBs: number;
-  saldoLiquidoMesUSD: number;
+  // Balance Neto Real = Ventas - Todos los Egresos (Insumos + Operativos + Inversión)
+  balanceNetoBs: number;
+  balanceNetoUSD: number;
 }
 
-export interface Rolling3MonthSummary {
-  targetYear: number;
-  targetMonth: number;
-  windowLabel: string; // ej. "Septiembre — Noviembre 2026"
-  months: {
-    year: number;
-    month: number;
-    name: string;
-    gananciaVentasUSD: number;
-    gananciaVentasBs: number;
-    inversionUSD: number;
-    inversionBs: number;
-    sobrecostoInsumosUSD: number;
-    sobrecostoInsumosBs: number;
-    saldoRealUSD: number;
-    saldoRealBs: number;
-  }[];
+export interface PeriodCashFlowSummary {
+  label: string;
+  monthsCount: number;
+  months: MonthlyCashFlowRecord[];
+  salesCount: number;
+  totalCantidad: number;
 
-  // Totales de la ventana de 3 meses
   totalVentasUSD: number;
   totalVentasBs: number;
-  totalGananciaGeneradaUSD: number;
-  totalGananciaGeneradaBs: number;
 
-  // Destino de la Ganancia: En qué se gastó
-  totalInversionEquiposUSD: number;
-  totalInversionEquiposBs: number;
-  inversionItemsCount: number;
-  inversionItems: ExpenseItem[];
+  totalPagoMamaUSD: number;
+  totalPagoMamaBs: number;
 
-  totalSobrecostoInsumosUSD: number;
-  totalSobrecostoInsumosBs: number;
+  totalInsumosUSD: number;
+  totalInsumosBs: number;
+  insumosCount: number;
 
   totalOperativoUSD: number;
   totalOperativoBs: number;
+  operativoCount: number;
 
-  // Saldo Líquido Real en Mano (Caja Disponible en Cuenta/Efectivo)
-  saldoLiquidoRealEnManoUSD: number;
-  saldoLiquidoRealEnManoBs: number;
+  totalInversionUSD: number;
+  totalInversionBs: number;
+  inversionCount: number;
+  inversionItems: ExpenseItem[];
 
-  // Distribución porcentual
-  porcentajeReinvertidoEquipos: number;
-  porcentajeStockInsumos: number;
-  porcentajeSaldoLibre: number;
+  totalEgresosUSD: number;
+  totalEgresosBs: number;
 
-  // Trazabilidad Específica Mes Anterior -> Mes Actual (ej. Octubre -> Noviembre)
-  carryoverDetail: {
-    mesAnteriorNombre: string;
-    mesAnteriorYear: number;
-    gananciaMesAnteriorUSD: number;
-    gananciaMesAnteriorBs: number;
-    mesActualNombre: string;
-    mesActualYear: number;
-    inversionesMesActualCount: number;
-    inversionesMesActualUSD: number;
-    inversionesMesActualBs: number;
-    inversionesItemsMesActual: ExpenseItem[];
-    remanenteMesAnteriorUSD: number;
-    remanenteMesAnteriorBs: number;
-    gananciaMesActualUSD: number;
-    gananciaMesActualBs: number;
-    saldoTotalDisponibleUSD: number;
-    saldoTotalDisponibleBs: number;
-  };
+  flujoOperativoUSD: number;
+  flujoOperativoBs: number;
+
+  balanceNetoUSD: number;
+  balanceNetoBs: number;
+
+  // Distribución porcentual sobre Ventas Totales
+  pctInsumosSobreVentas: number;
+  pctOperativoSobreVentas: number;
+  pctInversionSobreVentas: number;
+  pctBalanceNetoSobreVentas: number;
+
+  // Arqueo de entradas del período
+  totalEfectivoUSD: number;
+  totalEfectivoBs: number;
+  totalDigitalBs: number;
 }
 
-/**
- * Obtiene el año y mes anterior calendario dado un año y mes
- */
 export function getPreviousMonth(year: number, month: number): { year: number; month: number } {
   if (month === 1) {
     return { year: year - 1, month: 12 };
@@ -118,21 +101,15 @@ export function getPreviousMonth(year: number, month: number): { year: number; m
   return { year, month: month - 1 };
 }
 
-/**
- * Filtra gastos por año y mes
- */
 export function getExpensesForMonth(expenses: ExpenseItem[], year: number, month: number): ExpenseItem[] {
   return expenses.filter((e) => {
-    const parts = e.fecha.split('-');
+    const parts = (e.fecha || '').split('-');
     const expYear = parseInt(parts[0], 10);
     const expMonth = parseInt(parts[1], 10);
     return expYear === year && expMonth === month;
   });
 }
 
-/**
- * Filtra ventas por año y mes
- */
 export function getSalesForMonth(sales: Sale[], year: number, month: number): Sale[] {
   return sales.filter((s) => {
     const parsed = parseYearMonth(s.fecha);
@@ -140,231 +117,182 @@ export function getSalesForMonth(sales: Sale[], year: number, month: number): Sa
   });
 }
 
+function getExpenseUSD(item: ExpenseItem): number {
+  if (item.costoUSD && item.costoUSD > 0) return item.costoUSD;
+  if (item.tasaDolar && item.tasaDolar > 0 && item.costoBs > 0) return item.costoBs / item.tasaDolar;
+  return 0;
+}
+
 /**
- * Calcula el flujo de caja y rentabilidad de un mes individual, calculando
- * el arrastre de ganancia líquida del mes anterior para financiar inversiones.
+ * Calcula el flujo de caja real de un mes individual cruzando ventas reales
+ * contra los egresos reales registrados (insumos, operativos e inversión en moldes/equipos).
  */
 export function calculateMonthCashFlow(
   sales: Sale[],
   expenses: ExpenseItem[],
   year: number,
   month: number,
-  prevMonthAvailableFundUSD: number = 0,
-  prevMonthAvailableFundBs: number = 0
+  config?: CostDistributionConfig
 ): MonthlyCashFlowRecord {
   const monthSales = getSalesForMonth(sales, year, month);
   const monthExpenses = getExpensesForMonth(expenses, year, month);
   const summary = calculateSummaries(monthSales);
 
-  const gananciaTeoricaBs = summary.totalGananciaLimpiaBs || 0;
-  const gananciaTeoricaUSD = summary.totalGananciaLimpiaUSD || (summary.totalVentasUSD * 0.426);
+  const fallbackGanPct = config?.gananciaLimpia ?? 0.426;
+  const fallbackMamaPct = config?.pagoMama ?? 0.118;
 
-  // Reabastecimiento / Insumos
-  const reabExpenses = monthExpenses.filter((e) => e.tipo === 'reabastecimiento');
-  const reabastecimientoGastadoBs = reabExpenses.reduce((sum, e) => sum + e.costoBs, 0);
-  const reabastecimientoGastadoUSD = reabExpenses.reduce((sum, e) => sum + e.costoUSD, 0);
+  const gananciaVentasBs = summary.totalGananciaLimpiaBs || 0;
+  const gananciaVentasUSD = summary.totalGananciaLimpiaUSD ?? summary.totalVentasUSD * fallbackGanPct;
+  const pagoMamaBs = summary.totalPagoMamaBs || 0;
+  const pagoMamaUSD = summary.totalPagoMamaUSD ?? summary.totalVentasUSD * fallbackMamaPct;
 
-  const reabastecimientoPresupuestoBs = summary.totalReabastecimientoBs || 0;
-  const reabastecimientoPresupuestoUSD = summary.totalReabastecimientoUSD || (summary.totalVentasUSD * 0.453);
+  const insItems = monthExpenses.filter((e) => e.tipo === 'reabastecimiento');
+  const insumosGastadoBs = insItems.reduce((sum, e) => sum + (e.costoBs || 0), 0);
+  const insumosGastadoUSD = insItems.reduce((sum, e) => sum + getExpenseUSD(e), 0);
 
-  const reabastecimientoExcesoBs = Math.max(0, reabastecimientoGastadoBs - reabastecimientoPresupuestoBs);
-  const reabastecimientoExcesoUSD = Math.max(0, reabastecimientoGastadoUSD - reabastecimientoPresupuestoUSD);
+  const opItems = monthExpenses.filter((e) => e.tipo === 'operativo');
+  const operativoGastadoBs = opItems.reduce((sum, e) => sum + (e.costoBs || 0), 0);
+  const operativoGastadoUSD = opItems.reduce((sum, e) => sum + getExpenseUSD(e), 0);
 
-  // Inversión (moldes, equipos)
-  const invExpenses = monthExpenses.filter((e) => e.tipo === 'inversion');
-  const inversionGastadaBs = invExpenses.reduce((sum, e) => sum + e.costoBs, 0);
-  const inversionGastadaUSD = invExpenses.reduce((sum, e) => sum + e.costoUSD, 0);
+  const invItems = monthExpenses.filter((e) => e.tipo === 'inversion');
+  const inversionGastadaBs = invItems.reduce((sum, e) => sum + (e.costoBs || 0), 0);
+  const inversionGastadaUSD = invItems.reduce((sum, e) => sum + getExpenseUSD(e), 0);
 
-  // Operativo (servicios, gas)
-  const opExpenses = monthExpenses.filter((e) => e.tipo === 'operativo');
-  const operativoGastadoBs = opExpenses.reduce((sum, e) => sum + e.costoBs, 0);
-  const operativoGastadoUSD = opExpenses.reduce((sum, e) => sum + e.costoUSD, 0);
+  const totalEgresosBs = insumosGastadoBs + operativoGastadoBs + inversionGastadaBs;
+  const totalEgresosUSD = insumosGastadoUSD + operativoGastadoUSD + inversionGastadaUSD;
 
-  // Arrastre del mes anterior:
-  // Si el mes anterior aportó un fondo líquido, cubre la inversión en moldes de este mes
-  const inversionCubiertaPorMesAnteriorUSD = Math.min(inversionGastadaUSD, prevMonthAvailableFundUSD);
-  const inversionCubiertaPorMesAnteriorBs = Math.min(inversionGastadaBs, prevMonthAvailableFundBs);
+  const flujoOperativoBs = summary.totalVentasBs - insumosGastadoBs - operativoGastadoBs;
+  const flujoOperativoUSD = summary.totalVentasUSD - insumosGastadoUSD - operativoGastadoUSD;
 
-  const remanenteFondoMesAnteriorUSD = Math.max(0, prevMonthAvailableFundUSD - inversionGastadaUSD);
-  const remanenteFondoMesAnteriorBs = Math.max(0, prevMonthAvailableFundBs - inversionGastadaBs);
-
-  // La inversión no cubierta por el mes anterior (si la hubiese) se toma de la ganancia de este mes
-  const inversionRestanteMesUSD = Math.max(0, inversionGastadaUSD - prevMonthAvailableFundUSD);
-  const inversionRestanteMesBs = Math.max(0, inversionGastadaBs - prevMonthAvailableFundBs);
-
-  // Saldo líquido final de este mes (propio)
-  const saldoLiquidoMesUSD = Math.max(0, gananciaTeoricaUSD - reabastecimientoExcesoUSD - inversionRestanteMesUSD);
-  const saldoLiquidoMesBs = Math.max(0, gananciaTeoricaBs - reabastecimientoExcesoBs - inversionRestanteMesBs);
+  const balanceNetoBs = summary.totalVentasBs - totalEgresosBs;
+  const balanceNetoUSD = summary.totalVentasUSD - totalEgresosUSD;
 
   return {
     year,
     month,
     monthName: MONTH_NAMES_ES[month - 1] || `Mes ${month}`,
     salesCount: monthSales.length,
-    totalVentasBs: summary.totalVentasBs,
-    totalVentasUSD: summary.totalVentasUSD,
-    gananciaTeoricaBs,
-    gananciaTeoricaUSD,
-    reabastecimientoPresupuestoBs,
-    reabastecimientoPresupuestoUSD,
-    reabastecimientoGastadoBs,
-    reabastecimientoGastadoUSD,
-    reabastecimientoExcesoBs,
-    reabastecimientoExcesoUSD,
-    inversionGastadaBs,
-    inversionGastadaUSD,
-    inversionCount: invExpenses.length,
-    inversionItems: invExpenses,
-    operativoGastadoBs,
-    operativoGastadoUSD,
-    fondoTraidoMesAnteriorUSD: prevMonthAvailableFundUSD,
-    fondoTraidoMesAnteriorBs: prevMonthAvailableFundBs,
-    inversionCubiertaPorMesAnteriorUSD,
-    inversionCubiertaPorMesAnteriorBs,
-    remanenteFondoMesAnteriorUSD,
-    remanenteFondoMesAnteriorBs,
-    saldoLiquidoMesBs,
-    saldoLiquidoMesUSD,
+    totalCantidad: summary.totalCantidad,
+    totalEfectivoUSD: summary.totalEfectivoUSD,
+    totalEfectivoBs: summary.totalEfectivoBs,
+    totalDigitalBs: summary.totalDigitalBs,
+    totalVentasBs: Number(summary.totalVentasBs.toFixed(2)),
+    totalVentasUSD: Number(summary.totalVentasUSD.toFixed(2)),
+    pagoMamaBs: Number(pagoMamaBs.toFixed(2)),
+    pagoMamaUSD: Number(pagoMamaUSD.toFixed(2)),
+    gananciaVentasBs: Number(gananciaVentasBs.toFixed(2)),
+    gananciaVentasUSD: Number(gananciaVentasUSD.toFixed(2)),
+    insumosGastadoBs: Number(insumosGastadoBs.toFixed(2)),
+    insumosGastadoUSD: Number(insumosGastadoUSD.toFixed(2)),
+    insumosCount: insItems.length,
+    operativoGastadoBs: Number(operativoGastadoBs.toFixed(2)),
+    operativoGastadoUSD: Number(operativoGastadoUSD.toFixed(2)),
+    operativoCount: opItems.length,
+    inversionGastadaBs: Number(inversionGastadaBs.toFixed(2)),
+    inversionGastadaUSD: Number(inversionGastadaUSD.toFixed(2)),
+    inversionCount: invItems.length,
+    inversionItems: invItems,
+    totalEgresosBs: Number(totalEgresosBs.toFixed(2)),
+    totalEgresosUSD: Number(totalEgresosUSD.toFixed(2)),
+    flujoOperativoBs: Number(flujoOperativoBs.toFixed(2)),
+    flujoOperativoUSD: Number(flujoOperativoUSD.toFixed(2)),
+    balanceNetoBs: Number(balanceNetoBs.toFixed(2)),
+    balanceNetoUSD: Number(balanceNetoUSD.toFixed(2)),
   };
 }
 
 /**
- * Calcula la Ventana Móvil de los Últimos 3 Meses (Rolling 3 Months)
- * terminando en el mes objetivo (targetMonth, targetYear).
- * Por ejemplo: si targetMonth es 11 (Noviembre), los 3 meses son Septiembre (9), Octubre (10) y Noviembre (11).
+ * Consolida un conjunto de meses (por ejemplo: todo el año, un trimestre móvil, o un mes puntual)
+ * en métricas claras y reales de flujo de caja e inversión.
  */
-export function calculateRolling3MonthSummary(
-  sales: Sale[],
-  expenses: ExpenseItem[],
-  targetYear: number,
-  targetMonth: number
-): Rolling3MonthSummary {
-  // Construir la lista de los 3 meses en orden cronológico
-  // m1 = t-2, m2 = t-1, m3 = t
-  const m3 = { year: targetYear, month: targetMonth };
-  const m2 = getPreviousMonth(m3.year, m3.month);
-  const m1 = getPreviousMonth(m2.year, m2.month);
-
-  const monthsToEvaluate = [m1, m2, m3];
-
-  // Evaluar secuencialmente para arrastrar el fondo de un mes al siguiente
-  let runningFundUSD = 0;
-  let runningFundBs = 0;
-  const monthlyFlows: MonthlyCashFlowRecord[] = [];
-
-  for (const m of monthsToEvaluate) {
-    const flow = calculateMonthCashFlow(sales, expenses, m.year, m.month, runningFundUSD, runningFundBs);
-    monthlyFlows.push(flow);
-    // El fondo disponible para el siguiente mes es el saldo líquido remanente
-    runningFundUSD = flow.saldoLiquidoMesUSD + flow.remanenteFondoMesAnteriorUSD;
-    runningFundBs = flow.saldoLiquidoMesBs + flow.remanenteFondoMesAnteriorBs;
-  }
-
-  // Desgloses acumulados de los 3 meses
+export function aggregateCashFlowMonths(
+  records: MonthlyCashFlowRecord[],
+  label: string
+): PeriodCashFlowSummary {
+  let salesCount = 0;
+  let totalCantidad = 0;
   let totalVentasUSD = 0;
   let totalVentasBs = 0;
-  let totalGananciaGeneradaUSD = 0;
-  let totalGananciaGeneradaBs = 0;
-  let totalInversionEquiposUSD = 0;
-  let totalInversionEquiposBs = 0;
-  let totalSobrecostoInsumosUSD = 0;
-  let totalSobrecostoInsumosBs = 0;
+  let totalPagoMamaUSD = 0;
+  let totalPagoMamaBs = 0;
+  let totalInsumosUSD = 0;
+  let totalInsumosBs = 0;
+  let insumosCount = 0;
   let totalOperativoUSD = 0;
   let totalOperativoBs = 0;
+  let operativoCount = 0;
+  let totalInversionUSD = 0;
+  let totalInversionBs = 0;
+  let totalEfectivoUSD = 0;
+  let totalEfectivoBs = 0;
+  let totalDigitalBs = 0;
   const allInversionItems: ExpenseItem[] = [];
 
-  const monthsBreakdown = monthlyFlows.map((flow) => {
-    totalVentasUSD += flow.totalVentasUSD;
-    totalVentasBs += flow.totalVentasBs;
-    totalGananciaGeneradaUSD += flow.gananciaTeoricaUSD;
-    totalGananciaGeneradaBs += flow.gananciaTeoricaBs;
-    totalInversionEquiposUSD += flow.inversionGastadaUSD;
-    totalInversionEquiposBs += flow.inversionGastadaBs;
-    totalSobrecostoInsumosUSD += flow.reabastecimientoExcesoUSD;
-    totalSobrecostoInsumosBs += flow.reabastecimientoExcesoBs;
-    totalOperativoUSD += flow.operativoGastadoUSD;
-    totalOperativoBs += flow.operativoGastadoBs;
-    allInversionItems.push(...flow.inversionItems);
+  for (const r of records) {
+    salesCount += r.salesCount;
+    totalCantidad += r.totalCantidad;
+    totalVentasUSD += r.totalVentasUSD;
+    totalVentasBs += r.totalVentasBs;
+    totalPagoMamaUSD += r.pagoMamaUSD;
+    totalPagoMamaBs += r.pagoMamaBs;
+    totalInsumosUSD += r.insumosGastadoUSD;
+    totalInsumosBs += r.insumosGastadoBs;
+    insumosCount += r.insumosCount;
+    totalOperativoUSD += r.operativoGastadoUSD;
+    totalOperativoBs += r.operativoGastadoBs;
+    operativoCount += r.operativoCount;
+    totalInversionUSD += r.inversionGastadaUSD;
+    totalInversionBs += r.inversionGastadaBs;
+    totalEfectivoUSD += r.totalEfectivoUSD;
+    totalEfectivoBs += r.totalEfectivoBs;
+    totalDigitalBs += r.totalDigitalBs;
+    allInversionItems.push(...r.inversionItems);
+  }
 
-    return {
-      year: flow.year,
-      month: flow.month,
-      name: flow.monthName,
-      gananciaVentasUSD: flow.gananciaTeoricaUSD,
-      gananciaVentasBs: flow.gananciaTeoricaBs,
-      inversionUSD: flow.inversionGastadaUSD,
-      inversionBs: flow.inversionGastadaBs,
-      sobrecostoInsumosUSD: flow.reabastecimientoExcesoUSD,
-      sobrecostoInsumosBs: flow.reabastecimientoExcesoBs,
-      saldoRealUSD: flow.saldoLiquidoMesUSD,
-      saldoRealBs: flow.saldoLiquidoMesBs,
-    };
-  });
+  const totalEgresosUSD = totalInsumosUSD + totalOperativoUSD + totalInversionUSD;
+  const totalEgresosBs = totalInsumosBs + totalOperativoBs + totalInversionBs;
 
-  // Saldo Líquido Real en Mano al final de la ventana de 3 meses
-  const saldoLiquidoRealEnManoUSD = Math.max(
-    0,
-    totalGananciaGeneradaUSD - totalInversionEquiposUSD - totalSobrecostoInsumosUSD
-  );
-  const saldoLiquidoRealEnManoBs = Math.max(
-    0,
-    totalGananciaGeneradaBs - totalInversionEquiposBs - totalSobrecostoInsumosBs
-  );
+  const flujoOperativoUSD = totalVentasUSD - totalInsumosUSD - totalOperativoUSD;
+  const flujoOperativoBs = totalVentasBs - totalInsumosBs - totalOperativoBs;
 
-  // Porcentajes de destino de ganancia
-  const pctEquipos = totalGananciaGeneradaUSD > 0
-    ? Math.min(100, (totalInversionEquiposUSD / totalGananciaGeneradaUSD) * 100)
-    : 0;
-  const pctInsumos = totalGananciaGeneradaUSD > 0
-    ? Math.min(100 - pctEquipos, (totalSobrecostoInsumosUSD / totalGananciaGeneradaUSD) * 100)
-    : 0;
-  const pctLibre = Math.max(0, 100 - pctEquipos - pctInsumos);
+  const balanceNetoUSD = totalVentasUSD - totalEgresosUSD;
+  const balanceNetoBs = totalVentasBs - totalEgresosBs;
 
-  // Detalle específico del mes anterior (Octubre) y mes actual (Noviembre)
-  const mesAnteriorFlow = monthlyFlows[1]; // m2
-  const mesActualFlow = monthlyFlows[2];   // m3
-
-  const windowLabel = `${monthlyFlows[0].monthName} — ${monthlyFlows[2].monthName} ${targetYear}`;
+  const pct = (val: number) =>
+    totalVentasUSD > 0 ? Number(((val / totalVentasUSD) * 100).toFixed(1)) : 0;
 
   return {
-    targetYear,
-    targetMonth,
-    windowLabel,
-    months: monthsBreakdown,
+    label,
+    monthsCount: records.length,
+    months: records,
+    salesCount,
+    totalCantidad,
     totalVentasUSD: Number(totalVentasUSD.toFixed(2)),
     totalVentasBs: Number(totalVentasBs.toFixed(2)),
-    totalGananciaGeneradaUSD: Number(totalGananciaGeneradaUSD.toFixed(2)),
-    totalGananciaGeneradaBs: Number(totalGananciaGeneradaBs.toFixed(2)),
-    totalInversionEquiposUSD: Number(totalInversionEquiposUSD.toFixed(2)),
-    totalInversionEquiposBs: Number(totalInversionEquiposBs.toFixed(2)),
-    inversionItemsCount: allInversionItems.length,
-    inversionItems: allInversionItems.sort((a, b) => b.fecha.localeCompare(a.fecha)),
-    totalSobrecostoInsumosUSD: Number(totalSobrecostoInsumosUSD.toFixed(2)),
-    totalSobrecostoInsumosBs: Number(totalSobrecostoInsumosBs.toFixed(2)),
+    totalPagoMamaUSD: Number(totalPagoMamaUSD.toFixed(2)),
+    totalPagoMamaBs: Number(totalPagoMamaBs.toFixed(2)),
+    totalInsumosUSD: Number(totalInsumosUSD.toFixed(2)),
+    totalInsumosBs: Number(totalInsumosBs.toFixed(2)),
+    insumosCount,
     totalOperativoUSD: Number(totalOperativoUSD.toFixed(2)),
     totalOperativoBs: Number(totalOperativoBs.toFixed(2)),
-    saldoLiquidoRealEnManoUSD: Number(saldoLiquidoRealEnManoUSD.toFixed(2)),
-    saldoLiquidoRealEnManoBs: Number(saldoLiquidoRealEnManoBs.toFixed(2)),
-    porcentajeReinvertidoEquipos: Number(pctEquipos.toFixed(1)),
-    porcentajeStockInsumos: Number(pctInsumos.toFixed(1)),
-    porcentajeSaldoLibre: Number(pctLibre.toFixed(1)),
-    carryoverDetail: {
-      mesAnteriorNombre: mesAnteriorFlow.monthName,
-      mesAnteriorYear: mesAnteriorFlow.year,
-      gananciaMesAnteriorUSD: mesAnteriorFlow.gananciaTeoricaUSD,
-      gananciaMesAnteriorBs: mesAnteriorFlow.gananciaTeoricaBs,
-      mesActualNombre: mesActualFlow.monthName,
-      mesActualYear: mesActualFlow.year,
-      inversionesMesActualCount: mesActualFlow.inversionCount,
-      inversionesMesActualUSD: mesActualFlow.inversionGastadaUSD,
-      inversionesMesActualBs: mesActualFlow.inversionGastadaBs,
-      inversionesItemsMesActual: mesActualFlow.inversionItems,
-      remanenteMesAnteriorUSD: mesActualFlow.remanenteFondoMesAnteriorUSD,
-      remanenteMesAnteriorBs: mesActualFlow.remanenteFondoMesAnteriorBs,
-      gananciaMesActualUSD: mesActualFlow.gananciaTeoricaUSD,
-      gananciaMesActualBs: mesActualFlow.gananciaTeoricaBs,
-      saldoTotalDisponibleUSD: Number((mesActualFlow.saldoLiquidoMesUSD + mesActualFlow.remanenteFondoMesAnteriorUSD).toFixed(2)),
-      saldoTotalDisponibleBs: Number((mesActualFlow.saldoLiquidoMesBs + mesActualFlow.remanenteFondoMesAnteriorBs).toFixed(2)),
-    },
+    operativoCount,
+    totalInversionUSD: Number(totalInversionUSD.toFixed(2)),
+    totalInversionBs: Number(totalInversionBs.toFixed(2)),
+    inversionCount: allInversionItems.length,
+    inversionItems: allInversionItems.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')),
+    totalEgresosUSD: Number(totalEgresosUSD.toFixed(2)),
+    totalEgresosBs: Number(totalEgresosBs.toFixed(2)),
+    flujoOperativoUSD: Number(flujoOperativoUSD.toFixed(2)),
+    flujoOperativoBs: Number(flujoOperativoBs.toFixed(2)),
+    balanceNetoUSD: Number(balanceNetoUSD.toFixed(2)),
+    balanceNetoBs: Number(balanceNetoBs.toFixed(2)),
+    pctInsumosSobreVentas: pct(totalInsumosUSD),
+    pctOperativoSobreVentas: pct(totalOperativoUSD),
+    pctInversionSobreVentas: pct(totalInversionUSD),
+    pctBalanceNetoSobreVentas: pct(balanceNetoUSD),
+    totalEfectivoUSD: Number(totalEfectivoUSD.toFixed(2)),
+    totalEfectivoBs: Number(totalEfectivoBs.toFixed(2)),
+    totalDigitalBs: Number(totalDigitalBs.toFixed(2)),
   };
 }

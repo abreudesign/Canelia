@@ -54,7 +54,6 @@ import {
   Supplier 
 } from '../types';
 import { formatBs, formatPercent, formatUSD, getCaracasTodayDate, MONTH_NAMES_ES } from '../utils/calculations';
-import { calculateMonthCashFlow, getPreviousMonth } from '../utils/cashFlowEngine';
 import { fetchCurrentDolarVzlaRate } from '../utils/dolarVzlaApi';
 import { 
   detectRecipeIngredientForExpense, 
@@ -195,137 +194,33 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     const totalGastosBs = periodExpenses.reduce((acc, curr) => acc + curr.costoBs, 0);
     const totalGastosUSD = periodExpenses.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
-    const reabastecimientoBs = periodExpenses
-      .filter((e) => e.tipo === 'reabastecimiento')
-      .reduce((acc, curr) => acc + curr.costoBs, 0);
-    const reabastecimientoUSD = periodExpenses
-      .filter((e) => e.tipo === 'reabastecimiento')
-      .reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const reabItems = periodExpenses.filter((e) => e.tipo === 'reabastecimiento');
+    const reabastecimientoBs = reabItems.reduce((acc, curr) => acc + curr.costoBs, 0);
+    const reabastecimientoUSD = reabItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
-    const inversionBs = periodExpenses
-      .filter((e) => e.tipo === 'inversion')
-      .reduce((acc, curr) => acc + curr.costoBs, 0);
-    const inversionUSD = periodExpenses
-      .filter((e) => e.tipo === 'inversion')
-      .reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const invItems = periodExpenses.filter((e) => e.tipo === 'inversion');
+    const inversionBs = invItems.reduce((acc, curr) => acc + curr.costoBs, 0);
+    const inversionUSD = invItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
-    const operativoBs = periodExpenses
-      .filter((e) => e.tipo === 'operativo')
-      .reduce((acc, curr) => acc + curr.costoBs, 0);
-    const operativoUSD = periodExpenses
-      .filter((e) => e.tipo === 'operativo')
-      .reduce((acc, curr) => acc + curr.costoUSD, 0);
-
-    const fondoReabastecimientoBs = summary.totalReabastecimientoBs || 0;
-    const fondoReabastecimientoUSD = summary.totalReabastecimientoUSD ?? (summary.totalVentasUSD * 0.453);
-    const saldoReabastecimientoBs = fondoReabastecimientoBs - reabastecimientoBs;
-    const saldoReabastecimientoUSD = fondoReabastecimientoUSD - reabastecimientoUSD;
-
-    // Verificar si se excedió el fondo de insumos (reabastecimiento)
-    const tieneExcesoInsumos = saldoReabastecimientoBs < -0.01 || saldoReabastecimientoUSD < -0.01;
-    const excesoInsumosBs = Math.max(0, -saldoReabastecimientoBs);
-    const excesoInsumosUSD = Math.max(0, -saldoReabastecimientoUSD);
-
-    // Ganancia teórica generada por las ventas
-    const gananciaTeoricaBs = summary.totalGananciaLimpiaBs || 0;
-    const gananciaTeoricaUSD = summary.totalGananciaLimpiaUSD ?? (summary.totalVentasUSD * 0.426);
-
-    // Cuánto se tomó de ganancia limpia para cubrir el exceso de reabastecimiento
-    const tomadoDeGananciaParaInsumosBs = Math.min(excesoInsumosBs, gananciaTeoricaBs);
-    const tomadoDeGananciaParaInsumosUSD = Math.min(excesoInsumosUSD, gananciaTeoricaUSD);
-
-    // Si el exceso superó incluso la ganancia teórica
-    const excesoNoCubiertoBs = Math.max(0, excesoInsumosBs - gananciaTeoricaBs);
-    const excesoNoCubiertoUSD = Math.max(0, excesoInsumosUSD - gananciaTeoricaUSD);
-
-    // Ganancia limpia tras cubrir insumos
-    const gananciaDespuesInsumosBs = Math.max(0, gananciaTeoricaBs - tomadoDeGananciaParaInsumosBs);
-    const gananciaDespuesInsumosUSD = Math.max(0, gananciaTeoricaUSD - tomadoDeGananciaParaInsumosUSD);
-
-    // Arrastre del mes anterior (por ejemplo, la ganancia de Octubre financia Noviembre)
-    let fondoMesAnteriorUSD = 0;
-    let fondoMesAnteriorBs = 0;
-    let mesAnteriorNombre = '';
-
-    if (typeof selectedMonth === 'number' && allSales && allSales.length > 0) {
-      const prev = getPreviousMonth(selectedYear, selectedMonth);
-      const prevFlow = calculateMonthCashFlow(allSales, expenses, prev.year, prev.month);
-      fondoMesAnteriorUSD = prevFlow.saldoLiquidoMesUSD;
-      fondoMesAnteriorBs = prevFlow.saldoLiquidoMesBs;
-      mesAnteriorNombre = prevFlow.monthName;
-    }
-
-    // Inversiones (moldes/equipos) cubiertas con la ganancia líquida del mes anterior
-    const inversionCubiertaPorMesAnteriorUSD = Math.min(inversionUSD, fondoMesAnteriorUSD);
-    const inversionCubiertaPorMesAnteriorBs = Math.min(inversionBs, fondoMesAnteriorBs);
-    const remanenteFondoMesAnteriorUSD = Math.max(0, fondoMesAnteriorUSD - inversionUSD);
-    const remanenteFondoMesAnteriorBs = Math.max(0, fondoMesAnteriorBs - inversionBs);
-
-    // Inversión restante no cubierta por el mes anterior (si la hubiese)
-    const inversionRestanteMesUSD = Math.max(0, inversionUSD - inversionCubiertaPorMesAnteriorUSD);
-    const inversionRestanteMesBs = Math.max(0, inversionBs - inversionCubiertaPorMesAnteriorBs);
-
-    // Inversiones tomadas de la ganancia del mes actual
-    const tomadoDeGananciaParaInversionBs = Math.min(inversionRestanteMesBs, gananciaDespuesInsumosBs);
-    const tomadoDeGananciaParaInversionUSD = Math.min(inversionRestanteMesUSD, gananciaDespuesInsumosUSD);
-
-    // Ganancia Limpia Real en Mano (Líquida Disponible de este mes)
-    const gananciaRealDisponibleBs = Math.max(0, gananciaDespuesInsumosBs - tomadoDeGananciaParaInversionBs);
-    const gananciaRealDisponibleUSD = Math.max(0, gananciaDespuesInsumosUSD - tomadoDeGananciaParaInversionUSD);
-
-    // Porcentajes para la distribución visual de Ganancia Limpia
-    const porcentajeGananciaUsadaEnInsumos = gananciaTeoricaUSD > 0
-      ? Math.min(100, Number(((tomadoDeGananciaParaInsumosUSD / gananciaTeoricaUSD) * 100).toFixed(1)))
-      : 0;
-    const porcentajeGananciaUsadaEnInversion = gananciaTeoricaUSD > 0
-      ? Math.min(100 - porcentajeGananciaUsadaEnInsumos, Number(((tomadoDeGananciaParaInversionUSD / gananciaTeoricaUSD) * 100).toFixed(1)))
-      : 0;
-    const porcentajeGananciaLibre = Math.max(
-      0,
-      Number((100 - porcentajeGananciaUsadaEnInsumos - porcentajeGananciaUsadaEnInversion).toFixed(1))
-    );
+    const opItems = periodExpenses.filter((e) => e.tipo === 'operativo');
+    const operativoBs = opItems.reduce((acc, curr) => acc + curr.costoBs, 0);
+    const operativoUSD = opItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
     return {
       totalGastosBs,
       totalGastosUSD,
       reabastecimientoBs,
       reabastecimientoUSD,
-      fondoReabastecimientoBs,
-      fondoReabastecimientoUSD,
-      saldoReabastecimientoBs,
-      saldoReabastecimientoUSD,
-      tieneExcesoInsumos,
-      excesoInsumosBs,
-      excesoInsumosUSD,
-      gananciaTeoricaBs,
-      gananciaTeoricaUSD,
-      tomadoDeGananciaParaInsumosBs,
-      tomadoDeGananciaParaInsumosUSD,
-      excesoNoCubiertoBs,
-      excesoNoCubiertoUSD,
-      gananciaDespuesInsumosBs,
-      gananciaDespuesInsumosUSD,
-      inversionCubiertaPorMesAnteriorUSD,
-      inversionCubiertaPorMesAnteriorBs,
-      remanenteFondoMesAnteriorUSD,
-      remanenteFondoMesAnteriorBs,
-      fondoMesAnteriorUSD,
-      fondoMesAnteriorBs,
-      mesAnteriorNombre,
-      tomadoDeGananciaParaInversionBs,
-      tomadoDeGananciaParaInversionUSD,
-      gananciaRealDisponibleBs,
-      gananciaRealDisponibleUSD,
-      porcentajeGananciaUsadaEnInsumos,
-      porcentajeGananciaUsadaEnInversion,
-      porcentajeGananciaLibre,
+      reabastecimientoCount: reabItems.length,
       inversionBs,
       inversionUSD,
+      inversionCount: invItems.length,
       operativoBs,
       operativoUSD,
+      operativoCount: opItems.length,
       count: periodExpenses.length,
     };
-  }, [expenses, selectedYear, selectedMonth, summary, allSales]);
+  }, [expenses, selectedYear, selectedMonth]);
 
   // Currency display helper
   const displayAmount = (amountBs: number, amountUSD: number) => {
@@ -416,45 +311,24 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Cards: Insumos, Inversión, Operativo & Fondos Disponibles */}
+      {/* KPI Cards: Insumos, Inversión, Operativo & Total Compras */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Reabastecimiento de Insumos */}
-        <div className={`p-4 rounded-2xl border shadow-xs transition-all ${
-          metrics.tieneExcesoInsumos 
-            ? 'bg-amber-50/40 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60' 
-            : 'bg-white dark:bg-[#151821] border-slate-200 dark:border-[#292f42]'
-        }`}>
+        <div className="bg-white dark:bg-[#151821] p-4 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Reabastecimiento Insumos</span>
-            <span className={`p-1.5 rounded-lg border ${
-              metrics.tieneExcesoInsumos
-                ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700/50'
-                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40'
-            }`}>
+            <span className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40">
               <ShoppingBag className="w-4 h-4" />
             </span>
           </div>
           <div className="text-xl font-semibold text-slate-900 dark:text-white mt-2">
             {displayAmount(metrics.reabastecimientoBs, metrics.reabastecimientoUSD)}
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] space-y-1.5 text-[11px]">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-              <span>Fondo Reabast. (Ventas):</span>
-              <span className="font-semibold text-amber-700 dark:text-amber-400">
-                {displayAmount(metrics.fondoReabastecimientoBs, metrics.fondoReabastecimientoUSD)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between font-medium pt-1 border-t border-dashed border-slate-100 dark:border-[#292f42]">
-              <span className={!metrics.tieneExcesoInsumos ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                {!metrics.tieneExcesoInsumos ? 'Saldo a Favor Restante:' : 'Excedido (Tomado de Ganancia):'}
-              </span>
-              <span className={!metrics.tieneExcesoInsumos ? 'text-emerald-700 dark:text-emerald-300 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
-                {displayAmount(
-                  !metrics.tieneExcesoInsumos ? metrics.saldoReabastecimientoBs : metrics.tomadoDeGananciaParaInsumosBs,
-                  !metrics.tieneExcesoInsumos ? metrics.saldoReabastecimientoUSD : metrics.tomadoDeGananciaParaInsumosUSD
-                )}
-              </span>
-            </div>
+          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Compras de materia prima:</span>
+            <span className="font-semibold text-amber-700 dark:text-amber-400">
+              {metrics.reabastecimientoCount} {metrics.reabastecimientoCount === 1 ? 'registro' : 'registros'}
+            </span>
           </div>
         </div>
 
@@ -470,9 +344,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             {displayAmount(metrics.inversionBs, metrics.inversionUSD)}
           </div>
           <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>De Ganancia Limpia:</span>
+            <span>Equipamiento y moldes:</span>
             <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-              {displayAmount(summary.totalGananciaLimpiaBs, summary.totalVentasUSD * 0.426)}
+              {metrics.inversionCount} {metrics.inversionCount === 1 ? 'registro' : 'registros'}
             </span>
           </div>
         </div>
@@ -489,9 +363,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             {displayAmount(metrics.operativoBs, metrics.operativoUSD)}
           </div>
           <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Fondo Luz/Gas:</span>
+            <span>Servicios y gas:</span>
             <span className="font-semibold text-purple-700 dark:text-purple-400">
-              {displayAmount(summary.totalLuzGasBs, summary.totalVentasUSD * 0.003)}
+              {metrics.operativoCount} {metrics.operativoCount === 1 ? 'registro' : 'registros'}
             </span>
           </div>
         </div>
@@ -511,99 +385,6 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             <span>Registros:</span>
             <span className="font-semibold text-slate-700 dark:text-slate-300">{metrics.count} compras</span>
           </div>
-        </div>
-      </div>
-
-      {/* Banner de Arrastre de Fondo: Octubre financia Noviembre */}
-      {typeof selectedMonth === 'number' && metrics.inversionUSD > 0 && metrics.fondoMesAnteriorUSD > 0 && (
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-amber-50/50 to-emerald-50/60 dark:from-amber-950/40 dark:via-slate-900 dark:to-emerald-950/30 border border-amber-300 dark:border-amber-700/60 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start gap-3">
-            <span className="p-2 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 mt-0.5 shrink-0 border border-amber-500/30">
-              <Zap className="w-4 h-4" />
-            </span>
-            <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                <span>Inversión en Moldes y Equipos Financiada con la Ganancia de {metrics.mesAnteriorNombre}</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/40">
-                  {formatUSD(metrics.inversionCubiertaPorMesAnteriorUSD)} Cubierto por {metrics.mesAnteriorNombre}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 max-w-3xl leading-relaxed">
-                Tus compras de moldes y equipamiento de este mes ({displayAmount(metrics.inversionBs, metrics.inversionUSD)}) se están cubriendo con el fondo de ganancia líquida que dejó <strong>{metrics.mesAnteriorNombre}</strong> ({formatUSD(metrics.fondoMesAnteriorUSD)} disponibles). Queda un remanente de <strong>{formatUSD(metrics.remanenteFondoMesAnteriorUSD)}</strong> de {metrics.mesAnteriorNombre}, y tu ganancia limpia generada por las ventas de este mes ({formatUSD(metrics.gananciaRealDisponibleUSD)}) se mantiene libre e intacta.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Resumen Compacto: Ganancia Teórica, Sobrecosto y Ganancia Real en Mano */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {/* 1. Ganancia Teórica */}
-        <div className="p-3.5 rounded-xl bg-white dark:bg-[#131622]/90 border border-slate-200 dark:border-white/[0.08] shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
-              Ganancia Teórica
-            </span>
-            <div className="text-base font-semibold text-slate-900 dark:text-white mt-0.5">
-              {displayAmount(metrics.gananciaTeoricaBs, metrics.gananciaTeoricaUSD)}
-            </div>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5 block">
-              Proyectada por ventas
-            </span>
-          </div>
-          <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-white/[0.06] px-2 py-0.5 rounded-md">
-            42.6%
-          </span>
-        </div>
-
-        {/* 2. Sobrecosto */}
-        <div className={`p-3.5 rounded-xl border shadow-xs flex items-center justify-between transition-colors ${
-          metrics.tieneExcesoInsumos
-            ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800/50'
-            : 'bg-white dark:bg-[#131622]/90 border-slate-200 dark:border-white/[0.08]'
-        }`}>
-          <div>
-            <span className={`text-[11px] font-medium block ${
-              metrics.tieneExcesoInsumos ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
-            }`}>
-              Sobrecosto Insumos
-            </span>
-            <div className={`text-base font-semibold mt-0.5 ${
-              metrics.tieneExcesoInsumos ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'
-            }`}>
-              {metrics.tieneExcesoInsumos
-                ? `-${displayAmount(metrics.tomadoDeGananciaParaInsumosBs, metrics.tomadoDeGananciaParaInsumosUSD)}`
-                : '$0.00 (0.00 Bs.)'}
-            </div>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5 block">
-              {metrics.tieneExcesoInsumos ? 'Tomado de ganancia' : 'Insumos dentro del fondo'}
-            </span>
-          </div>
-          <span className={`text-[10px] font-medium px-2 py-0.5 rounded-md ${
-            metrics.tieneExcesoInsumos
-              ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300'
-              : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-          }`}>
-            {metrics.tieneExcesoInsumos ? `-${metrics.porcentajeGananciaUsadaEnInsumos}%` : 'Cubierto'}
-          </span>
-        </div>
-
-        {/* 3. Ganancia Real en Mano */}
-        <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-600/50 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 block">
-              Ganancia Real en Mano
-            </span>
-            <div className="text-base font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
-              {displayAmount(metrics.gananciaRealDisponibleBs, metrics.gananciaRealDisponibleUSD)}
-            </div>
-            <span className="text-[10px] text-emerald-800/80 dark:text-emerald-400/80 mt-0.5 block">
-              Líquido neto disponible
-            </span>
-          </div>
-          <span className="text-[10px] font-medium text-emerald-900 dark:text-emerald-100 bg-emerald-200/90 dark:bg-emerald-800/60 px-2.5 py-0.5 rounded-md">
-            {metrics.porcentajeGananciaLibre}% libre
-          </span>
         </div>
       </div>
 
@@ -726,15 +507,6 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           expenses={filteredExpenses}
           currencyMode={currencyMode}
           subTab={subTab}
-          fondoReabastecimientoBs={metrics.fondoReabastecimientoBs}
-          fondoReabastecimientoUSD={metrics.fondoReabastecimientoUSD}
-          tieneExcesoInsumos={metrics.tieneExcesoInsumos}
-          excesoInsumosBs={metrics.excesoInsumosBs}
-          excesoInsumosUSD={metrics.excesoInsumosUSD}
-          tomadoDeGananciaParaInsumosBs={metrics.tomadoDeGananciaParaInsumosBs}
-          tomadoDeGananciaParaInsumosUSD={metrics.tomadoDeGananciaParaInsumosUSD}
-          porcentajeGananciaUsadaEnInsumos={metrics.porcentajeGananciaUsadaEnInsumos}
-          gananciaRealDisponibleUSD={metrics.gananciaRealDisponibleUSD}
           onEdit={(item) => {
             setEditingExpense(item);
             setIsExpenseModalOpen(true);
@@ -962,15 +734,6 @@ interface ExpensesTableProps {
   expenses: ExpenseItem[];
   currencyMode: CurrencyMode;
   subTab: string;
-  fondoReabastecimientoBs: number;
-  fondoReabastecimientoUSD: number;
-  tieneExcesoInsumos?: boolean;
-  excesoInsumosBs?: number;
-  excesoInsumosUSD?: number;
-  tomadoDeGananciaParaInsumosBs?: number;
-  tomadoDeGananciaParaInsumosUSD?: number;
-  porcentajeGananciaUsadaEnInsumos?: number;
-  gananciaRealDisponibleUSD?: number;
   onEdit: (item: ExpenseItem) => void;
   onRequestDelete: (item: ExpenseItem) => void;
   onOpenUpdateRecipe?: (item: ExpenseItem) => void;
@@ -980,15 +743,6 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
   expenses,
   currencyMode,
   subTab,
-  fondoReabastecimientoBs,
-  fondoReabastecimientoUSD,
-  tieneExcesoInsumos,
-  excesoInsumosBs,
-  excesoInsumosUSD,
-  tomadoDeGananciaParaInsumosBs,
-  tomadoDeGananciaParaInsumosUSD,
-  porcentajeGananciaUsadaEnInsumos,
-  gananciaRealDisponibleUSD,
   onEdit,
   onRequestDelete,
   onOpenUpdateRecipe,
@@ -1002,7 +756,7 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
           {subTab === 'reabastecimiento'
             ? 'Añade tus compras de materia prima (azúcar, harina, bases de torta, envases) para calcular tus costos reales.'
             : subTab === 'inversion'
-            ? 'Registra tus moldes de aluminio, aros y equipos financiados con la ganancia limpia.'
+            ? 'Registra tus moldes de aluminio, aros y equipos para llevar el control de tu equipamiento.'
             : 'Registra tus compras y gastos para mantener control total de tu repostería.'}
         </p>
       </div>
@@ -1020,7 +774,7 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
       case 'inversion':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-            <Wrench className="w-3 h-3" /> Inversión Única (Ganancia)
+            <Wrench className="w-3 h-3" /> Inversión Única
           </span>
         );
       case 'operativo':
@@ -1034,22 +788,6 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Banner de aviso contextual si hay exceso en reabastecimiento */}
-      {subTab === 'reabastecimiento' && tieneExcesoInsumos && (
-        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 dark:bg-amber-950/40 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>
-              <strong>Sobrecosto en Insumos:</strong> Este período supera el fondo asignado por{' '}
-              <strong className="text-rose-600 dark:text-rose-400">
-                {formatUSD(excesoInsumosUSD || 0)} ({formatBs(excesoInsumosBs || 0)})
-              </strong>
-              . Dicho exceso está siendo cubierto automáticamente desde tu <strong>Ganancia Limpia</strong>.
-            </span>
-          </div>
-        </div>
-      )}
-
       <div className="bg-white dark:bg-[#151821] rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs overflow-hidden">
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs border-collapse">
@@ -1194,76 +932,6 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
               </td>
               <td className="py-3 px-4"></td>
             </tr>
-
-            {/* Fila especial de Resta al Fondo de Reabastecimiento si subTab es reabastecimiento o todos */}
-            {(subTab === 'reabastecimiento' || subTab === 'todos') && (() => {
-              const totalReabBs = expenses
-                .filter(e => e.tipo === 'reabastecimiento')
-                .reduce((a, c) => a + c.costoBs, 0);
-              const totalReabUSD = expenses
-                .filter(e => e.tipo === 'reabastecimiento')
-                .reduce((a, c) => a + (c.costoUSD > 0 ? c.costoUSD : (c.tasaDolar > 0 ? c.costoBs / c.tasaDolar : 0)), 0);
-              const saldoBs = fondoReabastecimientoBs - totalReabBs;
-              const saldoUSD = fondoReabastecimientoUSD - totalReabUSD;
-
-              return (
-                <>
-                  <tr className="bg-amber-50/60 dark:bg-amber-950/20 text-slate-600 dark:text-slate-300 font-medium border-t border-dashed border-amber-200 dark:border-amber-800/40">
-                    <td colSpan={5} className="py-2.5 px-4 text-right">
-                      <span className="font-semibold text-amber-900 dark:text-amber-300">Fondo Total en Ventas para Reabastecimiento:</span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-bold text-amber-800 dark:text-amber-300">
-                      {formatBs(fondoReabastecimientoBs)}
-                    </td>
-                    <td className="py-2.5 px-4 text-right text-slate-400 font-normal">
-                      -
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-bold text-amber-800 dark:text-amber-300">
-                      {formatUSD(fondoReabastecimientoUSD)}
-                    </td>
-                    <td className="py-2.5 px-4"></td>
-                  </tr>
-
-                  <tr className="bg-amber-50/60 dark:bg-amber-950/20 text-slate-600 dark:text-slate-300 font-medium">
-                    <td colSpan={5} className="py-2 px-4 text-right">
-                      <span className="text-slate-700 dark:text-slate-300">(-) Total Comprado en Reabastecimiento:</span>
-                    </td>
-                    <td className="py-2 px-4 text-right font-semibold text-slate-800 dark:text-slate-200">
-                      - {formatBs(totalReabBs)}
-                    </td>
-                    <td className="py-2 px-4 text-right text-slate-400 font-normal">
-                      -
-                    </td>
-                    <td className="py-2 px-4 text-right font-semibold text-slate-800 dark:text-slate-200">
-                      - {formatUSD(totalReabUSD)}
-                    </td>
-                    <td className="py-2.5 px-4"></td>
-                  </tr>
-
-                  <tr className={`border-t font-extrabold ${
-                    saldoBs >= 0 
-                      ? 'bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/50' 
-                      : 'bg-rose-50/80 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800/50'
-                  }`}>
-                    <td colSpan={5} className="py-3 px-4 text-right text-xs">
-                      {saldoBs >= 0 
-                        ? '(=) Saldo Restante a Favor en Fondo de Reabastecimiento:' 
-                        : '(=) Presupuesto Excedido en Fondo de Reabastecimiento:'}
-                    </td>
-                    <td className="py-3 px-4 text-right font-extrabold text-sm">
-                      {formatBs(saldoBs)}
-                    </td>
-                    <td className="py-3 px-4 text-right text-slate-400 font-normal">
-                      -
-                    </td>
-                    <td className="py-3 px-4 text-right font-extrabold text-sm">
-                      {formatUSD(saldoUSD)}
-                    </td>
-                    <td className="py-3 px-4"></td>
-                  </tr>
-                </>
-              );
-            })()}
           </tfoot>
         </table>
       </div>

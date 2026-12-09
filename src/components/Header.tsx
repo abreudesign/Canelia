@@ -321,7 +321,7 @@ export const Header: React.FC<HeaderProps> = ({
               <>
                 <Package className="w-3.5 h-3.5 text-sky-400" />
                 <span className="font-semibold text-slate-800 dark:text-slate-200">Gastos e Insumos</span>
-                <span className="hidden sm:inline text-slate-400">• Materia prima y sobrecosto</span>
+                <span className="hidden sm:inline text-slate-400">• Compras, insumos y proveedores</span>
               </>
             )}
             {activeTab === 'acumulado' && (

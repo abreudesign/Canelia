@@ -68,6 +68,7 @@ export interface ProductCatalogItem {
   descripcion?: string;
   categoria?: string;
   tipo?: 'grande' | 'pequena' | 'porcion' | 'otro';
+  icono?: string;
   // Product-specific margins / cost distribution (if false or undefined, automatically inherits global configuration)
   personalizarCostos?: boolean;
   costos?: CostDistributionConfig;
@@ -145,6 +146,7 @@ export interface Recipe {
   nombre: string;                    // ej. "Torta de Piña Grande"
   catalogProductId?: string;         // Vinculado al catálogo de productos
   tipo?: 'grande' | 'pequena' | 'porcion' | 'otro';
+  icono?: string;                    // Clave visual de símbolo vectorial (pina, vainilla, chocolate, etc.)
   rendimientoPorciones: number;      // ej. 1 torta o 12 porciones
   pesoFinalGramos?: number;          // ej. 1300 g
   tasaCambioAplicada?: number;       // Tasa editable manual (base Euro BCV)
