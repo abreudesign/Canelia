@@ -44,6 +44,9 @@ class RootErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySt
   }
 }
 
+document.documentElement.classList.add('dark');
+document.documentElement.classList.remove('light');
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <RootErrorBoundary>

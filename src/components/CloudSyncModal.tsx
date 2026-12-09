@@ -31,6 +31,7 @@ import {
 import { Sale } from '../types';
 import { bulkUploadSalesToCloud } from '../utils/cloudSync';
 import { getDeletedSaleIds } from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface CloudSyncModalProps {
   isOpen: boolean;
@@ -59,6 +60,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isUploadingLocal, setIsUploadingLocal] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   if (!isOpen) return null;
 
@@ -182,7 +184,10 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col my-auto">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden flex flex-col my-auto outline-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800 bg-linear-to-r from-amber-500/10 via-orange-500/5 to-transparent">
           <div className="flex items-center gap-3">
@@ -190,17 +195,19 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               <Cloud className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100">
+              <h3 id={titleId} className="font-bold text-lg text-slate-800 dark:text-slate-100">
                 Sincronización en la Nube
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-300">
                 Conecta tu celular y computadora para compartir tus ventas en vivo
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            aria-label="Cerrar"
+            className="p-1.5 rounded-lg text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

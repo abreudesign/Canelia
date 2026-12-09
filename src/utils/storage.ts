@@ -7,8 +7,8 @@ import {
   INITIAL_RECIPES,
   INITIAL_SALES,
   INITIAL_SUPPLIERS,
-  MARAPLUS_20261126_EXPENSES,
-  MARAPLUS_20261126_RELINK_MAP,
+  BATCH_20261126_EXPENSES,
+  BATCH_20261126_RELINK_MAP,
 } from '../data/initialData';
 
 const SALES_STORAGE_KEY = 'ventas_app_sales_v1';
@@ -16,6 +16,7 @@ const CONFIG_STORAGE_KEY = 'ventas_app_config_v1';
 const CATALOG_STORAGE_KEY = 'ventas_app_catalog_v1';
 const SHEETS_CONFIG_KEY = 'ventas_app_sheets_sync_v1';
 const THEME_STORAGE_KEY = 'ventas_app_theme_mode_v1';
+const PRODUCER_NAME_STORAGE_KEY = 'ventas_app_producer_name_v1';
 const EXPENSES_STORAGE_KEY = 'ventas_app_expenses_v1';
 const SUPPLIERS_STORAGE_KEY = 'ventas_app_suppliers_v1';
 const TASA_DOLAR_STORAGE_KEY = 'ventas_app_tasa_dolar_v1';
@@ -30,6 +31,32 @@ export type ThemeMode = 'dark' | 'light';
 export type UIStyleMode = 'luminous' | 'classic';
 
 const UI_STYLE_STORAGE_KEY = 'ventas_app_ui_style_v1';
+
+export function loadProducerName(): string {
+  try {
+    return localStorage.getItem(PRODUCER_NAME_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveProducerName(name: string): void {
+  try {
+    const clean = name.trim();
+    if (clean) {
+      localStorage.setItem(PRODUCER_NAME_STORAGE_KEY, clean);
+    } else {
+      localStorage.removeItem(PRODUCER_NAME_STORAGE_KEY);
+    }
+  } catch (e) {
+    console.error('Error saving producer name', e);
+  }
+}
+
+export function formatProducerLabel(producerName?: string): string {
+  const clean = (producerName || '').trim();
+  return clean ? `Mano de Obra (${clean})` : 'Mano de Obra';
+}
 
 export function loadUIStyleMode(): UIStyleMode {
   try {
@@ -52,16 +79,18 @@ export function saveUIStyleMode(style: UIStyleMode): void {
 export function loadThemeMode(): ThemeMode {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark') return raw;
-    return 'dark'; // Default to user's desired dark mode
+    if (raw !== 'dark') {
+      localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    }
+    return 'dark';
   } catch (e) {
     return 'dark';
   }
 }
 
-export function saveThemeMode(theme: ThemeMode): void {
+export function saveThemeMode(_theme: ThemeMode): void {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
   } catch (e) {
     console.error('Error saving theme mode', e);
   }
@@ -196,18 +225,18 @@ export function loadExpensesFromStorage(): ExpenseItem[] {
       }
     }
 
-    const maraSeeded = localStorage.getItem('canelia_maraplus_20261126_expenses_v1') === 'true';
-    if (!maraSeeded) {
+    const batchSeeded = localStorage.getItem('canelia_batch_20261126_expenses_v1') === 'true';
+    if (!batchSeeded) {
       const deletedIds = getDeletedExpenseIds();
       const existingIds = new Set(mergedExpenses.map((e: ExpenseItem) => e.id));
-      const toAdd = MARAPLUS_20261126_EXPENSES.filter(
+      const toAdd = BATCH_20261126_EXPENSES.filter(
         (exp) => !existingIds.has(exp.id) && !deletedIds.has(exp.id)
       );
       if (toAdd.length > 0) {
         mergedExpenses = [...toAdd, ...mergedExpenses];
         changed = true;
       }
-      localStorage.setItem('canelia_maraplus_20261126_expenses_v1', 'true');
+      localStorage.setItem('canelia_batch_20261126_expenses_v1', 'true');
     }
 
     if (changed) {
@@ -521,12 +550,12 @@ export function loadRecipesFromStorage(): Recipe[] {
       localStorage.setItem('canelia_galletas_proj_v2', 'true');
     }
 
-    const maraRelinked = localStorage.getItem('canelia_maraplus_20261126_relink_v1') === 'true';
-    if (!maraRelinked) {
+    const batchRelinked = localStorage.getItem('canelia_batch_20261126_relink_v1') === 'true';
+    if (!batchRelinked) {
       updatedList = updatedList.map((r: Recipe) => {
         let recipeTouched = false;
         const nextIngredients = (r.ingredientes || []).map((ing) => {
-          const nextId = ing.matchedExpenseId ? MARAPLUS_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
+          const nextId = ing.matchedExpenseId ? BATCH_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
           if (nextId && nextId !== ing.matchedExpenseId) {
             recipeTouched = true;
             return { ...ing, matchedExpenseId: nextId };
@@ -539,7 +568,7 @@ export function loadRecipesFromStorage(): Recipe[] {
         }
         return r;
       });
-      localStorage.setItem('canelia_maraplus_20261126_relink_v1', 'true');
+      localStorage.setItem('canelia_batch_20261126_relink_v1', 'true');
     }
 
     const zanahoriaNueces45 = localStorage.getItem('canelia_zanahoria_nueces_45g_v1') === 'true';

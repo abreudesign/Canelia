@@ -25,6 +25,7 @@ import {
   Calendar,
   Save
 } from 'lucide-react';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface RecipeDetailModalProps {
   isOpen: boolean;
@@ -83,6 +84,11 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   const saveTimerRef = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const backdropTouchYRef = useRef<number | null>(null);
+  const closeHandlerRef = useRef<() => void>(onClose);
+  const { titleId, dialogProps } = useModalAccessibility({
+    isOpen: Boolean(isOpen && recipe),
+    onClose: () => closeHandlerRef.current(),
+  });
 
   useEffect(() => {
     const cookieMatch = Boolean(
@@ -221,6 +227,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
     }
     onClose();
   };
+  closeHandlerRef.current = handleCloseWithFlush;
 
   const handlePrint = () => {
     window.print();
@@ -278,13 +285,16 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
         backdropTouchYRef.current = null;
       }}
     >
-      <div className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 print:max-h-none print:shadow-none print:border-0 print:overflow-visible">
+      <div
+        {...dialogProps}
+        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-hidden print:max-h-none print:shadow-none print:border-0 print:overflow-visible"
+      >
         
         {/* Modal Action Bar (Pinned at top, Hidden during print) */}
         <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             <ChefHat className="w-5 h-5 text-amber-500 shrink-0" />
-            <span className="font-bold text-slate-800 dark:text-white text-sm sm:text-base truncate">
+            <span id={titleId} className="font-bold text-slate-800 dark:text-white text-sm sm:text-base truncate">
               Ficha Técnica de Producción
             </span>
           </div>
@@ -294,7 +304,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
               onClick={handlePrint}
               className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5 text-slate-500" />
+              <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
               <span className="hidden sm:inline">Imprimir</span>
             </button>
             <button
@@ -312,7 +322,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => onDelete(recipe)}
-                className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-950/70 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-950/70 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
                 title="Eliminar ficha"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -322,9 +332,9 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
             <button
               type="button"
               onClick={handleCloseWithFlush}
-              className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              title="Cerrar ficha"
-              aria-label="Cerrar ficha"
+              className="p-2 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              title="Cerrar"
+              aria-label="Cerrar"
             >
               <X className="w-5 h-5" />
             </button>
@@ -352,18 +362,18 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                   <span className="text-xs font-bold tracking-wider uppercase px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
                     Canelia • Repostería Artesanal
                   </span>
-                  <span className="text-xs text-slate-400 flex items-center gap-1">
+                  <span className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1">
                     <Calendar className="w-3 h-3" />
                     Actualizado: {new Date(recipe.updatedAt || recipe.createdAt).toLocaleDateString('es-VE')}
                   </span>
                 </div>
-                <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
                   {recipe.nombre}
-                </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Tamaño: <span className="font-semibold text-slate-700 dark:text-slate-200 capitalize">{recipe.tipo || 'Grande'}</span> • Rendimiento: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.rendimientoPorciones} porciones</span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Tamaño: <span className="font-semibold text-slate-800 dark:text-slate-100 capitalize">{recipe.tipo || 'Grande'}</span> • Rendimiento: <span className="font-semibold text-slate-800 dark:text-slate-100">{recipe.rendimientoPorciones} porciones</span>
                   {recipe.pesoFinalGramos ? (
-                    <> • Peso Final: <span className="font-semibold text-slate-700 dark:text-slate-200">{recipe.pesoFinalGramos.toLocaleString('es-VE')} g</span></>
+                    <> • Peso Final: <span className="font-semibold text-slate-800 dark:text-slate-100">{recipe.pesoFinalGramos.toLocaleString('es-VE')} g</span></>
                   ) : null}
                 </p>
               </div>
@@ -371,12 +381,12 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
 
             {/* Price & Margin Pill */}
             <div className="text-left sm:text-right bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80">
-              <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wider block">Ganancia Limpia</span>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300 uppercase tracking-wider block">Ganancia Limpia</span>
               <span className="text-xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
                 {recipe.margenGananciaPorcentaje ?? computed.margenGananciaPorcentaje}%
               </span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                Neta: <b className="text-slate-800 dark:text-slate-200">${(recipe.gananciaEstimadaUSD ?? computed.gananciaEstimadaUSD).toFixed(2)} USD</b>
+              <span className="block text-xs text-slate-600 dark:text-slate-300">
+                Neta: <b className="text-slate-800 dark:text-slate-100">${(recipe.gananciaEstimadaUSD ?? computed.gananciaEstimadaUSD).toFixed(2)} USD</b>
               </span>
             </div>
           </div>
@@ -384,27 +394,27 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           {/* Key Metrics Quick Ribbon */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40">
-              <span className="block text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase">Costo Producción</span>
+              <span className="block text-[11px] font-bold text-amber-700 dark:text-amber-300 uppercase">Costo Producción</span>
               <span className="block text-lg font-black text-slate-900 dark:text-white font-mono mt-0.5">${totalUSD.toFixed(2)} USD</span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 font-mono">{totalBs.toLocaleString('es-VE')} Bs.</span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300 font-mono">{totalBs.toLocaleString('es-VE')} Bs.</span>
             </div>
 
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
-              <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Reabastecimiento</span>
-              <span className="block text-lg font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">${costoReabastecimientoUSD.toFixed(2)} USD</span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 font-mono">{reabastecimientoPorcentaje.toFixed(1)}% del precio</span>
+              <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase">Reabastecimiento</span>
+              <span className="block text-lg font-black text-slate-800 dark:text-slate-100 font-mono mt-0.5">${costoReabastecimientoUSD.toFixed(2)} USD</span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300 font-mono">{reabastecimientoPorcentaje.toFixed(1)}% del precio</span>
             </div>
 
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
-              <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Precio de Venta</span>
+              <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase">Precio de Venta</span>
               <span className="block text-lg font-black text-slate-900 dark:text-white font-mono mt-0.5">${recipe.precioVentaUSD?.toFixed(2) || '0.00'} USD</span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 font-mono">{Math.round((recipe.precioVentaUSD || 0) * appliedTasa).toLocaleString('es-VE')} Bs.</span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300 font-mono">{Math.round((recipe.precioVentaUSD || 0) * appliedTasa).toLocaleString('es-VE')} Bs.</span>
             </div>
 
             <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40">
-              <span className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">Tasa Euro Aplicada</span>
+              <span className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">Tasa Euro Aplicada</span>
               <span className="block text-lg font-black text-emerald-700 dark:text-emerald-400 font-mono mt-0.5">{appliedTasa.toLocaleString('es-VE')}</span>
-              <span className="block text-[11px] text-emerald-600/80 dark:text-emerald-400/80">Bs. por € (Base Euro)</span>
+              <span className="block text-xs text-emerald-700 dark:text-emerald-300">Bs. por € (Base Euro)</span>
             </div>
           </div>
 
@@ -445,12 +455,12 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                           </tr>
                         )}
                         <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                          <td className="py-2.5 px-3 text-slate-400 font-mono">{idx + 1}</td>
+                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 font-mono">{idx + 1}</td>
                           <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-100">
                             <div className="flex items-center gap-1.5">
                               <span>{ing.nombreInsumo}</span>
                               {isPack && (
-                                <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
+                                <span className="text-[11px] uppercase px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
                                   Empaque
                                 </span>
                               )}
@@ -459,7 +469,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                           <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-200 font-mono">
                             {ing.cantidadConsumo} {ing.unidadConsumo}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 text-[11px]">
+                          <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 text-xs">
                             <div className="flex items-center gap-1">
                               {ing.origenPrecio === 'menor_precio' ? (
                                 <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
@@ -474,7 +484,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                           <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-white font-mono">
                             ${(ing.costoTotalUSD || 0).toFixed(2)}
                           </td>
-                          <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400 font-mono">
+                          <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-300 font-mono">
                             {((ing.costoTotalUSD || 0) * appliedTasa).toLocaleString('es-VE', { maximumFractionDigits: 1 })}
                           </td>
                           <td className="py-2.5 px-3 text-right font-semibold text-amber-600 dark:text-amber-400 font-mono">
@@ -487,13 +497,13 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 dark:bg-slate-800/70 border-t-2 border-slate-200 dark:border-slate-700 text-xs">
                   <tr className="border-b border-slate-200/70 dark:border-slate-700/70">
-                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-500 dark:text-slate-400">
+                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-600 dark:text-slate-300">
                       Subtotal Materia Prima ({subtotalMateriaPrimaUSD.toFixed(2)}) + Empaque ({costoEmpaqueUSD.toFixed(2)}) = Reabastecimiento:
                     </td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-200 font-mono">
+                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-100 font-mono">
                       ${costoReabastecimientoUSD.toFixed(2)}
                     </td>
-                    <td className="py-2 px-3 text-right text-slate-500 dark:text-slate-400 font-mono">
+                    <td className="py-2 px-3 text-right text-slate-600 dark:text-slate-300 font-mono">
                       {Math.round(costoReabastecimientoUSD * appliedTasa).toLocaleString('es-VE')} Bs.
                     </td>
                     <td className="py-2 px-3 text-right text-amber-600 dark:text-amber-400 font-mono font-semibold">
@@ -501,30 +511,30 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                     </td>
                   </tr>
                   <tr className="border-b border-slate-200/70 dark:border-slate-700/70">
-                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-500 dark:text-slate-400">
+                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-600 dark:text-slate-300">
                       Servicios Públicos ({serviciosPorcentaje.toFixed(1)}% del precio de venta):
                     </td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-200 font-mono">
+                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-100 font-mono">
                       ${costoServiciosUSD.toFixed(2)}
                     </td>
-                    <td className="py-2 px-3 text-right text-slate-500 dark:text-slate-400 font-mono">
+                    <td className="py-2 px-3 text-right text-slate-600 dark:text-slate-300 font-mono">
                       {Math.round(costoServiciosUSD * appliedTasa).toLocaleString('es-VE')} Bs.
                     </td>
-                    <td className="py-2 px-3 text-right text-sky-500 font-mono font-semibold">
+                    <td className="py-2 px-3 text-right text-sky-400 font-mono font-semibold">
                       {serviciosPorcentaje.toFixed(1)}%
                     </td>
                   </tr>
                   <tr className="border-b border-slate-200/70 dark:border-slate-700/70">
-                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-500 dark:text-slate-400">
+                    <td colSpan={4} className="py-2 px-3 text-right font-medium text-slate-600 dark:text-slate-300">
                       Mano de Obra {recipe.manoObraDetalle ? `(${recipe.manoObraDetalle})` : ''}:
                     </td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-200 font-mono">
+                    <td className="py-2 px-3 text-right font-bold text-slate-800 dark:text-slate-100 font-mono">
                       ${manoObraUSD.toFixed(2)}
                     </td>
-                    <td className="py-2 px-3 text-right text-slate-500 dark:text-slate-400 font-mono">
+                    <td className="py-2 px-3 text-right text-slate-600 dark:text-slate-300 font-mono">
                       {Math.round(manoObraUSD * appliedTasa).toLocaleString('es-VE')} Bs.
                     </td>
-                    <td className="py-2 px-3 text-right text-orange-400 font-mono font-semibold">
+                    <td className="py-2 px-3 text-right text-orange-300 font-mono font-semibold">
                       {manoObraPorcentaje.toFixed(1)}%
                     </td>
                   </tr>
@@ -647,7 +657,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
           )}
 
           {/* Footer certification */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center text-[11px] text-slate-400">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs text-slate-600 dark:text-slate-300">
             <span>Sistema Canelia • Control de Costos y Escandallos</span>
             <span>Documento de control interno de pastelería</span>
           </div>

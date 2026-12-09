@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { CurrencyMode, ExpenseItem, Supplier } from '../types';
 import { formatBs, formatUSD } from '../utils/calculations';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SupplierManagerModalProps {
   isOpen: boolean;
@@ -32,7 +33,7 @@ interface SupplierManagerModalProps {
 
 const DEMO_SUPPLIER_IDS = new Set(['supp-1', 'supp-2', 'supp-3', 'supp-4']);
 const DEMO_SUPPLIER_NAMES = [
-  'distribuidora la repostera',
+  'distribuidora ejemplo',
   'empaques y plásticos maracaibo',
   'reposteria mundo dulce',
   'moldes & equipos gastronómicos'
@@ -54,6 +55,20 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
   const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [showBatchDeleteConfirm, setShowBatchDeleteConfirm] = useState(false);
   const [showDemoDeleteConfirm, setShowDemoDeleteConfirm] = useState(false);
+
+  const mainA11y = useModalAccessibility({ isOpen, onClose });
+  const singleDeleteA11y = useModalAccessibility({
+    isOpen: Boolean(supplierToDelete),
+    onClose: () => setSupplierToDelete(null),
+  });
+  const batchDeleteA11y = useModalAccessibility({
+    isOpen: showBatchDeleteConfirm,
+    onClose: () => setShowBatchDeleteConfirm(false),
+  });
+  const demoDeleteA11y = useModalAccessibility({
+    isOpen: showDemoDeleteConfirm,
+    onClose: () => setShowDemoDeleteConfirm(false),
+  });
 
   // Filter suppliers by search query
   const filteredSuppliers = useMemo(() => {
@@ -136,7 +151,10 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150">
+      <div
+        {...mainA11y.dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-[#292f42]">
           <div className="flex items-center gap-3">
@@ -145,7 +163,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                <h3 id={mainA11y.titleId} className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                   Gestión y Eliminación de Proveedores
                 </h3>
                 <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-[#252b3d] text-slate-700 dark:text-slate-300">
@@ -160,6 +178,7 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-[#252b3d] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -417,19 +436,32 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
       {/* Confirmation Modal: Single Supplier Delete */}
       {supplierToDelete && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Trash2 className="w-5 h-5" />
+          <div
+            {...singleDeleteA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={singleDeleteA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar este proveedor?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {supplierToDelete.nombre}
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar este proveedor?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {supplierToDelete.nombre}
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setSupplierToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 my-4 leading-relaxed">
@@ -460,19 +492,32 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
       {/* Confirmation Modal: Batch Delete */}
       {showBatchDeleteConfirm && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Trash2 className="w-5 h-5" />
+          <div
+            {...batchDeleteA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={batchDeleteA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar {selectedIds.size} proveedores seleccionados?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Esta acción eliminará todos los proveedores marcados
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar {selectedIds.size} proveedores seleccionados?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Esta acción eliminará todos los proveedores marcados
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowBatchDeleteConfirm(false)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 my-4 leading-relaxed">
@@ -503,19 +548,32 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
       {/* Confirmation Modal: Delete Demo Suppliers */}
       {showDemoDeleteConfirm && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Sparkles className="w-5 h-5" />
+          <div
+            {...demoDeleteA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={demoDeleteA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar los {demoSuppliers.length} proveedores de prueba?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Limpieza de datos de ejemplo
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar los {demoSuppliers.length} proveedores de prueba?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Limpieza de datos de ejemplo
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowDemoDeleteConfirm(false)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="my-4 p-3 bg-slate-50 dark:bg-[#1c202c] rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs space-y-1">

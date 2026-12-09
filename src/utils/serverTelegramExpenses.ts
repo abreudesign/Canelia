@@ -179,7 +179,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   const expenseStrongPatterns = [
     /\b(gaste|gasto|compre|compra|pague|factura|recibo|ticket|boleta|nota de entrega)\b/,
-    /\b(supermercado|maraplus|mara plus|canta claro|de candido|mundo dulce|makro|farmatodo|automercado|distribuidora|abasto|bodegon)\b/,
+    /\b(supermercado|canta claro|de candido|mundo dulce|makro|farmatodo|automercado|distribuidora|abasto|bodegon)\b/,
     /\b(insumo|insumos|ingrediente|ingredientes|reabastecimiento|materia prima|equipamiento|bombona|gas comunal)\b/,
     /\b(harina|huevos?|huevo|leche|azucar|mantequilla|margarina|levadura|vainilla|polvo de hornear|cacao|aceite|nueces|nuez|canela|sal|colorante|vinagre|maicena|bicarbonato|esencia|bolsas?|domos?|envases?|cajas?|moldes?|espatula|batidora)\b/,
     /\b(carton|cartones|bulto|bultos|saco|sacos|paquete|paquetes|litro|litros|kilo|kilos|gramos?)\b/,
@@ -676,7 +676,7 @@ export function matchSupplierFromList(proveedorName: string, suppliers: Supplier
     }
   }
 
-  // 2. Compressed (space-stripped) match: "mara plus" -> "maraplus" in "maraplusfuerzasarmadas"
+  // 2. Compressed (space-stripped) match: "super ejemplo" -> "superejemplo" in "superejemploa"
   const compressedTarget = normTarget.replace(/\s+/g, '');
   if (compressedTarget.length >= 4) {
     for (const sup of suppliers) {
@@ -693,7 +693,7 @@ export function matchSupplierFromList(proveedorName: string, suppliers: Supplier
     }
   }
 
-  // 3. Token overlap match (e.g. "La Repostera" -> "Distribuidora La Repostera C.A.")
+  // 3. Token overlap match (e.g. "Ejemplo" -> "Distribuidora Ejemplo C.A.")
   const targetTokens = normTarget.split(/\s+/).filter((t) => t.length >= 3);
   if (targetTokens.length > 0) {
     let bestSup: Supplier | undefined;
@@ -733,7 +733,7 @@ export function resolveDraftSupplier(params: {
 }): { proveedor: string; proveedorId?: string; hasSupplier: boolean } {
   const { caption, extractionProveedor, suppliers } = params;
 
-  // Priority 1: Direct match from photo caption (e.g. "Mara Plus" -> MARAPLUS FUERZAS ARMADAS)
+  // Priority 1: Direct match from photo caption (e.g. "Proveedor A" -> Proveedor A)
   if (caption && caption.trim()) {
     const captionMatched = matchSupplierFromList(caption, suppliers);
     if (captionMatched) {

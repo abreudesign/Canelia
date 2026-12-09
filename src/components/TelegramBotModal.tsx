@@ -32,6 +32,7 @@ import {
   ServerTelegramStatusResponse
 } from '../utils/telegramBot';
 import { parseVoiceOrder, voiceOrderToDraftSale } from '../utils/voiceParser';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface TelegramBotModalProps {
   isOpen: boolean;
@@ -59,7 +60,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   
   // Simulator state with realistic Bolívares order
-  const [simulationText, setSimulationText] = useState('Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares');
+  const [simulationText, setSimulationText] = useState('Entró un pedido de torta vainilla grande de Cliente 1 por 21.625 bolívares');
   const [simulationSuccess, setSimulationSuccess] = useState<string | null>(null);
 
   // Server-side 24/7 status & webhook controls
@@ -68,6 +69,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
   const [isWebhookLoading, setIsWebhookLoading] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -245,7 +247,8 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
     >
       <div className="min-h-full flex items-start sm:items-center justify-center p-3 sm:p-5 py-4 sm:py-6">
         <div 
-          className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 my-auto"
+          {...dialogProps}
+          className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 my-auto outline-hidden"
           onClick={(e) => e.stopPropagation()}
         >
         
@@ -257,7 +260,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-base sm:text-lg">Bot de Canelia por Telegram</h3>
+                <h3 id={titleId} className="font-bold text-base sm:text-lg">Bot de Canelia por Telegram</h3>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-black tracking-wider uppercase bg-white/20 text-white border border-white/30">
                   Pedidos, Facturas &amp; Costos
                 </span>
@@ -271,8 +274,9 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-2 text-white/80 hover:text-white rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-            title="Cerrar ventana"
+            title="Cerrar"
           >
             <X className="w-5 h-5" />
           </button>
@@ -447,7 +451,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
                   <Camera className="w-3.5 h-3.5 text-amber-500" /> Fotos de Facturas y Tickets
                 </span>
                 <p className="leading-snug">
-                  Envía la foto y escribe el proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>) para vincularlo automáticamente antes de confirmar.
+                  Envía la foto y escribe el proveedor en el comentario/caption (ej. <i>"Proveedor A"</i>) para vincularlo automáticamente antes de confirmar.
                 </p>
               </div>
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1a1e2b] border border-amber-200/70 dark:border-white/5 space-y-1">
@@ -455,7 +459,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
                   <MessageSquare className="w-3.5 h-3.5 text-sky-500" /> Notas de Voz de Gastos o Pedidos
                 </span>
                 <p className="leading-snug">
-                  Ej: <i>"Gasté 5.915 Bs en 30 huevos Kiri en Maraplus"</i> o <i>"Torta vainilla grande para Elisabeth 21.625 Bs"</i>.
+                  Ej: <i>"Gasté 5.915 Bs en 30 huevos en Proveedor A"</i> o <i>"Torta vainilla grande para Cliente 1 21.625 Bs"</i>.
                 </p>
               </div>
             </div>
@@ -584,19 +588,19 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {[
-                    'Torta vainilla grande Elisabeth 25 dólares y 21.625 bolívares decorada con merengue para cumpleaños',
-                    'Torta piña grande para Irais Valles 12$ en 10.380 Bs con cerezas',
-                    'Torta chocolate grande Carlos Mendoza 18 dólares y 15.570 bolívares rellena de arequipe',
-                    'Torta tres leches Mariana Silva 15$ que en bolívares fueron 12.975 con merengue',
-                    '25 mil bolívares torta marmoleada de Pedro Gómez'
+                    'Torta vainilla grande Cliente 1 25 dólares y 21.625 bolívares decorada con merengue para cumpleaños',
+                    'Torta piña grande para Cliente 2 12$ en 10.380 Bs con cerezas',
+                    'Torta chocolate grande Cliente 3 18 dólares y 15.570 bolívares rellena de arequipe',
+                    'Torta tres leches Cliente 4 15$ que en bolívares fueron 12.975 con merengue',
+                    '25 mil bolívares torta marmoleada de Cliente 5'
                   ].map((chip, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => setSimulationText(chip)}
-                      className="text-[10px] px-2 py-0.5 rounded-md bg-white dark:bg-white/10 border border-sky-300 dark:border-white/10 text-sky-700 dark:text-sky-300 hover:bg-sky-50 transition-colors cursor-pointer"
+                      className="text-[11px] px-2.5 py-1 rounded-md bg-slate-800/80 dark:bg-white/10 border border-sky-500/30 dark:border-white/15 text-sky-200 hover:bg-sky-900/50 dark:hover:bg-white/20 transition-colors cursor-pointer text-left"
                     >
                       {chip}
                     </button>

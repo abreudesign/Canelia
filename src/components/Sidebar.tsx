@@ -389,7 +389,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     Google Sheets
                   </span>
                   {isSheetsConnected && (
-                    <span className="text-[9px] px-1 rounded bg-emerald-500/20 text-emerald-300 font-medium">
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-semibold border border-emerald-400/30">
                       Activo
                     </span>
                   )}
@@ -449,11 +449,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       Bot de Telegram
                     </span>
                     {isTelegramConnected ? (
-                      <span className="text-[9px] px-1 rounded bg-sky-500/20 text-sky-300 font-medium">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 font-semibold border border-sky-400/30">
                         Activo
                       </span>
                     ) : (
-                      <span className="text-[9px] px-1 rounded bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400 font-medium">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-white/10 text-slate-200 font-semibold border border-white/10">
                         Conectar
                       </span>
                     )}

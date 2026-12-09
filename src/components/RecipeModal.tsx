@@ -38,6 +38,7 @@ import {
   PRODUCT_SYMBOL_OPTIONS,
   resolveProductSymbol,
 } from './ProductSymbolIcon';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface RecipeModalProps {
   isOpen: boolean;
@@ -99,6 +100,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
   const pendingScrollIngredientIdRef = useRef<{ id: string; focusName: boolean } | null>(null);
   const ingredientRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const ingredientNameInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   useEffect(() => {
     if (isOpen && formRef.current) {
@@ -664,7 +666,10 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
         backdropTouchYRef.current = null;
       }}
     >
-      <div className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div
+        {...dialogProps}
+        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-hidden"
+      >
 
         {/* Modal Header */}
         <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-transparent">
@@ -673,10 +678,10 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
               <ChefHat className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
+              <h2 id={titleId} className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
                 {recipeToEdit ? 'Editar Receta y Escandallo' : 'Nueva Receta de Producción'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-300">
                 Escandallo completo con tasa Euro editable, empaque, servicios y mano de obra
               </p>
             </div>
@@ -684,7 +689,8 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            aria-label="Cerrar"
+            className="p-2 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -1223,48 +1229,48 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
             {/* Layer 1: Subtotal Materia Prima -> Reabastecimiento -> Servicios -> Mano de Obra -> Ganancia */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center sm:text-left">
               <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
-                <span className="block text-[10px] text-slate-400 font-medium">Subtotal Materia Prima</span>
+                <span className="block text-[11px] text-slate-300 font-medium">Subtotal Materia Prima</span>
                 <span className="block text-base font-bold text-slate-100 font-mono">
                   ${escandallo.subtotalMateriaPrimaUSD.toFixed(2)}
                 </span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-white/5 border border-amber-500/30">
-                <span className="block text-[10px] text-amber-300 font-medium">Reabastecimiento</span>
+                <span className="block text-[11px] text-amber-300 font-medium">Reabastecimiento</span>
                 <span className="block text-base font-bold text-amber-300 font-mono">
                   ${escandallo.costoReabastecimientoUSD.toFixed(2)}
                 </span>
-                <span className="block text-[10px] text-amber-200/70 font-mono">
+                <span className="block text-[11px] text-amber-200 font-mono">
                   {escandallo.reabastecimientoPorcentaje.toFixed(1)}% · Emp: ${escandallo.costoEmpaqueUSD.toFixed(2)}
                 </span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
-                <span className="block text-[10px] text-slate-400 font-medium">Servicios</span>
+                <span className="block text-[11px] text-slate-300 font-medium">Servicios</span>
                 <span className="block text-base font-bold text-sky-300 font-mono">
                   ${escandallo.costoServiciosUSD.toFixed(2)}
                 </span>
-                <span className="block text-[10px] text-sky-200/70 font-mono">
+                <span className="block text-[11px] text-sky-200 font-mono">
                   {escandallo.serviciosPorcentaje.toFixed(1)}%
                 </span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
-                <span className="block text-[10px] text-slate-400 font-medium">Mano de Obra</span>
+                <span className="block text-[11px] text-slate-300 font-medium">Mano de Obra</span>
                 <span className="block text-base font-bold text-orange-300 font-mono">
                   ${escandallo.manoObraUSD.toFixed(2)}
                 </span>
-                <span className="block text-[10px] text-orange-200/70 font-mono">
+                <span className="block text-[11px] text-orange-200 font-mono">
                   {escandallo.manoObraPorcentaje.toFixed(1)}%
                 </span>
               </div>
 
               <div className="col-span-2 sm:col-span-1 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
-                <span className="block text-[10px] text-emerald-300 font-medium">Ganancia</span>
-                <span className="block text-base font-bold text-emerald-400 font-mono">
+                <span className="block text-[11px] text-emerald-300 font-medium">Ganancia</span>
+                <span className="block text-base font-bold text-emerald-300 font-mono">
                   +${escandallo.gananciaEstimadaUSD.toFixed(2)}
                 </span>
-                <span className="block text-[10px] text-emerald-300/80 font-mono">
+                <span className="block text-[11px] text-emerald-200 font-mono">
                   {escandallo.margenGananciaPorcentaje.toFixed(1)}% · +{Math.round(escandallo.gananciaEstimadaUSD * effectiveRate).toLocaleString('es-VE')} Bs.
                 </span>
               </div>
@@ -1273,23 +1279,23 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
             {/* Layer 2: Totals (without Costo por Porción) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-center sm:text-left">
               <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
-                <span className="block text-[11px] text-slate-400 font-medium">
+                <span className="block text-xs text-slate-300 font-medium">
                   Costo Total Producción ({pesoFinalGramos > 0 ? `${pesoFinalGramos.toLocaleString('es-VE')} g` : `${rendimientoPorciones} porc.`})
                 </span>
                 <span className="block text-lg font-black text-amber-400 font-mono">
                   ${escandallo.costoTotalProduccionUSD.toFixed(2)} USD
                 </span>
-                <span className="block text-[10px] text-slate-400 font-mono">
+                <span className="block text-xs text-slate-300 font-mono">
                   {escandallo.costoTotalProduccionBs.toLocaleString('es-VE')} Bs.
                 </span>
               </div>
 
               <div className="p-2.5 rounded-lg bg-white/5 border border-white/10">
-                <span className="block text-[11px] text-slate-400 font-medium">Precio de Venta</span>
+                <span className="block text-xs text-slate-300 font-medium">Precio de Venta</span>
                 <span className="block text-lg font-black text-white font-mono">
                   ${precioVentaUSD.toFixed(2)} USD
                 </span>
-                <span className="block text-[10px] text-slate-400 font-mono">
+                <span className="block text-xs text-slate-300 font-mono">
                   {Math.round(precioVentaUSD * effectiveRate).toLocaleString('es-VE')} Bs.
                 </span>
               </div>

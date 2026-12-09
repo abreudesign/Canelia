@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { CostDistributionConfig, SummaryTotals } from '../types';
 import { formatBs, formatPercent, formatUSD } from '../utils/calculations';
+import { formatProducerLabel } from '../utils/storage';
 
 interface SummaryCardsProps {
   summary: SummaryTotals;
@@ -16,6 +17,7 @@ interface SummaryCardsProps {
   currencyMode: 'Bs' | 'USD' | 'both';
   averageExchangeRate?: number;
   showArqueo?: boolean;
+  producerName?: string;
 }
 
 export const SummaryCards: React.FC<SummaryCardsProps> = ({
@@ -24,6 +26,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
   currencyMode,
   averageExchangeRate = 865,
   showArqueo = true,
+  producerName = '',
 }) => {
   // Helpers to format according to selected currency mode
   const renderAmount = (amountBs: number, customUsd?: number) => {
@@ -104,15 +107,15 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Mano de Obra Mamá */}
+        {/* Card 3: Mano de Obra */}
         <div className="bg-white dark:bg-gradient-to-b dark:from-[#1c1d2d] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-pink-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(236,72,153,0.2)] relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
           {/* Subtle Pink Ambient Lighting */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-pink-500/10 dark:bg-pink-500/15 blur-2xl group-hover:scale-125 transition-transform" />
 
           <div className="flex items-start justify-between gap-2 relative z-10">
             <div className="min-w-0">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
-                Mano de Obra (Mamá)
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-300 block">
+                {formatProducerLabel(producerName)}
               </span>
               <div className="mt-1">
                 {renderAmount(summary.totalPagoMamaBs, summary.totalPagoMamaUSD)}

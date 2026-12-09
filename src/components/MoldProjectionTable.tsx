@@ -159,19 +159,19 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-slate-900 dark:text-white">{row.label}</span>
                       {row.isBase && (
-                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                        <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300">
                           Base
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
                       {row.sublabel}
                       {row.pesoEstimadoGramos > 0 ? ` • ${row.pesoEstimadoGramos.toLocaleString('es-VE')} g` : ''}
                     </div>
                   </td>
 
                   {/* Precio Lineal */}
-                  <td className="py-2.5 px-2.5 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
                     <span className={row.descuentoUSD > 0 ? 'line-through decoration-slate-400/70' : ''}>
                       ${row.precioLinealUSD.toFixed(2)}
                     </span>
@@ -182,7 +182,7 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                     {isEditable ? (
                       <div className="inline-flex flex-col items-end">
                         <div className="flex items-center gap-1">
-                          <span className="text-slate-400 font-mono text-[11px]">$</span>
+                          <span className="text-slate-600 dark:text-slate-300 font-mono text-xs">$</span>
                           <input
                             type="number"
                             step="0.5"
@@ -196,12 +196,12 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                           />
                         </div>
                         {row.descuentoUSD > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
                             <Tag className="w-2.5 h-2.5" />
                             -{row.descuentoPct.toFixed(1)}% (-${row.descuentoUSD.toFixed(2)})
                           </span>
                         ) : (
-                          <span className="text-[9px] text-slate-400 mt-0.5">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
                             {row.precioVentaBs.toLocaleString('es-VE')} Bs.
                           </span>
                         )}
@@ -211,7 +211,7 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                         <span className="font-bold font-mono text-slate-900 dark:text-white">
                           ${row.precioVentaUSD.toFixed(2)}
                         </span>
-                        <span className="block text-[9px] text-slate-400 font-mono">
+                        <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                           {row.precioVentaBs.toLocaleString('es-VE')} Bs.
                         </span>
                       </div>
@@ -259,7 +259,7 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                     <span className="font-bold font-mono text-slate-900 dark:text-white">
                       ${row.costoTotalUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.costoTotalBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>
@@ -278,7 +278,7 @@ export const MoldProjectionTable: React.FC<MoldProjectionTableProps> = ({
                       <TrendingUp className="w-3 h-3" />
                       {row.gananciaUSD >= 0 ? '+' : ''}${row.gananciaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    <span className="block text-[11px] font-mono text-slate-600 dark:text-slate-300">
                       {row.margenPct.toFixed(1)}% • {row.gananciaBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>

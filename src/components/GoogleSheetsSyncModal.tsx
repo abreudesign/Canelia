@@ -28,6 +28,7 @@ import {
   syncAllToGoogleSheets, 
   testGoogleSheetsWebhook 
 } from '../utils/googleSheetsSync';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface GoogleSheetsSyncModalProps {
   isOpen: boolean;
@@ -64,6 +65,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   if (!isOpen) return null;
 
@@ -235,7 +237,10 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-900/70 backdrop-blur-xs flex items-start justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-[#181a20] rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#181a20] rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 outline-hidden"
+      >
         
         {/* Modal Header */}
         <div className="px-6 py-4 bg-gradient-to-r from-emerald-700 via-emerald-800 to-teal-900 text-white flex items-center justify-between shadow-md">
@@ -245,7 +250,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-lg text-white tracking-tight">Conexión con Google Sheets</h3>
+                <h3 id={titleId} className="font-extrabold text-lg text-white tracking-tight">Conexión con Google Sheets</h3>
                 {isConfigured ? (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -265,6 +270,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 text-emerald-200 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -558,7 +564,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                   rows={6}
                   value={pastedCSV}
                   onChange={(e) => setPastedCSV(e.target.value)}
-                  placeholder="2026-08-01,PIÑA,1,IRAIS VALLES,Torta entera,10332,10332,862,12,4680.40,1219.2,30.996,4401.4..."
+                  placeholder="2026-08-01,PIÑA,1,CLIENTE DEMO 1,Torta entera,10332,10332,862,12,4680.40,1219.2,30.996,4401.4..."
                   className="w-full p-3 font-mono text-[11px] bg-slate-50 dark:bg-[#121316] border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
               </div>

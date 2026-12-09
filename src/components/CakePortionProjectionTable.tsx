@@ -120,7 +120,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                   {/* División */}
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <div className="font-bold text-slate-900 dark:text-white">{row.label}</div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
                       {row.pesoPorPorcionGramos > 0
                         ? `~${row.pesoPorPorcionGramos.toLocaleString('es-VE')} g c/u`
                         : `1/${row.portions} de torta`}
@@ -128,7 +128,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                   </td>
 
                   {/* Equivalente Lineal */}
-                  <td className="py-2.5 px-2.5 text-right font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
                     ${row.precioLinealPorcionUSD.toFixed(2)}
                   </td>
 
@@ -137,7 +137,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                     {onChangeOverrides ? (
                       <div className="inline-flex flex-col items-end">
                         <div className="flex items-center gap-1">
-                          <span className="text-slate-400 font-mono text-[11px]">$</span>
+                          <span className="text-slate-600 dark:text-slate-300 font-mono text-xs">$</span>
                           <input
                             type="number"
                             step="0.05"
@@ -148,7 +148,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                             title={`Precio de venta por pedazo (${row.portions} pedazos)`}
                           />
                         </div>
-                        <span className="text-[9px] text-slate-400 font-mono mt-0.5">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 font-mono mt-0.5">
                           {row.precioPorcionBs.toLocaleString('es-VE')} Bs./u
                         </span>
                       </div>
@@ -157,7 +157,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                         <span className="font-bold font-mono text-slate-900 dark:text-white">
                           ${row.precioPorcionUSD.toFixed(2)}
                         </span>
-                        <span className="block text-[9px] text-slate-400 font-mono">
+                        <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                           {row.precioPorcionBs.toLocaleString('es-VE')} Bs./u
                         </span>
                       </div>
@@ -169,7 +169,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                     <span className="font-bold font-mono text-slate-900 dark:text-white">
                       ${row.precioTotalTandaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.precioTotalTandaBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>
@@ -179,7 +179,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                     <span className="font-bold font-mono text-amber-700 dark:text-amber-300">
                       ${row.costoPorPorcionUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.costoPorPorcionBs.toLocaleString('es-VE')} Bs./u
                     </span>
                   </td>
@@ -189,7 +189,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                     <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                       ${row.costoTotalTandaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.costoTotalTandaBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>
@@ -208,7 +208,7 @@ export const CakePortionProjectionTable: React.FC<CakePortionProjectionTableProp
                       <TrendingUp className="w-3 h-3" />
                       {row.gananciaTotalTandaUSD >= 0 ? '+' : ''}${row.gananciaTotalTandaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    <span className="block text-[11px] font-mono text-slate-600 dark:text-slate-300">
                       {row.margenPct.toFixed(1)}% • +${row.gananciaPorPorcionUSD.toFixed(2)}/u
                     </span>
                   </td>

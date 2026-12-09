@@ -394,7 +394,7 @@ Reglas clave:
    - NUNCA uses Markdown (**negrita**, ### títulos, ni tablas con |). Usa viñetas con "•" y saltos de línea limpios.
    - Sé directa, práctica y breve (ideal para leer rápido en el celular durante un bazar o compra).
 4. Si la usuaria pregunta por un producto o ingrediente que no está en sus recetas/gastos todavía, dilo con honestidad sin inventar datos.
-5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Mara Plus").
+5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Proveedor A").
 6. LISTAS DE COMPRAS / SUPERMERCADO: Si te piden lista de ingredientes para una o varias recetas o para comparar precios en el supermercado, agrupa los ingredientes clave de esas recetas, muestra las cantidades que usa y tu precio de referencia actual (en $ y Bs BCV) para que pueda comparar al momento.
 7. COMPARATIVAS DE PRECIOS (/comparar o keyword "compara/comparativa"):
    - Normaliza SIEMPRE al mismo peso o unidad antes de comparar ($/kg, $/100g, $/L, $/unidad o $/huevo), aclarando el empaque (ej. harina 900g vs 1kg, nueces 100g vs 130g, ciruelas 200g vs 500g).
@@ -538,7 +538,6 @@ function detectKnownStoreHint(rawText: string): string | undefined {
   const n = normalizeText(rawText);
   if (/\bsaturno\b/.test(n)) return 'Saturno';
   if (/\b(?:de\s*candido|decandido)\b/.test(n)) return 'De Candido';
-  if (/\b(?:mara\s*plus|maraplus)\b/.test(n)) return 'Maraplus';
   if (/\bcanta\s*claro\b/.test(n)) return 'Canta Claro';
   if (/\bmundo\s*dulce\b/.test(n)) return 'Mundo Dulce';
   if (/\bfarmatodo\b/.test(n)) return 'Farmatodo';
@@ -680,7 +679,7 @@ function parseComparisonCandidate(
   const ignoreWords = new Set([
     'compara', 'comparar', 'comparame', 'comparacion', 'comparativa', 'precios', 'precio',
     'contra', 'con', 'mis', 'gastos', 'insumos', 'recetas', 'en', 'de', 'del', 'la', 'el',
-    'los', 'las', 'un', 'una', 'unos', 'unas', 'por', 'para', 'saturno', 'maraplus',
+    'los', 'las', 'un', 'una', 'unos', 'unas', 'por', 'para', 'saturno',
     'candido', 'decandido', 'canta', 'claro', 'olano', 'clary', 'bcv', 'dolar', 'dolares',
     'farmatodo', 'makro', 'mundo', 'dulce', 'este', 'esta', 'estos', 'estas',
   ]);

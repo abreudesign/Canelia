@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gestor de Ventas y Finanzas</title>
+    <title>Canelia — Gestión de Ventas y Costos</title>
     <meta name="description" content="Sistema de registro de ventas mensuales, distribución de costos, mano de obra, insumos y dashboard de ganancias con sincronización." />
-    <meta property="og:title" content="Gestor de Ventas y Finanzas" />
+    <meta property="og:title" content="Canelia — Gestión de Ventas y Costos" />
     <meta property="og:description" content="Sistema de registro de ventas mensuales, distribución de costos, mano de obra, insumos y dashboard de ganancias con sincronización." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -17,20 +17,18 @@
     <script>
       (function () {
         try {
-          var t = localStorage.getItem('ventas_app_theme_mode_v1');
-          var isLight = t === 'light';
-          document.documentElement.classList.add(isLight ? 'light' : 'dark');
-          document.documentElement.style.backgroundColor = isLight ? '#f8fafc' : '#040508';
-        } catch (e) {
-          document.documentElement.classList.add('dark');
-          document.documentElement.style.backgroundColor = '#040508';
-        }
+          if (localStorage.getItem('ventas_app_theme_mode_v1') !== 'dark') {
+            localStorage.setItem('ventas_app_theme_mode_v1', 'dark');
+          }
+        } catch (e) {}
+        document.documentElement.classList.remove('light');
+        document.documentElement.classList.add('dark');
+        document.documentElement.style.backgroundColor = '#040508';
       })();
     </script>
     <style>
       @keyframes canelia-spin { to { transform: rotate(360deg); } }
       html.dark body { background-color: #040508; color: #f1f5f9; }
-      html.light body { background-color: #f8fafc; color: #1e293b; }
       #initial-splash {
         min-height: 100vh;
         display: flex;
@@ -56,7 +54,7 @@
       }
     </style>
   </head>
-  <body class="bg-slate-50 dark:bg-[#040508] text-slate-800 dark:text-slate-100 antialiased font-['Plus_Jakarta_Sans',sans-serif]">
+  <body class="bg-[#040508] text-slate-100 antialiased font-['Plus_Jakarta_Sans',sans-serif]">
     <div id="root">
       <div id="initial-splash" aria-busy="true" aria-label="Cargando aplicación">
         <div class="spinner"></div>

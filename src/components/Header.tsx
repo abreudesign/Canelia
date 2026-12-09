@@ -158,11 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onToggleSidebar}
-                className={`p-2 rounded-xl border transition-all cursor-pointer ${
-                  isDark 
-                    ? 'text-slate-300 hover:text-white bg-[#1a1e2b] hover:bg-[#252b3d] border-white/10' 
-                    : 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border-slate-200'
-                }`}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-xl border transition-all cursor-pointer text-slate-300 hover:text-white bg-[#1a1e2b] hover:bg-[#252b3d] border-white/10"
                 title={isSidebarCollapsed ? "Expandir menú lateral" : "Colapsar menú lateral"}
                 aria-label="Menú lateral"
               >
@@ -171,11 +167,11 @@ export const Header: React.FC<HeaderProps> = ({
             )}
             <img 
               id="header-brand-logo"
-              src={isDark ? "/logo-canelia-white.png" : "/logo-canelia-dark.png"} 
+              src="/logo-canelia-white-256.png"
               onError={(e) => {
                 const target = e.currentTarget;
-                if (!target.src.endsWith('/Logo white.png')) {
-                  target.src = '/Logo white.png';
+                if (!target.src.endsWith('/logo-canelia-white.png')) {
+                  target.src = '/logo-canelia-white.png';
                 }
               }}
               alt="Canelia" 
@@ -228,16 +224,14 @@ export const Header: React.FC<HeaderProps> = ({
             )}
 
             {/* Currency selector toggle */}
-            <div className={`inline-flex p-0.5 rounded-lg border text-xs font-medium ${
-              isDark ? 'bg-[#121316] border-[#F3E9DD]/15' : 'bg-slate-100 border-slate-200'
-            }`}>
+            <div className="inline-flex p-0.5 rounded-xl border text-xs font-medium bg-[#121316] border-[#F3E9DD]/15">
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('Bs')}
-                className={`px-2.5 py-1 rounded-md transition-colors ${
+                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   currencyMode === 'Bs'
-                    ? isDark ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs' : 'bg-white text-slate-900 font-semibold shadow-xs'
-                    : isDark ? 'text-[#c5bbae] hover:text-[#F3E9DD]' : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
+                    : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
                 title="Mostrar valores en Bolívares (Bs.)"
               >
@@ -246,10 +240,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('USD')}
-                className={`px-2.5 py-1 rounded-md transition-colors ${
+                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   currencyMode === 'USD'
-                    ? isDark ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs' : 'bg-white text-slate-900 font-semibold shadow-xs'
-                    : isDark ? 'text-[#c5bbae] hover:text-[#F3E9DD]' : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
+                    : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
                 title="Mostrar valores en Dólares ($)"
               >
@@ -258,10 +252,10 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('both')}
-                className={`px-2.5 py-1 rounded-md transition-colors ${
+                className={`min-h-[44px] px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
                   currencyMode === 'both'
-                    ? isDark ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs' : 'bg-white text-slate-900 font-semibold shadow-xs'
-                    : isDark ? 'text-[#c5bbae] hover:text-[#F3E9DD]' : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
+                    : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
                 title="Mostrar ambos (Bs. y $)"
               >
@@ -273,11 +267,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`p-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-                isDark 
-                  ? 'text-slate-300 hover:text-white bg-[#242730] hover:bg-[#2e323e] border-[#F3E9DD]/15' 
-                  : 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border-slate-200'
-              }`}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center p-2.5 rounded-xl border text-xs transition-colors cursor-pointer text-slate-200 hover:text-white bg-[#242730] hover:bg-[#2e323e] border-[#F3E9DD]/15"
               title="Configuración de tasas, catálogo y distribución"
               aria-label="Configuración"
             >
@@ -288,13 +278,9 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenNewSale}
-              className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer transform hover:-translate-y-0.5 ${
-                isDark 
-                  ? 'text-slate-950 bg-[#F8801D] hover:bg-[#ffa04d] ring-1 ring-white/20 shadow-[#F8801D]/25 shadow-lg' 
-                  : 'text-white bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 shadow-amber-600/30 shadow-lg'
-              }`}
+              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 text-xs font-semibold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer transform hover:-translate-y-0.5 text-slate-950 bg-[#F8801D] hover:bg-[#ffa04d] ring-1 ring-white/20 shadow-[#F8801D]/25 shadow-lg"
             >
-              <div className={`p-1 rounded-lg ${isDark ? 'bg-slate-950/20' : 'bg-white/20'}`}>
+              <div className="p-1 rounded-lg bg-slate-950/20">
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </div>
               <span className="text-xs sm:text-sm tracking-tight font-semibold whitespace-nowrap">Registrar Venta</span>
@@ -364,14 +350,10 @@ export const Header: React.FC<HeaderProps> = ({
                 setTempMonth(selectedMonth);
                 setIsDatePickerOpen(!isDatePickerOpen);
               }}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all shadow-sm cursor-pointer select-none ${
+              className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all shadow-sm cursor-pointer select-none ${
                 isDatePickerOpen
-                  ? isDark
-                    ? 'bg-gradient-to-b from-[#2a3044] to-[#1c2030] text-white border-[#F8801D] ring-2 ring-[#F8801D]/30 shadow-md'
-                    : 'bg-amber-50 text-amber-900 border-amber-400 ring-2 ring-amber-400/20'
-                  : isDark 
-                    ? 'bg-gradient-to-b from-[#222736] to-[#171a24] hover:from-[#2a3042] hover:to-[#1e2230] text-white border-white/[0.12] hover:border-white/[0.2] shadow-sm' 
-                    : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                  ? 'bg-gradient-to-b from-[#2a3044] to-[#1c2030] text-white border-[#F8801D] ring-2 ring-[#F8801D]/30 shadow-md'
+                  : 'bg-gradient-to-b from-[#222736] to-[#171a24] hover:from-[#2a3042] hover:to-[#1e2230] text-white border-white/[0.12] hover:border-white/[0.2] shadow-sm'
               }`}
               title="Seleccionar período o mes"
               aria-expanded={isDatePickerOpen}
@@ -427,7 +409,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-b from-amber-500 to-orange-500 text-white shadow-md shadow-orange-500/25 flex flex-col items-center justify-center shrink-0 border border-orange-400/40">
                     <div className="absolute -top-1 left-2.5 w-1.5 h-2 bg-amber-800/80 rounded-full" />
                     <div className="absolute -top-1 right-2.5 w-1.5 h-2 bg-amber-800/80 rounded-full" />
-                    <span className="text-[9px] font-black uppercase tracking-wider opacity-90 leading-none">
+                    <span className="text-[11px] font-black uppercase tracking-wider opacity-90 leading-none">
                       {tempMonth === 'all' ? 'AÑO' : (MONTH_NAMES_ES[(tempMonth as number) - 1] || '').slice(0, 3)}
                     </span>
                     <span className="text-sm font-black leading-tight">
@@ -493,24 +475,16 @@ export const Header: React.FC<HeaderProps> = ({
                         onClick={() => setTempMonth(mNum)}
                         className={`p-2 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
                           isSelected
-                            ? isDark
-                              ? 'bg-[#F8801D] text-slate-950 border-[#F8801D] font-black shadow-md shadow-orange-500/25 ring-2 ring-[#F8801D]/40'
-                              : 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-500 font-black shadow-md shadow-amber-500/30'
+                            ? 'bg-[#F8801D] text-slate-950 border-[#F8801D] font-black shadow-md shadow-orange-500/25 ring-2 ring-[#F8801D]/40'
                             : hasData
-                              ? isDark
-                                ? 'bg-[#202534] hover:bg-[#282f42] border-amber-500/40 text-white'
-                                : 'bg-amber-50/80 hover:bg-amber-100/90 border-amber-300 text-slate-900'
-                              : isDark
-                                ? 'bg-[#151720] hover:bg-[#1c1f2b] border-[#F3E9DD]/5 text-slate-500 opacity-60'
-                                : 'bg-slate-50 hover:bg-slate-100 border-slate-200/60 text-slate-400 opacity-60'
+                              ? 'bg-[#202534] hover:bg-[#282f42] border-amber-500/40 text-white'
+                              : 'bg-[#151720] hover:bg-[#1c1f2b] border-[#F3E9DD]/10 text-slate-400 opacity-75'
                         }`}
                       >
                         {/* Month short name & dot indicator */}
                         <div className="flex items-center justify-between w-full">
                           <span className={`text-xs font-black ${
-                            isSelected 
-                              ? isDark ? 'text-slate-950' : 'text-white' 
-                              : ''
+                            isSelected ? 'text-slate-950' : ''
                           }`}>
                             {name.slice(0, 3)}
                           </span>
@@ -519,29 +493,25 @@ export const Header: React.FC<HeaderProps> = ({
                           {hasData ? (
                             <span
                               className={`w-2 h-2 rounded-full shrink-0 ${
-                                isSelected 
-                                  ? isDark ? 'bg-slate-950' : 'bg-white' 
-                                  : 'bg-amber-500 shadow-xs'
+                                isSelected ? 'bg-slate-950' : 'bg-amber-500 shadow-xs'
                               }`}
                               title={`${salesCount} ventas`}
                             />
                           ) : (
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 opacity-40 shrink-0" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-700 opacity-60 shrink-0" />
                           )}
                         </div>
 
                         {/* Subtext info */}
-                        <div className="mt-1 text-[9px] leading-tight truncate">
+                        <div className="mt-1 text-[11px] leading-tight truncate">
                           {hasData ? (
                             <span className={`font-semibold ${
-                              isSelected 
-                                ? isDark ? 'text-slate-950/90' : 'text-white/90' 
-                                : 'text-amber-700 dark:text-amber-300'
+                              isSelected ? 'text-slate-950/90' : 'text-amber-300'
                             }`}>
                               {salesCount > 0 ? `${salesCount} vtas` : `${expensesCount} gts`}
                             </span>
                           ) : (
-                            <span className="opacity-60">Sin datos</span>
+                            <span className="text-slate-400">Sin datos</span>
                           )}
                         </div>
                       </button>

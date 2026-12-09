@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { ExternalInvestment, InvestmentExpenseItem } from '../types';
 import { formatBs, formatUSD, formatPercent, getCaracasTodayDate } from '../utils/calculations';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ExternalInvestmentsViewProps {
   investments: ExternalInvestment[];
@@ -67,6 +68,15 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
     expenseId: string;
     expenseConcepto: string;
   } | null>(null);
+
+  const deleteInvA11y = useModalAccessibility({
+    isOpen: Boolean(investmentToDelete),
+    onClose: () => setInvestmentToDelete(null),
+  });
+  const deleteExpA11y = useModalAccessibility({
+    isOpen: Boolean(expenseToDelete),
+    onClose: () => setExpenseToDelete(null),
+  });
 
   // Toggle expand
   const toggleExpand = (id: string) => {
@@ -215,9 +225,9 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Capital y Socios de Canelia</span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
             Inversión Externa
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-2xl font-normal">
             Control de entradas de capital del inversionista / hermano calculado en Dólares y Bolívares, con desglose de para qué fue el dinero y en qué se gastó.
           </p>
@@ -853,12 +863,23 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
       {/* MODAL: Confirmar Eliminación de Inversión */}
       {investmentToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4">
+          <div
+            {...deleteInvA11y.dialogProps}
+            className="relative bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4 focus:outline-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => setInvestmentToDelete(null)}
+              aria-label="Cerrar"
+              className="absolute right-4 top-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#242938] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <div className="text-center space-y-1">
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+              <h3 id={deleteInvA11y.titleId} className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
                 ¿Eliminar esta inversión?
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
@@ -891,12 +912,23 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
       {/* MODAL: Confirmar Eliminación de Gasto Individual */}
       {expenseToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4">
+          <div
+            {...deleteExpA11y.dialogProps}
+            className="relative bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4 focus:outline-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => setExpenseToDelete(null)}
+              aria-label="Cerrar"
+              className="absolute right-4 top-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#242938] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
               <Trash2 className="w-6 h-6" />
             </div>
             <div className="text-center space-y-1">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              <h3 id={deleteExpA11y.titleId} className="text-base font-extrabold text-slate-900 dark:text-white">
                 ¿Eliminar este gasto?
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
@@ -967,6 +999,7 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
   const [inversionista, setInversionista] = useState(initialData?.inversionista || 'Hermano (Socio Inversionista)');
   const [fecha, setFecha] = useState(initialData?.fecha || getCaracasTodayDate());
   const [tasaCambio, setTasaCambio] = useState<number>(initialData?.tasaCambio || tasaDolarActual || 805);
@@ -1057,7 +1090,10 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+      >
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
           <div className="flex items-center gap-2.5">
@@ -1065,7 +1101,7 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                 {initialData ? 'Editar Inversión Externa' : 'Registrar Entrada de Inversión'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1076,6 +1112,7 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938]"
           >
             <X className="w-5 h-5" />
@@ -1301,6 +1338,7 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
   onClose,
   onSaveExpense,
 }) => {
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
   const [fecha, setFecha] = useState(initialExpense?.fecha || getCaracasTodayDate());
   const [concepto, setConcepto] = useState(initialExpense?.concepto || '');
   const [categoria, setCategoria] = useState<any>(initialExpense?.categoria || 'equipamiento');
@@ -1375,7 +1413,10 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto overscroll-contain">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+      >
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
           <div className="flex items-center gap-2.5">
@@ -1383,7 +1424,7 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
               <ShoppingBag className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+              <h3 id={titleId} className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                 {initialExpense ? 'Editar Gasto de Inversión' : 'Registrar en qué se Gastó el Dinero'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1394,6 +1435,7 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#242938]"
           >
             <X className="w-5 h-5" />

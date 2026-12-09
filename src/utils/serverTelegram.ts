@@ -78,7 +78,7 @@ export interface ServerTelegramState {
 const VENEZUELAN_TRANSCRIBE_PROMPT = `Transcribe este audio con máxima exactitud en español venezolano.
 El audio es una nota de voz para una pastelería y repostería artesanal llamada Canelia. Puede ser un pedido de venta O un registro de gasto/compra de insumos.
 Si es un pedido: el usuario dicta el producto (ej: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo, galletas craqueladas, roles de canela), el cliente y el monto en Bolívares o dólares.
-Si es un gasto o compra: el usuario dicta insumos, cantidades, pesos/presentaciones (ej: harina Mary 900g, 30 huevos Kiri, leche San Simón 1L, azúcar, mantequilla, bolsas), proveedor/comercio (ej: Maraplus, Canta Claro, Mundo Dulce), método de pago (ej: pago móvil) y el monto en Bolívares o dólares.
+Si es un gasto o compra: el usuario dicta insumos, cantidades, pesos/presentaciones (ej: harina 900g, 30 huevos, leche 1L, azúcar, mantequilla, bolsas), proveedor/comercio (ej: Proveedor A, Distribuidora Ejemplo), método de pago (ej: pago móvil) y el monto en Bolívares o dólares.
 Conserva fielmente las cifras numéricas, unidades, marcas, palabras monetarias y nombres propios tal como fueron pronunciados.
 Devuelve exclusivamente el texto transcrito sin comillas, sin encabezados y sin explicaciones adicionales.`;
 
@@ -895,7 +895,7 @@ async function processExpenseInputAndSendPreview(params: {
 
     if (!extraction.items || extraction.items.length === 0) {
       const noItemsMsg =
-        '⚠️ No pude detectar artículos o montos claros en ese mensaje/imagen.\n\nPor favor envía una foto más nítida de la factura o escríbeme los insumos (ej. <i>"2 harinas Mary 900g a 841 Bs c/u en Maraplus"</i>).';
+        '⚠️ No pude detectar artículos o montos claros en ese mensaje/imagen.\n\nPor favor envía una foto más nítida de la factura o escríbeme los insumos (ej. <i>"2 harinas 900g a 841 Bs c/u en Proveedor A"</i>).';
       if (statusMessageId) {
         await editServerTelegramMessage(token, chatId, statusMessageId, noItemsMsg, { inline_keyboard: [] });
       } else {
@@ -1388,7 +1388,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       await sendServerTelegramMessage(
         token,
         chatId,
-        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 4 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"Costo de la torta de piña"</i> o <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n⚖️ <b>2. Comparar Precios vs. Tus Gastos y Recetas:</b>\n• <code>/comparar</code> <i>30 huevos $4,23 y nueces 100g $2,67 en Saturno</i>\n• O escribe natural: <i>"Compara ciruelas 200g $1,60 contra De Candido"</i>\n\n🧾 <b>3. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el proveedor en el comentario/caption (ej. <i>"Mara Plus"</i>).\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos Kiri en Maraplus por pago móvil"</i>\n\n🎂 <b>4. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Irais Valles 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
+        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 4 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"Costo de la torta de piña"</i> o <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n⚖️ <b>2. Comparar Precios vs. Tus Gastos y Recetas:</b>\n• <code>/comparar</code> <i>30 huevos $4,23 y nueces 100g $2,67 en Proveedor A</i>\n• O escribe natural: <i>"Compara ciruelas 200g $1,60 contra Proveedor B"</i>\n\n🧾 <b>3. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el proveedor en el comentario/caption (ej. <i>"Distribuidora Ejemplo"</i>).\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos en Proveedor A por pago móvil"</i>\n\n🎂 <b>4. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Cliente 1 por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Cliente 2 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
       );
       return null;
     }

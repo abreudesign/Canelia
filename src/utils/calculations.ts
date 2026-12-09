@@ -486,7 +486,11 @@ export function parseYearMonth(dateStr: string): { year: number; month: number; 
   };
 }
 
-export function generateCSV(sales: Sale[], config: CostDistributionConfig): string {
+export function generateCSV(sales: Sale[], config: CostDistributionConfig, producerName?: string): string {
+  const producerLabel = producerName && producerName.trim()
+    ? `Mano de Obra (${producerName.trim()})`
+    : 'Mano de Obra';
+
   const headers = [
     'Fecha',
     'Nombre del Producto',
@@ -499,7 +503,7 @@ export function generateCSV(sales: Sale[], config: CostDistributionConfig): stri
     'Tasa Euro/Dólar del Día (Bs.)',
     'Total Venta ($)',
     'Reabastecimiento Ingredientes (Bs.)',
-    'Pago Mamá (Bs.)',
+    `Pago ${producerLabel} (Bs.)`,
     'Fondo Luz y Gas (Bs.)',
     'Ganancia Limpia Negocio (Bs.)',
   ];
@@ -528,7 +532,7 @@ export function generateCSV(sales: Sale[], config: CostDistributionConfig): stri
     ['MATRIZ DE CONFIGURACIÓN Y PORCENTAJES DE COSTOS'],
     ['Concepto', 'Porcentaje', 'Descripción / Destino'],
     ['Reabastecimiento de Ingredientes', config.reabastecimiento, `(${formatPercent(config.reabastecimiento)})`],
-    ['Mano de Obra (Mamá)', config.pagoMama, `(${formatPercent(config.pagoMama)})`],
+    [producerLabel, config.pagoMama, `(${formatPercent(config.pagoMama)})`],
     ['Fondo para Luz y Gas', config.luzGas, `(${formatPercent(config.luzGas)})`],
     ['Ganancia Limpia Negocio', config.gananciaLimpia, `(${formatPercent(config.gananciaLimpia)})`],
     [],
@@ -536,7 +540,7 @@ export function generateCSV(sales: Sale[], config: CostDistributionConfig): stri
     ['Total Ventas Registradas (Bs.)', summary.totalVentasBs],
     ['Total Ventas Registradas ($)', summary.totalVentasUSD],
     ['Total Reabastecimiento Ingredientes (Bs.)', summary.totalReabastecimientoBs],
-    ['Total Pago Mano de Obra / Mamá (Bs.)', summary.totalPagoMamaBs],
+    [`Total Pago ${producerLabel} (Bs.)`, summary.totalPagoMamaBs],
     ['Total Fondo Luz y Gas (Bs.)', summary.totalLuzGasBs],
     ['Total Ganancia Limpia Empresa (Bs.)', summary.totalGananciaLimpiaBs],
   ];

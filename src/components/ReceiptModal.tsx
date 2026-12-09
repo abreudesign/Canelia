@@ -15,6 +15,7 @@ import { toPng, toBlob } from 'html-to-image';
 import { Sale } from '../types';
 import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { CANELIA_LOGO_DATA_URL } from '../utils/logoBase64';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ReceiptModalProps {
   isOpen: boolean;
@@ -37,6 +38,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const [whatsappPhoneInput, setWhatsappPhoneInput] = useState<string>('');
   const [showPhonePrompt, setShowPhonePrompt] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const { titleId, dialogProps } = useModalAccessibility({
+    isOpen: Boolean(isOpen && sale),
+    onClose,
+  });
 
   if (!isOpen || !sale) return null;
 
@@ -124,7 +129,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
 
     msg += `----------------------------------\n`;
-    msg += `🧁 *Canelia - Repostería Artesanal por Mamá*\n`;
+    msg += `🧁 *Canelia - Repostería Artesanal*\n`;
     msg += `✨ *¡Gracias por tu compra y espero que te guste mucho!*\n`;
     msg += `💌 *Cualquier observación que tengas, escríbela en nuestro Instagram o WhatsApp*\n`;
     msg += `📱 *WhatsApp:* 0424-3220139\n`;
@@ -236,7 +241,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-[60] overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-5">
       
       {/* Print-only CSS to isolate the ticket on printing */}
       <style>{`
@@ -262,7 +267,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       `}</style>
 
       {/* Modal Dialog Container */}
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl flex flex-col my-auto animate-in fade-in zoom-in-95 duration-150">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl flex flex-col my-auto animate-in fade-in zoom-in-95 duration-150 outline-hidden"
+      >
         
         {/* Modal Header */}
         <div className="p-4 sm:px-6 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b] rounded-t-2xl">
@@ -271,10 +279,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <Receipt className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 id={titleId} className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 Recibo de Venta #{receiptNumber}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-300">
                 Mini factura térmica de Canelia para enviar o pegar en WhatsApp
               </p>
             </div>
@@ -283,8 +291,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-            title="Cerrar ventana"
+            aria-label="Cerrar"
+            className="p-1.5 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+            title="Cerrar"
           >
             <X className="w-5 h-5" />
           </button>
@@ -307,7 +316,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             {/* Top Perforation / Tear-off zigzag pattern */}
             <div className="w-full h-3 flex items-center justify-between px-1 overflow-hidden opacity-40">
               {Array.from({ length: 28 }).map((_, i) => (
-                <div key={i} className="w-2 h-2 rotate-45 bg-slate-400/30 shrink-0" />
+                <div key={i} className="w-2 h-2 rotate-45 bg-stone-600/30 shrink-0" />
               ))}
             </div>
 
@@ -334,8 +343,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   />
                 </div>
                 {/* Requested Subtitle */}
-                <div className="text-[10px] tracking-widest text-stone-700 uppercase font-bold">
-                  / REPOSTERÍA ARTESANAL POR MAMÁ /
+                <div className="text-[11px] tracking-widest text-stone-700 uppercase font-bold">
+                  / REPOSTERÍA ARTESANAL /
                 </div>
               </div>
 
@@ -345,24 +354,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               {/* Date & Customer Info */}
               <div className="space-y-1 text-[11px] text-stone-800">
                 <div className="flex justify-between">
-                  <span className="font-semibold text-stone-500 uppercase">FECHA:</span>
+                  <span className="font-semibold text-stone-700 uppercase">FECHA:</span>
                   <span className="font-bold">{formattedDate} {saleTime}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="font-semibold text-stone-500 uppercase">CLIENTE:</span>
+                  <span className="font-semibold text-stone-700 uppercase">CLIENTE:</span>
                   <span className="font-bold uppercase tracking-tight text-right truncate max-w-[200px]" title={clienteName}>
                     {clienteName}
                   </span>
                 </div>
                 {clientePhone && (
                   <div className="flex justify-between">
-                    <span className="font-semibold text-stone-500 uppercase">TELÉFONO:</span>
+                    <span className="font-semibold text-stone-700 uppercase">TELÉFONO:</span>
                     <span className="font-bold">{clientePhone}</span>
                   </div>
                 )}
                 {sale.metodoPago && (
                   <div className="flex justify-between">
-                    <span className="font-semibold text-stone-500 uppercase">PAGO:</span>
+                    <span className="font-semibold text-stone-700 uppercase">PAGO:</span>
                     <span className="font-bold uppercase">{sale.metodoPago}</span>
                   </div>
                 )}
@@ -373,7 +382,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
               {/* Items List with Dotted Leaders */}
               <div className="space-y-2.5 pt-1">
-                <div className="flex justify-between text-[10px] font-extrabold text-stone-500 uppercase tracking-wider pb-1 border-b border-stone-300">
+                <div className="flex justify-between text-[11px] font-extrabold text-stone-700 uppercase tracking-wider pb-1 border-b border-stone-300">
                   <span>DESCRIPCIÓN</span>
                   <span>PRECIO ($ / Bs)</span>
                 </div>
@@ -392,7 +401,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                           ${itemSubUSD.toFixed(2)}
                         </span>
                       </div>
-                      <div className="flex justify-between text-[10px] text-stone-500 font-medium pl-3">
+                      <div className="flex justify-between text-[11px] text-stone-700 font-medium pl-3">
                         <span>(${it.precioUnitarioUSD.toFixed(2)} c/u)</span>
                         <span>{formatBs(itemSubBs)}</span>
                       </div>
@@ -411,7 +420,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                         ${deliveryUSD.toFixed(2)}
                       </span>
                     </div>
-                    <div className="flex justify-end text-[10px] text-stone-500 font-medium">
+                    <div className="flex justify-end text-[11px] text-stone-700 font-medium">
                       <span>{formatBs(deliveryBs)}</span>
                     </div>
                   </div>
@@ -460,11 +469,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 {/* Contact & Social Info on Receipt */}
                 <div className="pt-2 border-t border-dotted border-stone-300 flex items-center justify-between text-[11px] text-stone-800 font-extrabold px-1">
                   <div className="flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                    <Phone className="w-3.5 h-3.5 text-emerald-700" />
                     <span>0424-3220139</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <Instagram className="w-3.5 h-3.5 text-pink-600" />
+                    <Instagram className="w-3.5 h-3.5 text-pink-700" />
                     <span>@canelia.ve</span>
                   </div>
                 </div>
@@ -476,7 +485,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             {/* Bottom Perforation / Tear-off zigzag pattern */}
             <div className="w-full h-3 flex items-center justify-between px-1 overflow-hidden opacity-40">
               {Array.from({ length: 28 }).map((_, i) => (
-                <div key={i} className="w-2 h-2 rotate-45 bg-slate-400/30 shrink-0" />
+                <div key={i} className="w-2 h-2 rotate-45 bg-stone-600/30 shrink-0" />
               ))}
             </div>
 

@@ -136,7 +136,7 @@ function getVentasHeaders() {
     "Tasa Cambio (Bs)",
     "Total Venta (USD)",
     "Reabastecimiento (Bs)",
-    "Pago Mamá (Bs)",
+    "Pago Mano de Obra (Bs)",
     "Luz & Gas (Bs)",
     "Ganancia Neta (Bs)",
     "Método de Pago",

@@ -164,12 +164,12 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-slate-900 dark:text-white">{row.label}</span>
                       {row.esBase && (
-                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                        <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300">
                           Base
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
                       {row.sublabel}
                     </div>
                   </td>
@@ -179,7 +179,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     {onChangeScenarios ? (
                       <div className="inline-flex flex-col items-end">
                         <div className="flex items-center gap-1">
-                          <span className="text-slate-400 font-mono text-[11px]">$</span>
+                          <span className="text-slate-600 dark:text-slate-300 font-mono text-xs">$</span>
                           <input
                             type="number"
                             step="0.05"
@@ -190,7 +190,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                             title={priceInputTooltip}
                           />
                         </div>
-                        <span className="text-[9px] text-slate-400 font-mono mt-0.5">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 font-mono mt-0.5">
                           {row.precioUnitarioBs.toLocaleString('es-VE')} Bs./{unitShort}
                         </span>
                       </div>
@@ -199,7 +199,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                         <span className="font-bold font-mono text-slate-900 dark:text-white">
                           ${row.precioUnitarioUSD.toFixed(2)}
                         </span>
-                        <span className="block text-[9px] text-slate-400 font-mono">
+                        <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                           {row.precioUnitarioBs.toLocaleString('es-VE')} Bs./{unitShort}
                         </span>
                       </div>
@@ -211,7 +211,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <span className="font-bold font-mono text-slate-900 dark:text-white">
                       ${row.precioTotalVentaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.precioTotalVentaBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>
@@ -221,7 +221,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <span className="font-mono font-semibold text-amber-700 dark:text-amber-300">
                       ${row.reabastecimientoUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       ${row.reabastecimientoPorUnidadUSD.toFixed(2)}/{unitShort}
                     </span>
                   </td>
@@ -231,7 +231,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <span className="font-mono text-sky-600 dark:text-sky-300">
                       ${row.serviciosUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       {row.serviciosPct.toFixed(1)}%
                     </span>
                   </td>
@@ -241,7 +241,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <span className="font-mono text-orange-600 dark:text-orange-300">
                       ${row.manoObraUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       ${row.manoObraPorUnidadUSD.toFixed(2)}/{unitShort}
                     </span>
                   </td>
@@ -251,7 +251,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                     <span className="font-bold font-mono text-slate-900 dark:text-white">
                       ${row.costoTotalUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[9px] text-slate-400 font-mono">
+                    <span className="block text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                       ${row.costoPorUnidadUSD.toFixed(2)}/{unitShort} • {row.costoTotalBs.toLocaleString('es-VE')} Bs.
                     </span>
                   </td>
@@ -270,7 +270,7 @@ export const PriceScenarioProjectionTable: React.FC<PriceScenarioProjectionTable
                       <TrendingUp className="w-3 h-3" />
                       {row.gananciaUSD >= 0 ? '+' : ''}${row.gananciaUSD.toFixed(2)}
                     </span>
-                    <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    <span className="block text-[11px] font-mono text-slate-600 dark:text-slate-300">
                       {row.margenPct.toFixed(1)}% • +${row.gananciaPorUnidadUSD.toFixed(2)}/{unitShort}
                     </span>
                   </td>

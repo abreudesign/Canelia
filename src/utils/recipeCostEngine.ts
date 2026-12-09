@@ -915,7 +915,7 @@ export function detectRecipeIngredientForExpense(
   const keywordRules: Array<{ keywords: string[]; targetCandidate: string }> = [
     { keywords: ['azucar glass', 'azucar pulverizada', 'glass', 'impalpable'], targetCandidate: 'Azúcar Glass' },
     { keywords: ['azucar', 'sugar', 'montalban', 'azucar refinada', 'azucar blanca', 'refinada', 'papelon', 'konfit'], targetCandidate: 'Azúcar blanca' },
-    { keywords: ['harina', 'leudante', 'todo uso', 'flour', 'robin hood', 'blanca flor', 'oro', 'trigo'], targetCandidate: 'Harina de trigo todo uso' },
+    { keywords: ['harina', 'leudante', 'todo uso', 'flour', 'blanca flor', 'oro', 'trigo'], targetCandidate: 'Harina de trigo todo uso' },
     { keywords: ['huevo', 'huevos', 'eggs', 'carton de huevo', 'carton huevos', 'postura'], targetCandidate: 'Huevos' },
     { keywords: ['mantequilla', 'margarina', 'butter', 'mavesa', 'mirasol', 'chiguire', 'coronado', 'manteca'], targetCandidate: 'Mantequilla sin sal' },
     { keywords: ['pina', 'piña', 'rodajas de pina', 'pina en lata'], targetCandidate: 'Piña en rodajas' },

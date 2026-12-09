@@ -321,7 +321,7 @@ export function startTelegramPolling(
             await sendTelegramMessage(
               token,
               chatId,
-              `👋 ¡Hola <b>${fromUser}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes enviarme <b>pedidos de ventas</b> o <b>compras/facturas de insumos</b> (fotos de facturas, notas de voz o texto).\n\n<b>Ejemplos:</b>\n• <i>"Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares"</i>\n• <i>"Gasté 5.915 Bs en 30 huevos Kiri en Maraplus por pago móvil"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
+              `👋 ¡Hola <b>${fromUser}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes enviarme <b>pedidos de ventas</b> o <b>compras/facturas de insumos</b> (fotos de facturas, notas de voz o texto).\n\n<b>Ejemplos:</b>\n• <i>"Entró un pedido de torta vainilla grande de Cliente 1 por 21.625 bolívares"</i>\n• <i>"Gasté 5.915 Bs en 30 huevos en Proveedor A por pago móvil"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
             );
             continue;
           }
@@ -385,7 +385,7 @@ export function startTelegramPolling(
               await sendTelegramMessage(
                 token,
                 chatId,
-                `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido en texto (ej. <i>"Torta vainilla grande de Elisabeth por 21.625 bolívares"</i>) o graba más cerca del micrófono.`
+                `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido en texto (ej. <i>"Torta vainilla grande de Cliente 1 por 21.625 bolívares"</i>) o graba más cerca del micrófono.`
               );
               continue;
             }

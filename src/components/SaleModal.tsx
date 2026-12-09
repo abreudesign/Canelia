@@ -37,6 +37,7 @@ import {
   getCaracasTodayDate
 } from '../utils/calculations';
 import { fetchDolarVzlaRateForDate } from '../utils/dolarVzlaApi';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
 import { ReceiptModal } from './ReceiptModal';
 
@@ -108,6 +109,8 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   // In-modal confirmation to delete sale
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
+
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   // Load the Euro rate from dolarvzla.com for any given date
   const loadTasaFromDolarVzla = useCallback(async (targetDate: string) => {
@@ -787,7 +790,8 @@ export const SaleModal: React.FC<SaleModalProps> = ({
       }}
     >
       <div
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+        {...dialogProps}
+        className="bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-800 overflow-hidden focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Fixed Modal Header */}
@@ -799,11 +803,11 @@ export const SaleModal: React.FC<SaleModalProps> = ({
               <ShoppingBag className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-semibold text-sm sm:text-base text-white flex items-center gap-2 truncate">
+              <h3 id={titleId} className="font-semibold text-sm sm:text-base text-white flex items-center gap-2 truncate">
                 {isVoiceDraft ? (
                   <>
                     <span>🎙️ Pedido por Voz</span>
-                    <span className="text-[10px] sm:text-xs bg-amber-500/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-md font-normal shrink-0">
+                    <span className="text-[11px] sm:text-xs bg-amber-500/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-md font-normal shrink-0">
                       Revisar y Confirmar
                     </span>
                   </>
@@ -838,9 +842,9 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              title="Cerrar ventana (X)"
-              aria-label="Cerrar ventana"
+              className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              title="Cerrar"
+              aria-label="Cerrar"
             >
               <X className="w-5 h-5" />
             </button>
@@ -850,13 +854,13 @@ export const SaleModal: React.FC<SaleModalProps> = ({
         {/* Dedicated Scrollable Form Body */}
         <div
           ref={scrollBodyRef}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y bg-white dark:bg-[#0e111a]"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y bg-[#0e111a]"
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
           <form
             id="sale-modal-form"
             onSubmit={handleSubmit}
-            className="p-4 sm:p-6 space-y-5 text-slate-800 dark:text-slate-100"
+            className="p-4 sm:p-6 space-y-5 text-slate-100"
           >
           
           {/* Validation Error Banner */}
@@ -880,11 +884,11 @@ export const SaleModal: React.FC<SaleModalProps> = ({
           {/* Section 1: Quick product selection pills with cake size indicators */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <CakeSizeIcon tipo="grande" className="w-4 h-4 text-orange-600 dark:text-orange-400" />
+              <label className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                <CakeSizeIcon tipo="grande" className="w-4 h-4 text-orange-400" />
                 <span>Catálogo de Tortas (Haz clic para sumar al pedido):</span>
               </label>
-              <span className="text-[11px] text-amber-700 dark:text-amber-400 font-semibold">
+              <span className="text-[11px] text-amber-300 font-semibold">
                 Puedes sumar Grandes y Pequeñas en el mismo pedido
               </span>
             </div>
@@ -912,33 +916,33 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                     className={`relative p-2.5 rounded-xl border-2 text-left transition-all flex flex-col justify-between cursor-pointer group ${
                       isInCart
                         ? isGrande
-                          ? 'bg-orange-500 dark:bg-orange-600 border-orange-400 dark:border-orange-300 text-white font-black shadow-md ring-2 ring-orange-400/50'
+                          ? 'bg-orange-600 border-orange-300 text-white font-black shadow-md ring-2 ring-orange-400/50'
                           : isPequena
-                          ? 'bg-amber-500 dark:bg-amber-500 border-amber-400 dark:border-amber-300 text-slate-950 font-black shadow-md ring-2 ring-amber-400/50'
+                          ? 'bg-amber-500 border-amber-300 text-slate-950 font-black shadow-md ring-2 ring-amber-400/50'
                           : isPorcion
-                          ? 'bg-pink-600 dark:bg-pink-600 border-pink-400 dark:border-pink-300 text-white font-black shadow-md ring-2 ring-pink-400/50'
-                          : 'bg-slate-900 dark:bg-slate-800 border-slate-700 text-white font-black shadow-md ring-2 ring-slate-500/50'
+                          ? 'bg-pink-600 border-pink-300 text-white font-black shadow-md ring-2 ring-pink-400/50'
+                          : 'bg-slate-800 border-slate-500 text-white font-black shadow-md ring-2 ring-slate-500/50'
                         : isGrande
-                        ? 'bg-orange-50/80 dark:bg-orange-950/40 border-orange-300 dark:border-orange-600/70 text-orange-950 dark:text-orange-100 hover:border-orange-400 hover:bg-orange-100/90 shadow-2xs'
+                        ? 'bg-[#1a1e28] border-orange-500/35 text-orange-100 hover:border-orange-400/80 hover:bg-[#222634] shadow-2xs'
                         : isPequena
-                        ? 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-300 dark:border-amber-600/70 text-amber-950 dark:text-amber-100 hover:border-amber-400 hover:bg-amber-100/90 shadow-2xs'
+                        ? 'bg-[#1a1e28] border-amber-500/35 text-amber-100 hover:border-amber-400/80 hover:bg-[#222634] shadow-2xs'
                         : isPorcion
-                        ? 'bg-pink-50/80 dark:bg-pink-950/40 border-pink-300 dark:border-pink-600/70 text-pink-950 dark:text-pink-100 hover:border-pink-400 hover:bg-pink-100/90 shadow-2xs'
-                        : 'bg-white dark:bg-slate-800/60 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400 shadow-2xs'
+                        ? 'bg-[#1a1e28] border-pink-500/35 text-pink-100 hover:border-pink-400/80 hover:bg-[#222634] shadow-2xs'
+                        : 'bg-[#1a1e28] border-slate-700 text-slate-100 hover:border-slate-500 hover:bg-[#222634] shadow-2xs'
                     }`}
                     onClick={() => handleAddCatalogItem(catItem)}
                   >
                     <div className="flex items-start gap-2">
                       <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-colors ${
                         isInCart
-                          ? 'bg-white/20 text-white border-white/40 shadow-xs'
+                          ? 'bg-white/20 text-current border-white/40 shadow-xs'
                           : isGrande
-                          ? 'bg-orange-100 text-orange-950 border-orange-300 dark:bg-orange-900/80 dark:text-orange-200 dark:border-orange-600 font-black'
+                          ? 'bg-orange-500/15 text-orange-300 border-orange-500/40 font-black'
                           : isPequena
-                          ? 'bg-amber-100 text-amber-950 border-amber-300 dark:bg-amber-900/80 dark:text-amber-200 dark:border-amber-600 font-black'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 font-black'
                           : isPorcion
-                          ? 'bg-pink-100 text-pink-950 border-pink-300 dark:bg-pink-900/80 dark:text-pink-200 dark:border-pink-600 font-black'
-                          : 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                          ? 'bg-pink-500/15 text-pink-300 border-pink-500/40 font-black'
+                          : 'bg-slate-800 text-slate-200 border-slate-700'
                       }`}>
                         <CakeSizeIcon tipo={tipoValue} size="sm" />
                       </div>
@@ -946,27 +950,21 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                         <div className={`text-xs font-black truncate leading-tight ${
                           isInCart 
                             ? isPequena ? 'text-slate-950' : 'text-white'
-                            : isGrande
-                            ? 'text-orange-950 dark:text-orange-100'
-                            : isPequena
-                            ? 'text-amber-950 dark:text-amber-100'
-                            : isPorcion
-                            ? 'text-pink-950 dark:text-pink-100'
-                            : 'text-slate-900 dark:text-slate-100'
+                            : 'text-slate-100'
                         }`}>
                           {catItem.nombre}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <span className={`text-[9px] font-black px-1.5 py-0.2 rounded tracking-wide ${
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded tracking-wide ${
                             isInCart
-                              ? 'bg-black/20 text-current border border-current/20'
+                              ? 'bg-black/20 text-current border border-current/25'
                               : isGrande
-                              ? 'bg-orange-100 text-orange-950 border border-orange-300 dark:bg-orange-900/90 dark:text-orange-200 dark:border-orange-600'
+                              ? 'bg-orange-500/20 text-orange-200 border border-orange-500/40'
                               : isPequena
-                              ? 'bg-amber-100 text-amber-950 border border-amber-300 dark:bg-amber-900/90 dark:text-amber-200 dark:border-amber-600'
+                              ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
                               : isPorcion
-                              ? 'bg-pink-100 text-pink-950 border border-pink-300 dark:bg-pink-900/90 dark:text-pink-200 dark:border-pink-600'
-                              : 'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200'
+                              ? 'bg-pink-500/20 text-pink-200 border border-pink-500/40'
+                              : 'bg-slate-800 text-slate-200 border border-slate-600'
                           }`}>
                             {isGrande ? 'Grande' : isPequena ? 'Pequeña' : isPorcion ? 'Porción' : 'Torta'}
                           </span>
@@ -974,12 +972,12 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                             isInCart 
                               ? isPequena ? 'text-slate-950' : 'text-white'
                               : isGrande
-                              ? 'text-orange-950 dark:text-orange-200'
+                              ? 'text-orange-200'
                               : isPequena
-                              ? 'text-amber-950 dark:text-amber-200'
+                              ? 'text-amber-200'
                               : isPorcion
-                              ? 'text-pink-950 dark:text-pink-200'
-                              : 'text-slate-900 dark:text-slate-100'
+                              ? 'text-pink-200'
+                              : 'text-slate-100'
                           }`}>
                             ${catItem.precioSugeridoUSD}
                           </span>
@@ -988,14 +986,16 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                     </div>
 
                     {/* Quantity indicator in catalog card */}
-                    <div className="mt-2 pt-1.5 border-t border-black/10 dark:border-white/10 flex items-center justify-between text-[11px]">
+                    <div className={`mt-2 pt-1.5 border-t flex items-center justify-between text-[11px] ${
+                      isInCart ? 'border-black/20' : 'border-white/10'
+                    }`}>
                       {isInCart ? (
                         <span className="font-extrabold flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>{cartQty} {cartQty === 1 ? 'unidad' : 'unidades'} añadida{cartQty > 1 ? 's' : ''}</span>
                         </span>
                       ) : (
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 group-hover:text-amber-700 dark:group-hover:text-amber-300 font-semibold">
+                        <span className="text-[11px] text-slate-300 group-hover:text-amber-300 font-semibold">
                           + Toca para añadir
                         </span>
                       )}
@@ -1032,17 +1032,17 @@ export const SaleModal: React.FC<SaleModalProps> = ({
           </div>
 
           {/* Section 2: Products in this Order (Interactive Cart list with quantities) */}
-          <div className="p-3.5 sm:p-4 bg-slate-50 dark:bg-[#181c26] rounded-2xl border-2 border-amber-500/30 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/80 pb-2.5">
+          <div className="p-3.5 sm:p-4 bg-[#181c26] rounded-2xl border-2 border-amber-500/30 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="p-1 rounded-lg bg-amber-500 text-slate-950 font-bold">
                   <ShoppingBag className="w-4 h-4" />
                 </span>
                 <div>
-                  <h4 className="text-xs font-extrabold text-slate-900 dark:text-white uppercase tracking-wider">
+                  <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
                     Productos en este Pedido ({totalCantidad} {totalCantidad === 1 ? 'unidad' : 'unidades'})
                   </h4>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] text-slate-300">
                     Ajusta la cantidad de cada producto individualmente
                   </span>
                 </div>
@@ -1051,7 +1051,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddCustomItem}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:text-amber-800 bg-amber-100/70 dark:bg-amber-950/60 hover:bg-amber-200/80 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700/60 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-300 hover:text-amber-200 bg-[#1a1e28] hover:bg-amber-500/20 px-2.5 py-1.5 rounded-lg border border-amber-500/40 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>+ Producto personalizado</span>
@@ -1059,7 +1059,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             </div>
 
             {items.length === 0 ? (
-              <div className="py-6 text-center text-slate-400 text-xs">
+              <div className="py-6 text-center text-slate-300 text-xs">
                 No hay productos en el pedido. Haz clic en el catálogo arriba para añadir uno.
               </div>
             ) : (
@@ -1252,20 +1252,20 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
             {/* Nombre del Cliente */}
             <div>
-              <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
+              <label className="block text-xs font-semibold text-slate-200 mb-1">
                 Nombre del Cliente *
               </label>
               <input
                 type="text"
                 required
                 autoComplete="off"
-                placeholder="Ej. Irais Valles, Juan Diego..."
+                placeholder="Ej. Cliente 1, Cliente 2..."
                 value={cliente}
                 onChange={(e) => {
                   setCliente(e.target.value);
                   if (validationError) setValidationError(null);
                 }}
-                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0f121a] border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 uppercase font-semibold text-slate-900 dark:text-slate-100 shadow-2xs"
+                className="w-full px-3 py-2 text-xs bg-[#0f121a] border border-slate-700 rounded-lg focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 uppercase font-semibold text-slate-100 shadow-2xs"
               />
             </div>
 
@@ -1393,17 +1393,17 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               
               {/* 1. Total Pedido en Dólares ($ USD) Editable */}
-              <div className="bg-white dark:bg-[#151821] p-2.5 rounded-xl border border-emerald-300 dark:border-emerald-600/50 shadow-2xs">
+              <div className="bg-[#151821] p-2.5 rounded-xl border border-emerald-600/50 shadow-2xs">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                  <label className="block text-[11px] font-semibold text-slate-200">
                     Total Dólares ($ USD) *
                   </label>
-                  <span className="text-[9px] font-medium bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                  <span className="text-[11px] font-medium bg-emerald-950 text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-800">
                     Editable
                   </span>
                 </div>
                 <div className="relative">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600 dark:text-emerald-400">$</span>
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-400">$</span>
                   <input
                     type="number"
                     step="any"
@@ -1412,21 +1412,21 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                     value={manualTotalUSDInput !== null ? manualTotalUSDInput : (totalVentaUSD > 0 ? totalVentaUSD : '')}
                     onChange={(e) => handleManualTotalUSDChange(e.target.value)}
                     onFocus={(e) => e.target.select()}
-                    className="w-full pl-6 pr-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0f121a] border border-slate-300 dark:border-slate-700 rounded-lg font-bold text-emerald-700 dark:text-emerald-400 text-right focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                    className="w-full pl-6 pr-2.5 py-1.5 text-xs bg-[#0f121a] border border-slate-700 rounded-lg font-bold text-emerald-300 text-right focus:bg-[#0f121a] focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                <div className="text-[11px] text-slate-300 mt-1 truncate">
                   Base en divisas
                 </div>
               </div>
 
               {/* 2. Tasa de Cambio Oficial (Bs./$) Editable */}
-              <div className="bg-white dark:bg-[#151821] p-2.5 rounded-xl border border-amber-300 dark:border-amber-600/50 shadow-2xs">
+              <div className="bg-[#151821] p-2.5 rounded-xl border border-amber-600/50 shadow-2xs">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                  <label className="block text-[11px] font-semibold text-slate-200">
                     Tasa de Cambio (Bs./$) *
                   </label>
-                  <span className="text-[9px] font-medium bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">
+                  <span className="text-[11px] font-medium bg-amber-950 text-amber-300 px-1.5 py-0.5 rounded border border-amber-800">
                     Calcula Bs.
                   </span>
                 </div>
@@ -1436,25 +1436,25 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                   value={tasaInput}
                   onChange={(e) => handleTasaInputChange(e.target.value)}
                   onFocus={(e) => e.target.select()}
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0f121a] border border-slate-300 dark:border-slate-700 rounded-lg font-bold text-slate-900 dark:text-slate-100 text-right focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#0f121a] border border-slate-700 rounded-lg font-bold text-slate-100 text-right focus:bg-[#0f121a] focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
                 />
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                <div className="text-[11px] text-slate-300 mt-1 truncate">
                   Al cambiar, recalcula total en Bs.
                 </div>
               </div>
 
               {/* 3. Bolívares Exactos Transferidos (Bs.) Editable */}
-              <div className="bg-white dark:bg-[#151821] p-2.5 rounded-xl border border-indigo-300 dark:border-indigo-600/50 shadow-2xs">
+              <div className="bg-[#151821] p-2.5 rounded-xl border border-indigo-600/50 shadow-2xs">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                  <label className="block text-[11px] font-semibold text-slate-200">
                     Bolívares Transferidos (Bs.) *
                   </label>
-                  <span className="text-[9px] font-medium bg-indigo-100 dark:bg-indigo-950 text-indigo-900 dark:text-indigo-300 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
+                  <span className="text-[11px] font-medium bg-indigo-950 text-indigo-300 px-1.5 py-0.5 rounded border border-indigo-800">
                     Auto-ajusta tasa
                   </span>
                 </div>
                 <div className="relative">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-600 dark:text-indigo-400">Bs.</span>
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-400">Bs.</span>
                   <input
                     type="number"
                     step="any"
@@ -1463,10 +1463,10 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                     value={manualTotalBsInput !== null ? manualTotalBsInput : (totalVentaBs > 0 ? totalVentaBs : '')}
                     onChange={(e) => handleManualTotalBsChange(e.target.value)}
                     onFocus={(e) => e.target.select()}
-                    className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0f121a] border border-slate-300 dark:border-slate-700 rounded-lg font-bold text-indigo-700 dark:text-indigo-300 text-right focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#0f121a] border border-slate-700 rounded-lg font-bold text-indigo-300 text-right focus:bg-[#0f121a] focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                   />
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                <div className="text-[11px] text-slate-300 mt-1 truncate">
                   Al escribir Bs., ajusta la tasa
                 </div>
               </div>
@@ -1491,10 +1491,10 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             </div>
 
             {/* Método de Pago (Compacto) */}
-            <div className="pt-2.5 border-t border-slate-200 dark:border-[#292f42] space-y-2">
+            <div className="pt-2.5 border-t border-[#292f42] space-y-2">
               <div className="flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-amber-500" />
-                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                <Wallet className="w-3.5 h-3.5 text-amber-400" />
+                <label className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
                   Método de Pago
                 </label>
               </div>
@@ -1515,11 +1515,11 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                       onClick={() => setMetodoPago(m.id)}
                       className={`px-2.5 py-2 rounded-lg border text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                         isSelected
-                          ? 'bg-amber-500/15 border-amber-500 text-amber-950 dark:text-amber-200 ring-1 ring-amber-500/40 font-bold'
-                          : 'bg-slate-50 dark:bg-[#1c202c] border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 font-semibold'
+                          ? 'bg-amber-500/20 border-amber-500 text-amber-200 ring-1 ring-amber-500/40 font-bold'
+                          : 'bg-[#1c202c] border-[#2d3448] text-slate-200 hover:border-slate-500 font-semibold'
                       }`}
                     >
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}`} />
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-amber-300' : 'text-slate-300'}`} />
                       <span className="truncate">{m.label}</span>
                     </button>
                   );
@@ -1528,10 +1528,10 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
               {/* Efectivo $ USD (Compacto) */}
               {metodoPago === 'efectivo_usd' && (
-                <div className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800/60 space-y-2">
+                <div className="p-2.5 bg-emerald-950/35 rounded-xl border border-emerald-800/60 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative w-32 shrink-0">
-                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-700 dark:text-emerald-400">$</span>
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-emerald-400">$</span>
                       <input
                         type="number"
                         step="any"
@@ -1542,7 +1542,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                           setPagoConUSD(e.target.value === '' ? '' : Number(e.target.value));
                         }}
                         onFocus={(e) => e.target.select()}
-                        className="w-full pl-6 pr-2 py-1.5 bg-white dark:bg-[#0f121a] border border-emerald-300 dark:border-emerald-700 text-slate-950 dark:text-white rounded-lg text-xs font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
+                        className="w-full pl-6 pr-2 py-1.5 bg-[#0f121a] border border-emerald-700 text-white rounded-lg text-xs font-bold focus:ring-2 focus:ring-emerald-500 outline-none"
                         title="Monto del billete con que paga el cliente"
                       />
                     </div>
@@ -1551,7 +1551,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setPagoConUSD(totalVentaUSD)}
-                        className="px-2 py-1 bg-emerald-200/70 hover:bg-emerald-300 dark:bg-emerald-900/60 dark:hover:bg-emerald-800 text-emerald-950 dark:text-emerald-200 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
+                        className="px-2 py-1 bg-emerald-900/60 hover:bg-emerald-800 text-emerald-200 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
                       >
                         Exacto
                       </button>
@@ -1560,7 +1560,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                           key={billete}
                           type="button"
                           onClick={() => setPagoConUSD(billete)}
-                          className="px-2 py-1 bg-white dark:bg-emerald-950/80 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700/60 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
+                          className="px-2 py-1 bg-emerald-950/80 hover:bg-emerald-900 text-emerald-200 border border-emerald-700/60 rounded-md text-[11px] font-bold transition-colors cursor-pointer"
                         >
                           ${billete}
                         </button>
@@ -1569,13 +1569,13 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                   </div>
 
                   {Number(pagoConUSD) > totalVentaUSD && (
-                    <div className="pt-2 border-t border-emerald-200/80 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="pt-2 border-t border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5">
-                        <Coins className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span className="font-bold text-slate-800 dark:text-slate-100">
+                        <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="font-bold text-slate-100">
                           Vuelto: ${(Number(pagoConUSD) - totalVentaUSD).toFixed(2)}
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="text-[11px] text-slate-300">
                           ({formatBs((Number(pagoConUSD) - totalVentaUSD) * tasaCambio)})
                         </span>
                       </div>
@@ -1587,7 +1587,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                           className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
                             tipoVuelto === 'usd'
                               ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-white dark:bg-[#0f121a] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                              : 'bg-[#0f121a] text-slate-200 border-slate-700'
                           }`}
                         >
                           En $
@@ -1598,7 +1598,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                           className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
                             tipoVuelto === 'bs'
                               ? 'bg-amber-500 text-slate-950 border-amber-500'
-                              : 'bg-white dark:bg-[#0f121a] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                              : 'bg-[#0f121a] text-slate-200 border-slate-700'
                           }`}
                         >
                           En Bs.
@@ -1611,27 +1611,27 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
               {/* Mixto (Compacto) */}
               {metodoPago === 'mixto' && (
-                <div className="p-2.5 bg-amber-50/70 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800/60 grid grid-cols-2 gap-2">
+                <div className="p-2.5 bg-amber-950/35 rounded-xl border border-amber-800/60 grid grid-cols-2 gap-2">
                   <div className="relative">
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">$</span>
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-emerald-400">$</span>
                     <input
                       type="number"
                       step="any"
                       placeholder="Efectivo USD"
                       value={montoEfectivoUSD}
                       onChange={(e) => setMontoEfectivoUSD(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-full pl-6 pr-2.5 py-1.5 text-xs bg-white dark:bg-[#0f121a] border border-amber-300 dark:border-amber-700 rounded-lg font-bold outline-none"
+                      className="w-full pl-6 pr-2.5 py-1.5 text-xs bg-[#0f121a] border border-amber-700 text-white rounded-lg font-bold outline-none"
                     />
                   </div>
                   <div className="relative">
-                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-indigo-600 dark:text-indigo-400">Bs.</span>
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-indigo-400">Bs.</span>
                     <input
                       type="number"
                       step="any"
                       placeholder="Pago Móvil Bs."
                       value={montoDigitalBs}
                       onChange={(e) => setMontoDigitalBs(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white dark:bg-[#0f121a] border border-amber-300 dark:border-amber-700 rounded-lg font-bold outline-none"
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#0f121a] border border-amber-700 text-white rounded-lg font-bold outline-none"
                     />
                   </div>
                 </div>
@@ -1643,26 +1643,26 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                 placeholder="Referencia o nota de pago (opcional, ej. Ref: 4821)"
                 value={notasPago}
                 onChange={(e) => setNotasPago(e.target.value)}
-                className="w-full px-3 py-1.5 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 outline-none focus:ring-1 focus:ring-amber-500"
+                className="w-full px-3 py-1.5 bg-[#0f121a] border border-slate-700 rounded-lg text-xs text-slate-100 placeholder-slate-400 outline-none focus:ring-1 focus:ring-amber-500"
               />
             </div>
           </div>
 
           {/* Delete Confirmation Step (inside modal if triggered) */}
           {showDeleteConfirm && initialSale && onDelete && (
-            <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border-2 border-rose-300 dark:border-rose-700 rounded-xl space-y-2 animate-in fade-in">
-              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-bold text-xs">
+            <div className="p-4 bg-rose-950/50 border-2 border-rose-700 rounded-xl space-y-2 animate-in fade-in">
+              <div className="flex items-center gap-2 text-rose-300 font-bold text-xs">
                 <AlertTriangle className="w-4 h-4" />
                 <span>¿Estás seguro de que deseas eliminar este registro de venta?</span>
               </div>
-              <p className="text-[11px] text-rose-600 dark:text-rose-400">
+              <p className="text-[11px] text-rose-300">
                 Esta acción es permanente y no se podrá deshacer.
               </p>
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(false)}
-                  className="px-3 py-1.5 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg border border-slate-300 dark:border-slate-600 cursor-pointer"
+                  className="px-3 py-1.5 text-xs font-semibold bg-slate-800 text-slate-200 rounded-lg border border-slate-600 cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1685,13 +1685,13 @@ export const SaleModal: React.FC<SaleModalProps> = ({
         </div>
 
         {/* Fixed Modal Footer Buttons (Always visible at bottom) */}
-        <div className="shrink-0 px-4 sm:px-6 py-3.5 bg-slate-50 dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] flex flex-wrap items-center justify-between gap-2">
+        <div className="shrink-0 px-4 sm:px-6 py-3.5 bg-[#151821] border-t border-[#292f42] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {initialSale && !showDeleteConfirm && (
               <button
                 type="button"
                 onClick={() => setShowReceipt(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:hover:bg-amber-900/60 rounded-lg transition-colors border border-amber-300 dark:border-amber-700/60 cursor-pointer shadow-2xs"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-amber-950/70 text-amber-300 hover:bg-amber-900/60 rounded-lg transition-colors border border-amber-700/60 cursor-pointer shadow-2xs"
                 title="Ver y compartir mini recibo / factura de esta venta"
               >
                 <Receipt className="w-3.5 h-3.5" />
@@ -1703,7 +1703,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors border border-rose-200 dark:border-rose-900/50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-400 hover:bg-rose-950/40 rounded-lg transition-colors border border-rose-900/50 cursor-pointer"
                 title="Eliminar este registro de venta"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -1716,7 +1716,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
             >
               Cancelar
             </button>

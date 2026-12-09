@@ -25,6 +25,7 @@ import {
 import { CustomerDebt, DebtCakeItem, DebtPayment, ProductCatalogItem, Sale } from '../types';
 import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { loadDebtsFromStorage, saveDebtsToStorage, markDebtAsDeleted } from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface PendingDebtsSectionProps {
   tasaEuroActual?: number;
@@ -50,6 +51,19 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
   const [debtToPay, setDebtToPay] = useState<CustomerDebt | null>(null);
   const [debtToDelete, setDebtToDelete] = useState<CustomerDebt | null>(null);
   const [expandedDebtId, setExpandedDebtId] = useState<string | null>(null);
+
+  const formA11y = useModalAccessibility({
+    isOpen: isFormOpen,
+    onClose: () => setIsFormOpen(false),
+  });
+  const payA11y = useModalAccessibility({
+    isOpen: Boolean(debtToPay),
+    onClose: () => setDebtToPay(null),
+  });
+  const deleteA11y = useModalAccessibility({
+    isOpen: Boolean(debtToDelete),
+    onClose: () => setDebtToDelete(null),
+  });
 
   // Form State for Create/Edit
   const [formCliente, setFormCliente] = useState('');
@@ -696,7 +710,10 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       {/* Modal: Crear / Editar Deuda */}
       {isFormOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/70 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150">
+          <div
+            {...formA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
             
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-[#292f42]">
               <div className="flex items-center gap-3">
@@ -704,7 +721,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                   <Cake className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  <h3 id={formA11y.titleId} className="text-base font-black text-slate-900 dark:text-white">
                     {editingDebt ? 'Modificar Cuenta por Cobrar' : 'Anotar Nueva Deuda de Tortas'}
                   </h3>
                   <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -715,6 +732,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
+                aria-label="Cerrar"
                 className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -732,7 +750,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="Ej. María Pérez, Vecino Juan, etc."
+                    placeholder="Ej. Cliente 1, Cliente 2, etc."
                     value={formCliente}
                     onChange={(e) => setFormCliente(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#1c202c] border border-slate-200 dark:border-[#2d3448] text-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
@@ -963,7 +981,10 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       {/* Modal: Registrar Abono / Pago */}
       {debtToPay && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
+          <div
+            {...payA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
             
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#292f42]">
               <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
@@ -971,7 +992,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                   <DollarSign className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  <h3 id={payA11y.titleId} className="text-base font-black text-slate-900 dark:text-white">
                     Registrar Abono
                   </h3>
                   <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -982,6 +1003,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setDebtToPay(null)}
+                aria-label="Cerrar"
                 className="p-1 text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -1098,19 +1120,32 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       {/* Modal: Confirmar Eliminación */}
       {debtToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Trash2 className="w-5 h-5" />
+          <div
+            {...deleteA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={deleteA11y.titleId} className="text-sm font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar este registro de deuda?
+                  </h3>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {debtToDelete.cliente} - {formatUSD(debtToDelete.totalUSD)}
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar este registro de deuda?
-                </h3>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {debtToDelete.cliente} - {formatUSD(debtToDelete.totalUSD)}
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setDebtToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">
               Esta acción borrará la cuenta por cobrar y su historial de abonos.

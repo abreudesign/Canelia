@@ -3,6 +3,7 @@ import { Mic, MicOff, Sparkles, X, Check, Volume2, AlertCircle, ShoppingBag } fr
 import { ProductCatalogItem, Sale } from '../types';
 import { parseVoiceOrder, voiceOrderToDraftSale, ParsedVoiceSale } from '../utils/voiceParser';
 import { formatUSD, formatBs } from '../utils/calculations';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 // TypeScript declaration for Web Speech API
 interface SpeechRecognitionEvent extends Event {
@@ -60,6 +61,11 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startListeningRef = useRef<() => void>(() => {});
+  const cancelRef = useRef<() => void>(() => {});
+  const { titleId, dialogProps } = useModalAccessibility({
+    isOpen: showHud,
+    onClose: () => cancelRef.current(),
+  });
 
   // Initialize Speech Recognition on mount and clean up timers/listeners on unmount
   useEffect(() => {
@@ -220,6 +226,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
     setParsedPreview(null);
     setErrorMessage(null);
   };
+  cancelRef.current = handleCancel;
 
   return (
     <>
@@ -269,7 +276,8 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
         >
           <div className="min-h-full flex items-end sm:items-center justify-center p-3 sm:p-4">
             <div 
-              className="w-full max-w-lg bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-5 space-y-4 animate-in slide-in-from-bottom duration-200 flex flex-col my-auto"
+              {...dialogProps}
+              className="w-full max-w-lg bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-5 space-y-4 animate-in slide-in-from-bottom duration-200 flex flex-col my-auto outline-hidden"
               onClick={(e) => e.stopPropagation()}
             >
             
@@ -282,12 +290,12 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
                   {isListening ? <Mic className="w-5 h-5 animate-pulse" /> : <Sparkles className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <h3 id={titleId} className="text-sm font-bold text-white flex items-center gap-2">
                     {isListening ? 'Escuchando tu voz...' : 'Dictado de Pedido por Voz'}
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-300">
                     {isListening 
-                      ? 'Habla con naturalidad (ej. "Entró pedido de torta vainilla grande de Elisabeth por 25 dólares")' 
+                      ? 'Habla con naturalidad (ej. "Entró pedido de torta vainilla grande de Cliente 1 por 25 dólares")' 
                       : 'Puedes hablar, dictar con el micrófono de tu teclado o escribir'}
                   </p>
                 </div>
@@ -350,22 +358,22 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
                 <textarea
                   value={transcript}
                   onChange={(e) => setTranscript(e.target.value)}
-                  placeholder="Habla o toca aquí para dictar con el micrófono del teclado: 'Entró un pedido de torta vainilla grande de Elisabeth por 21.625 bolívares'..."
+                  placeholder="Habla o toca aquí para dictar con el micrófono del teclado: 'Entró un pedido de torta vainilla grande de Cliente 1 por 21.625 bolívares'..."
                   rows={2}
-                  className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-hidden resize-none leading-relaxed"
+                  className="w-full bg-transparent text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-hidden resize-none leading-relaxed"
                 />
               </div>
 
               {/* Quick 1-Tap Voice Test Chips */}
               <div className="space-y-1.5">
-                <span className="text-[10px] text-slate-400 font-bold block">
+                <span className="text-[11px] text-slate-300 font-bold block">
                   O pulsa un ejemplo de prueba rápida:
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    'Entró pedido de torta vainilla grande de Elisabeth por 25 dólares',
-                    'Torta de chocolate pequeña para Carlos a 14 dólares con delivery',
-                    'Dos tortas de piña grande de María Pérez por pago móvil'
+                    'Entró pedido de torta vainilla grande de Cliente 1 por 25 dólares',
+                    'Torta de chocolate pequeña para Cliente 2 a 14 dólares con delivery',
+                    'Dos tortas de piña grande de Cliente 3 por pago móvil'
                   ].map((exampleText, idx) => (
                     <button
                       key={idx}

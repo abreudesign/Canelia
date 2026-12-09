@@ -15,6 +15,8 @@ import {
 import { CostDistributionConfig, ProductCatalogItem } from '../types';
 import { DEFAULT_CATALOG } from '../data/initialData';
 import { formatBs, formatUSD } from '../utils/calculations';
+import { formatProducerLabel } from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
 
 interface ProductsCatalogViewProps {
@@ -23,6 +25,7 @@ interface ProductsCatalogViewProps {
   defaultTasa: number;
   currencyMode: 'Bs' | 'USD' | 'both';
   onSaveCatalog: (catalog: ProductCatalogItem[]) => void;
+  producerName?: string;
 }
 
 type TypeFilter = 'all' | 'grande' | 'pequena' | 'porcion';
@@ -33,7 +36,9 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   defaultTasa,
   currencyMode,
   onSaveCatalog,
+  producerName = '',
 }) => {
+  const producerLabel = formatProducerLabel(producerName);
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [isCreating, setIsCreating] = useState(false);
@@ -66,6 +71,15 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   // Confirmation modals (no native window.confirm)
   const [productToDelete, setProductToDelete] = useState<ProductCatalogItem | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+
+  const deleteA11y = useModalAccessibility({
+    isOpen: Boolean(productToDelete),
+    onClose: () => setProductToDelete(null),
+  });
+  const resetA11y = useModalAccessibility({
+    isOpen: isResetModalOpen,
+    onClose: () => setIsResetModalOpen(false),
+  });
 
   const globalReabPct = (config.reabastecimiento * 100).toFixed(1);
   const globalMamaPct = (config.pagoMama * 100).toFixed(1);
@@ -265,9 +279,9 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                 Catálogo y Productos
-              </h2>
+              </h1>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
                 {catalog.length} {catalog.length === 1 ? 'producto' : 'productos'}
               </span>
@@ -485,7 +499,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                   🔄 <strong>Herencia Automática:</strong> Aplica los porcentajes generales configurados
                 </span>
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Insumos {globalReabPct}% • Mamá {globalMamaPct}% • Gas {globalGasPct}% • Ganancia {globalGananciaPct}%
+                  Insumos {globalReabPct}% • {producerLabel} {globalMamaPct}% • Gas {globalGasPct}% • Ganancia {globalGananciaPct}%
                 </span>
               </div>
             ) : (
@@ -548,7 +562,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-semibold text-pink-900 dark:text-pink-200 mb-1">
-                      Pago Mamá:
+                      {producerLabel}:
                     </label>
                     <div className="relative">
                       <input
@@ -869,7 +883,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#1c202c] p-2.5 rounded-xl border border-slate-200 dark:border-[#292f42] flex items-center justify-between flex-wrap gap-1">
                         <span>🔄 <strong>Herencia Automática:</strong> Usa porcentajes globales</span>
                         <span className="font-semibold text-slate-700 dark:text-slate-300">
-                          Insumos {globalReabPct}% • Mamá {globalMamaPct}% • Gas {globalGasPct}% • Ganancia {globalGananciaPct}%
+                          Insumos {globalReabPct}% • {producerLabel} {globalMamaPct}% • Gas {globalGasPct}% • Ganancia {globalGananciaPct}%
                         </span>
                       </div>
                     ) : (
@@ -932,7 +946,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                           </div>
                           <div>
                             <label className="block text-[10px] font-semibold text-pink-900 dark:text-pink-200 mb-0.5">
-                              Pago Mamá:
+                              {producerLabel}:
                             </label>
                             <div className="relative">
                               <input
@@ -1117,19 +1131,32 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
       {/* Delete Product Confirmation Modal */}
       {productToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Trash2 className="w-5 h-5" />
+          <div
+            {...deleteA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={deleteA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar este producto del catálogo?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    No afectará las ventas ya registradas anteriormente
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar este producto del catálogo?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  No afectará las ventas ya registradas anteriormente
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setProductToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="my-4 p-3.5 bg-slate-50 dark:bg-[#1c202c] rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs space-y-1">
@@ -1163,19 +1190,32 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
       {/* Reset Catalog Confirmation Modal */}
       {isResetModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-amber-600 dark:text-amber-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900/50">
-                <RotateCcw className="w-5 h-5" />
+          <div
+            {...resetA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-amber-600 dark:text-amber-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900/50">
+                  <RotateCcw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={resetA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Restablecer catálogo predeterminado?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Volverás a cargar los productos iniciales del sistema
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Restablecer catálogo predeterminado?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Volverás a cargar los productos iniciales del sistema
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsResetModalOpen(false)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="flex items-center justify-end gap-2.5 mt-5">

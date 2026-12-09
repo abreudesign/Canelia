@@ -49,7 +49,10 @@ import {
   ThemeMode, 
   UIStyleMode, 
   loadUIStyleMode, 
-  saveUIStyleMode 
+  saveUIStyleMode,
+  loadProducerName,
+  saveProducerName,
+  formatProducerLabel
 } from './utils/storage';
 import { calculateSummaries, matchProductInCatalog, parseYearMonth, reconcileSaleWithCatalog } from './utils/calculations';
 import { fetchCurrentDolarVzlaRate } from './utils/dolarVzlaApi';
@@ -58,7 +61,7 @@ import { Header } from './components/Header';
 import { SummaryCards } from './components/SummaryCards';
 import { SalesTable } from './components/SalesTable';
 import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
-import { INITIAL_RECIPES, MARAPLUS_20261126_EXPENSES, MARAPLUS_20261126_RELINK_MAP } from './data/initialData';
+import { INITIAL_RECIPES, BATCH_20261126_EXPENSES, BATCH_20261126_RELINK_MAP } from './data/initialData';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
 
 const VisualDashboard = lazy(() => import('./components/VisualDashboard').then((m) => ({ default: m.VisualDashboard })));
@@ -88,7 +91,7 @@ import {
   fetchRecentServerSales
 } from './utils/telegramBot';
 import { auth, getRedirectResult, onAuthStateChanged, User } from './firebase';
-import { AlertTriangle, Receipt, X, Menu, Bot } from 'lucide-react';
+import { AlertTriangle, Receipt, X } from 'lucide-react';
 import { 
   syncSaleToGoogleSheets, 
   deleteSaleFromGoogleSheets, 
@@ -126,9 +129,10 @@ import {
 } from './utils/cloudSync';
 
 export default function App() {
-  // Theme & Style states
+  // Theme & Style states (dark mode locked for v1)
   const [theme, setTheme] = useState<ThemeMode>(loadThemeMode);
   const [uiStyle, setUiStyle] = useState<UIStyleMode>(loadUIStyleMode);
+  const [producerName, setProducerName] = useState<string>(loadProducerName);
 
   // Application Data States
   const [sales, setSales] = useState<Sale[]>([]);
@@ -210,17 +214,15 @@ export default function App() {
     };
   }, []);
 
-  // Synchronize theme and ui style with documentElement and storage
+  // Synchronize theme and ui style with documentElement and storage (always dark)
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-      root.classList.remove('light');
-    } else {
-      root.classList.add('light');
-      root.classList.remove('dark');
+    root.classList.add('dark');
+    root.classList.remove('light');
+    if (theme !== 'dark') {
+      setTheme('dark');
     }
-    saveThemeMode(theme);
+    saveThemeMode('dark');
   }, [theme]);
 
   useEffect(() => {
@@ -236,11 +238,17 @@ export default function App() {
   }, [uiStyle]);
 
   const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme('dark');
   };
 
   const toggleUIStyle = () => {
     setUiStyle((prev) => (prev === 'luminous' ? 'classic' : 'luminous'));
+  };
+
+  const handleSaveProducerName = (name: string) => {
+    const clean = name.trim();
+    setProducerName(clean);
+    saveProducerName(clean);
   };
 
   // Load initial sales on mount & fetch live Euro rate from dolarvzla.com
@@ -379,15 +387,15 @@ export default function App() {
       }
       localStorage.setItem('ventas_initial_expenses_synced', 'true');
 
-      const maraCloudExpSeeded = localStorage.getItem('canelia_maraplus_20261126_cloud_expenses_v1') === 'true';
-      if (!maraCloudExpSeeded) {
+      const batchCloudExpSeeded = localStorage.getItem('canelia_batch_20261126_cloud_expenses_v1') === 'true';
+      if (!batchCloudExpSeeded) {
         const existingExpIds = new Set(activeExpenses.map((e) => e.id));
-        const missingMaraExpenses = MARAPLUS_20261126_EXPENSES.filter(
+        const missingBatchExpenses = BATCH_20261126_EXPENSES.filter(
           (exp) => !existingExpIds.has(exp.id) && !deletedExpenseIds.has(exp.id)
         );
-        if (missingMaraExpenses.length > 0) {
-          activeExpenses.unshift(...missingMaraExpenses);
-          missingMaraExpenses.forEach((exp) => {
+        if (missingBatchExpenses.length > 0) {
+          activeExpenses.unshift(...missingBatchExpenses);
+          missingBatchExpenses.forEach((exp) => {
             saveExpenseToCloud(exp, activeUid).catch((err) => {
               if (isQuotaExhaustedError(err)) {
                 setCloudSyncStatus('quota-exhausted');
@@ -397,7 +405,7 @@ export default function App() {
             });
           });
         }
-        localStorage.setItem('canelia_maraplus_20261126_cloud_expenses_v1', 'true');
+        localStorage.setItem('canelia_batch_20261126_cloud_expenses_v1', 'true');
       }
 
       activeExpenses.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -536,12 +544,12 @@ export default function App() {
         localStorage.setItem('canelia_galletas_cloud_proj_v2', 'true');
       }
 
-      const maraCloudRelinked = localStorage.getItem('canelia_maraplus_20261126_cloud_relink_v1') === 'true';
-      if (!maraCloudRelinked) {
-        const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+      const batchCloudRelinked = localStorage.getItem('canelia_batch_20261126_cloud_relink_v1') === 'true';
+      if (!batchCloudRelinked) {
+        const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
         const combinedExp = [
-          ...MARAPLUS_20261126_EXPENSES,
-          ...currentExp.filter((e) => !maraIds.has(e.id)),
+          ...BATCH_20261126_EXPENSES,
+          ...currentExp.filter((e) => !batchIds.has(e.id)),
         ];
         const relinkedToSync: Recipe[] = [];
 
@@ -549,7 +557,7 @@ export default function App() {
           const rec = activeRecipes[i];
           let touched = false;
           const nextIngs = (rec.ingredientes || []).map((ing) => {
-            const nextId = ing.matchedExpenseId ? MARAPLUS_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
+            const nextId = ing.matchedExpenseId ? BATCH_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
             if (nextId && nextId !== ing.matchedExpenseId) {
               touched = true;
               return { ...ing, matchedExpenseId: nextId };
@@ -572,11 +580,11 @@ export default function App() {
             if (isQuotaExhaustedError(err)) {
               setCloudSyncStatus('quota-exhausted');
             } else {
-              console.error('Error syncing relinked Mara Plus recipe prices to cloud:', err);
+              console.error('Error syncing relinked batch recipe prices to cloud:', err);
             }
           });
         }
-        localStorage.setItem('canelia_maraplus_20261126_cloud_relink_v1', 'true');
+        localStorage.setItem('canelia_batch_20261126_cloud_relink_v1', 'true');
       }
 
       const zanahoriaCloudUpdated = localStorage.getItem('canelia_zanahoria_nueces_45g_cloud_v1') === 'true';
@@ -600,10 +608,10 @@ export default function App() {
             return ing;
           });
           if (zTouched) {
-            const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+            const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
             const combinedExp = [
-              ...MARAPLUS_20261126_EXPENSES,
-              ...currentExp.filter((e) => !maraIds.has(e.id)),
+              ...BATCH_20261126_EXPENSES,
+              ...currentExp.filter((e) => !batchIds.has(e.id)),
             ];
             const recalculatedZ = recalculateRecipeCosts(
               { ...zRecipe, ingredientes: nextZIngs },
@@ -625,10 +633,10 @@ export default function App() {
 
       const decimalCloudRecalc = localStorage.getItem('canelia_decimal_recalc_cloud_v1') === 'true';
       if (!decimalCloudRecalc) {
-        const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+        const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
         const combinedExp = [
-          ...MARAPLUS_20261126_EXPENSES,
-          ...currentExp.filter((e) => !maraIds.has(e.id)),
+          ...BATCH_20261126_EXPENSES,
+          ...currentExp.filter((e) => !batchIds.has(e.id)),
         ];
         const recalcToSync: Recipe[] = [];
 
@@ -678,10 +686,10 @@ export default function App() {
       if (borekSeedV3 && !borekCloudPricesV3 && !deletedIds.has(borekSeedV3.id)) {
         const bIdx = activeRecipes.findIndex((r) => r.id === borekSeedV3.id);
         if (bIdx === -1 || (activeRecipes[bIdx].ingredientes?.length || 0) < 17) {
-          const maraIds = new Set(MARAPLUS_20261126_EXPENSES.map((e) => e.id));
+          const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
           const combinedExp = [
-            ...MARAPLUS_20261126_EXPENSES,
-            ...currentExp.filter((e) => !maraIds.has(e.id)),
+            ...BATCH_20261126_EXPENSES,
+            ...currentExp.filter((e) => !batchIds.has(e.id)),
           ];
           const recalcBorek = recalculateRecipeCosts(
             {
@@ -1508,6 +1516,7 @@ export default function App() {
             currencyMode={currencyMode}
             averageExchangeRate={defaultTasa}
             showArqueo={activeTab !== 'ventas'}
+            producerName={producerName}
           />
         )}
 
@@ -1524,6 +1533,7 @@ export default function App() {
             tasaDolarActual={tasaDolarActual}
             tasaEuroActual={defaultTasa}
             catalog={catalog}
+            producerName={producerName}
           />
         )}
 
@@ -1545,6 +1555,7 @@ export default function App() {
               config={config}
               currencyMode={currencyMode}
               onSelectMonth={setSelectedMonth}
+              producerName={producerName}
             />
           )}
 
@@ -1562,6 +1573,7 @@ export default function App() {
               }}
               onOpenSheetsSync={() => setIsSheetsSyncOpen(true)}
               summary={currentSummary}
+              producerName={producerName}
             />
           )}
 
@@ -1606,6 +1618,7 @@ export default function App() {
               defaultTasa={defaultTasa}
               currencyMode={currencyMode}
               onSaveCatalog={handleSaveCatalog}
+              producerName={producerName}
             />
           )}
 
@@ -1631,7 +1644,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <span>Reabastecimiento: {(config.reabastecimiento * 100).toFixed(1)}%</span>
             <span>•</span>
-            <span>Mano de Obra: {(config.pagoMama * 100).toFixed(1)}%</span>
+            <span>{formatProducerLabel(producerName)}: {(config.pagoMama * 100).toFixed(1)}%</span>
             <span>•</span>
             <span>Luz & Gas: {(config.luzGas * 100).toFixed(1)}%</span>
             <span>•</span>
@@ -1664,6 +1677,8 @@ export default function App() {
             onClose={() => setIsSettingsOpen(false)}
             config={config}
             onSaveConfig={handleSaveConfig}
+            producerName={producerName}
+            onSaveProducerName={handleSaveProducerName}
             defaultTasa={defaultTasa}
             onSaveDefaultTasa={setDefaultTasa}
             theme={theme}
@@ -1738,22 +1753,7 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Permanently Anchored Floating Menu Button for Mobile
-          Ensures the 3-line hamburger menu is ALWAYS accessible no matter how far down the user scrolls */}
-      <div className="md:hidden fixed bottom-6 left-5 z-40">
-        <button
-          type="button"
-          onClick={() => setIsMobileSidebarOpen(true)}
-          className="p-3 rounded-2xl bg-slate-900/95 dark:bg-[#12151e]/95 text-amber-400 hover:text-white backdrop-blur-md shadow-2xl border border-amber-500/40 hover:border-amber-400 active:scale-95 transition-all flex items-center gap-2 group cursor-pointer"
-          title="Abrir menú de navegación"
-          aria-label="Menú principal"
-        >
-          <Menu className="w-5 h-5 text-amber-500 group-hover:scale-110 transition-transform" />
-          <span className="text-xs font-bold text-white pr-1">Menú</span>
-        </button>
-      </div>
-
-      {/* Floating Shortcut Toast when a sale is created/updated (stacked above FAB) */}
+      {/* Floating Shortcut Toast when a sale is created/updated */}
       {recentSaleToast && (
         <div className="fixed bottom-24 right-5 z-40 bg-slate-900 text-white dark:bg-[#1a1e2b] dark:text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-500/50 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200">
           <span className="p-2 rounded-xl bg-amber-500 text-slate-950 font-bold shrink-0">
@@ -1780,6 +1780,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setRecentSaleToast(null)}
+            aria-label="Cerrar"
             className="p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
             title="Cerrar notificación"
           >

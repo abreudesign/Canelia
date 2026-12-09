@@ -25,7 +25,7 @@ const getAI = () => {
 
 const VENEZUELAN_TRANSCRIBE_PROMPT = `Transcribe este audio con máxima exactitud en español venezolano.
 El audio es una nota de voz de un pedido para una pastelería y repostería artesanal llamada Canelia.
-El usuario dicta pedidos indicando el producto (por ejemplo: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo), el cliente (por ejemplo: Elisabeth, Irais Valles, Carlos Mendoza, Mariana Silva) y el monto, casi siempre en Bolívares (Bs.) o miles de bolívares (por ejemplo: "21.625 bolívares", "21625 bolívares", "10.380 Bs", "10380", "12.975 bolívares", "15.570 Bs", "25 mil bolívares", "veinticinco mil bolívares", "veintiún mil seiscientos veinticinco bolívares") o en dólares.
+El usuario dicta pedidos indicando el producto (por ejemplo: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo), el cliente (por ejemplo: Cliente 1, Cliente 2, Cliente 3) y el monto, casi siempre en Bolívares (Bs.) o miles de bolívares (por ejemplo: "21.625 bolívares", "21625 bolívares", "10.380 Bs", "10380", "12.975 bolívares", "15.570 Bs", "25 mil bolívares", "veinticinco mil bolívares", "veintiún mil seiscientos veinticinco bolívares") o en dólares.
 Conserva fielmente las cifras numéricas, palabras monetarias y nombres propios tal como fueron pronunciados.
 Devuelve exclusivamente el texto transcrito sin comillas, sin encabezados y sin explicaciones adicionales.`;
 

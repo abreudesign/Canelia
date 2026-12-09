@@ -7,19 +7,21 @@ import {
   CheckCircle2, 
   AlertCircle,
   Moon,
-  Sun,
   Sparkles,
   Globe
 } from 'lucide-react';
 import { CostDistributionConfig } from '../types';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
-import { ThemeMode, UIStyleMode } from '../utils/storage';
+import { ThemeMode, UIStyleMode, formatProducerLabel } from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   config: CostDistributionConfig;
   onSaveConfig: (config: CostDistributionConfig) => void;
+  producerName?: string;
+  onSaveProducerName?: (name: string) => void;
   defaultTasa?: number;
   onSaveDefaultTasa?: (tasa: number) => void;
   theme?: ThemeMode;
@@ -33,18 +35,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   config,
   onSaveConfig,
-  theme,
-  onToggleTheme,
+  producerName = '',
+  onSaveProducerName,
   uiStyle = 'luminous',
   onToggleUIStyle,
 }) => {
   const [activeTab, setActiveTab] = useState<'porcentajes' | 'general'>('porcentajes');
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   // Percentage states (as 0-100 values for easy user editing)
   const [reabastecimientoPct, setReabastecimientoPct] = useState((config.reabastecimiento * 100).toFixed(1));
   const [pagoMamaPct, setPagoMamaPct] = useState((config.pagoMama * 100).toFixed(1));
   const [luzGasPct, setLuzGasPct] = useState((config.luzGas * 100).toFixed(1));
   const [gananciaLimpiaPct, setGananciaLimpiaPct] = useState((config.gananciaLimpia * 100).toFixed(1));
+  const [draftProducerName, setDraftProducerName] = useState(producerName);
 
   // Synchronize when modal opens
   React.useEffect(() => {
@@ -53,8 +57,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPagoMamaPct((config.pagoMama * 100).toFixed(1));
       setLuzGasPct((config.luzGas * 100).toFixed(1));
       setGananciaLimpiaPct((config.gananciaLimpia * 100).toFixed(1));
+      setDraftProducerName(producerName || '');
     }
-  }, [isOpen, config]);
+  }, [isOpen, config, producerName]);
 
   if (!isOpen) return null;
 
@@ -81,6 +86,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
 
     onSaveConfig(newConfig);
+    if (onSaveProducerName) {
+      onSaveProducerName(draftProducerName.trim());
+    }
     onClose();
   };
 
@@ -92,17 +100,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-900/60 backdrop-blur-xs flex items-start justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-4">
+      <div
+        {...dialogProps}
+        className="bg-[#151821] rounded-2xl max-w-2xl w-full shadow-2xl border border-[#292f42] overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 outline-none"
+      >
         
         {/* Header */}
-        <div className="px-6 py-4 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between border-b border-slate-800">
+        <div className="px-6 py-4 bg-[#0f121a] text-white flex items-center justify-between border-b border-[#292f42]">
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-amber-500 text-slate-950 font-bold rounded-xl">
               <SettingsIcon className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-white">Configuración del Negocio</h3>
+              <h3 id={titleId} className="font-bold text-base text-white">Configuración del Negocio</h3>
               <p className="text-xs text-slate-300">
                 Matriz de porcentajes de costos y apariencia del sistema
               </p>
@@ -111,7 +122,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            aria-label="Cerrar"
+            className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -149,85 +161,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB 1: Matriz de Costos */}
           {activeTab === 'porcentajes' && (
             <div className="space-y-4">
-              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-slate-700">
-                <p className="font-semibold text-amber-900 mb-1">
+              <div className="p-3 bg-amber-950/35 rounded-xl border border-amber-500/35 text-amber-100">
+                <p className="font-semibold text-amber-200 mb-1">
                   Distribución Automática por Cada Venta:
                 </p>
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] text-amber-200/90">
                   Al registrar cualquier venta, el sistema divide el monto según estos porcentajes exactos. La suma debe dar 100%.
                 </p>
               </div>
 
               <div className="space-y-3">
                 {/* Reabastecimiento */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
+                <div className="p-3 bg-[#1a1e28] rounded-xl border border-[#292f42] flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-bold text-slate-900 block">Reabastecimiento de Ingredientes</span>
-                    <span className="text-[11px] text-slate-500">Costo directo de materia prima e insumos</span>
+                    <span className="font-bold text-slate-100 block">Reabastecimiento de Ingredientes</span>
+                    <span className="text-[11px] text-slate-300">Costo directo de materia prima e insumos</span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <input
                       type="number"
                       step="0.1"
                       value={reabastecimientoPct}
                       onChange={(e) => setReabastecimientoPct(e.target.value)}
-                      className="w-16 px-2 py-1 text-right bg-white border border-slate-300 rounded-md font-bold text-slate-900"
+                      className="w-16 px-2 py-1.5 text-right bg-[#0f121a] border border-[#353d54] rounded-md font-bold text-white"
                     />
-                    <span className="font-bold text-slate-500">%</span>
+                    <span className="font-bold text-slate-300">%</span>
                   </div>
                 </div>
 
-                {/* Mano de Obra Mamá */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-slate-900 block">Mano de Obra (Mamá)</span>
-                    <span className="text-[11px] text-slate-500">Pago fijo asignado a la elaboración</span>
+                {/* Mano de Obra */}
+                <div className="p-3 bg-[#1a1e28] rounded-xl border border-[#292f42] space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-100 block">{formatProducerLabel(draftProducerName)}</span>
+                      <span className="text-[11px] text-slate-300">Pago fijo asignado a la elaboración</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={pagoMamaPct}
+                        onChange={(e) => setPagoMamaPct(e.target.value)}
+                        className="w-16 px-2 py-1.5 text-right bg-[#0f121a] border border-[#353d54] rounded-md font-bold text-white"
+                      />
+                      <span className="font-bold text-slate-300">%</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="pt-2 border-t border-[#292f42] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label htmlFor="producer-name-input" className="text-[11px] font-medium text-slate-300">
+                      Nombre de quien produce (opcional)
+                    </label>
                     <input
-                      type="number"
-                      step="0.1"
-                      value={pagoMamaPct}
-                      onChange={(e) => setPagoMamaPct(e.target.value)}
-                      className="w-16 px-2 py-1 text-right bg-white border border-slate-300 rounded-md font-bold text-slate-900"
+                      id="producer-name-input"
+                      type="text"
+                      value={draftProducerName}
+                      onChange={(e) => setDraftProducerName(e.target.value)}
+                      placeholder="Ej. Ana, Repostero/a (vacío = Mano de Obra)"
+                      className="w-full sm:w-64 px-2.5 py-1.5 text-xs bg-[#0f121a] border border-[#353d54] rounded-md text-white placeholder-slate-400 focus:outline-hidden focus:border-amber-500"
                     />
-                    <span className="font-bold text-slate-500">%</span>
                   </div>
                 </div>
 
                 {/* Fondo Luz y Gas */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
+                <div className="p-3 bg-[#1a1e28] rounded-xl border border-[#292f42] flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-bold text-slate-900 block">Fondo para Luz y Gas</span>
-                    <span className="text-[11px] text-slate-500">Fondo operativo para servicios básicos</span>
+                    <span className="font-bold text-slate-100 block">Fondo para Luz y Gas</span>
+                    <span className="text-[11px] text-slate-300">Fondo operativo para servicios básicos</span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <input
                       type="number"
                       step="0.1"
                       value={luzGasPct}
                       onChange={(e) => setLuzGasPct(e.target.value)}
-                      className="w-16 px-2 py-1 text-right bg-white border border-slate-300 rounded-md font-bold text-slate-900"
+                      className="w-16 px-2 py-1.5 text-right bg-[#0f121a] border border-[#353d54] rounded-md font-bold text-white"
                     />
-                    <span className="font-bold text-slate-500">%</span>
+                    <span className="font-bold text-slate-300">%</span>
                   </div>
                 </div>
 
                 {/* Ganancia Limpia */}
-                <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-between">
+                <div className="p-3 bg-emerald-950/35 rounded-xl border border-emerald-500/40 flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-bold text-emerald-950 block">Ganancia Limpia Negocio</span>
-                    <span className="text-[11px] text-emerald-800">Margen neto para el negocio / empresa</span>
+                    <span className="font-bold text-emerald-200 block">Ganancia Limpia Negocio</span>
+                    <span className="text-[11px] text-emerald-300/90">Margen neto para el negocio / empresa</span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <input
                       type="number"
                       step="0.1"
                       value={gananciaLimpiaPct}
                       onChange={(e) => setGananciaLimpiaPct(e.target.value)}
-                      className="w-16 px-2 py-1 text-right bg-white border border-emerald-300 rounded-md font-bold text-emerald-950"
+                      className="w-16 px-2 py-1.5 text-right bg-[#0f121a] border border-emerald-500/50 rounded-md font-bold text-emerald-200"
                     />
-                    <span className="font-bold text-emerald-700">%</span>
+                    <span className="font-bold text-emerald-300">%</span>
                   </div>
                 </div>
               </div>
@@ -235,14 +262,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* Sum Status */}
               <div className={`p-3 rounded-xl border flex items-center justify-between ${
                 isSumValid 
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
+                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200' 
+                  : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
               }`}>
                 <div className="flex items-center gap-2">
                   {isSumValid ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600" />
+                    <AlertCircle className="w-4 h-4 text-rose-400" />
                   )}
                   <span className="font-semibold">
                     {isSumValid ? 'Total porcentajes balanceado (100%)' : `Total actual: ${sumPct.toFixed(1)}% (Debe sumar 100%)`}
@@ -273,35 +300,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Appearance / Dark Mode */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              {/* Appearance / Dark Mode (Locked v1) */}
+              <div className="p-4 bg-slate-800/40 rounded-xl border border-slate-700 flex items-center justify-between gap-3">
                 <div>
-                  <label className="block font-bold text-slate-800 dark:text-slate-200 text-sm">
+                  <label className="block font-bold text-slate-200 text-sm">
                     Tema Visual de la Aplicación:
                   </label>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Cambia entre el Modo Oscuro (#F8801D) y el Modo Claro tradicional.
+                  <p className="text-[11px] text-slate-400">
+                    La interfaz opera exclusivamente en modo oscuro optimizado.
                   </p>
                 </div>
-                {onToggleTheme && (
-                  <button
-                    type="button"
-                    onClick={onToggleTheme}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-bold transition-all shadow-xs cursor-pointer bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600"
-                  >
-                    {theme === 'dark' ? (
-                      <>
-                        <Sun className="w-4 h-4 text-[#F8801D]" />
-                        <span>Modo Oscuro Activo</span>
-                      </>
-                    ) : (
-                      <>
-                        <Moon className="w-4 h-4 text-indigo-600" />
-                        <span>Modo Claro Activo</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-bold bg-slate-800 text-slate-200 border-slate-600 shrink-0">
+                  <Moon className="w-4 h-4 text-[#F8801D]" />
+                  <span>Solo tema oscuro (v1)</span>
+                </span>
               </div>
 
               {/* Acabado Visual: Luminous Gradients vs. Flat Classic */}

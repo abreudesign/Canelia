@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { CostDistributionConfig, Sale, SummaryTotals } from '../types';
 import { formatBs, formatPercent, formatUSD, getMonthName, MONTH_NAMES_ES, parseYearMonth } from '../utils/calculations';
+import { formatProducerLabel } from '../utils/storage';
 
 interface VisualDashboardProps {
   sales: Sale[];
@@ -37,6 +38,7 @@ interface VisualDashboardProps {
   config: CostDistributionConfig;
   currencyMode: 'Bs' | 'USD' | 'both';
   onSelectMonth: (month: number | 'all') => void;
+  producerName?: string;
 }
 
 const PIE_COLORS = ['#f59e0b', '#ec4899', '#a855f7', '#059669'];
@@ -50,6 +52,7 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
   config,
   currencyMode,
   onSelectMonth,
+  producerName = '',
 }) => {
   const isUSD = currencyMode === 'USD';
   const isBs = currencyMode === 'Bs';
@@ -120,7 +123,7 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
         color: '#f59e0b', // amber-500
       },
       {
-        name: 'Mano de Obra Mamá',
+        name: formatProducerLabel(producerName),
         value: isUSD ? Number((summary.totalVentasUSD * effMama).toFixed(2)) : summary.totalPagoMamaBs,
         valueBs: summary.totalPagoMamaBs,
         valueUSD: summary.totalVentasUSD * effMama,
@@ -229,19 +232,19 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
     <div className="space-y-6">
       
       {/* Top Banner with Period Context and Quick Insights */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-[#151821] rounded-2xl p-5 border border-[#292f42] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200">
+            <span className="p-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
               <Calendar className="w-4 h-4" />
             </span>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h1 className="text-base font-semibold text-white">
               {selectedMonth === 'all'
                 ? `Análisis Anual Consolidado (${selectedYear})`
                 : `Dashboard Financiero: ${getMonthName(selectedMonth)} ${selectedYear}`}
-            </h2>
+            </h1>
           </div>
-          <p className="text-xs text-slate-500 mt-1 font-normal">
+          <p className="text-xs text-slate-300 mt-1 font-normal">
             {sales.length} transacciones registradas • Ganancia limpia neta: {formatPercent(config.gananciaLimpia)} ({formatVal(summary.totalGananciaLimpiaBs, summary.totalVentasUSD * config.gananciaLimpia)})
           </p>
         </div>
@@ -289,25 +292,25 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
         {/* Trend Area Chart (2 Cols on LG) */}
-        <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-2 bg-[#151821] rounded-2xl p-5 border border-[#292f42] shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
             <div>
               <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-amber-600" />
-                <h3 className="text-sm font-semibold text-slate-900">
+                <TrendingUp className="w-4 h-4 text-amber-400" />
+                <h2 className="text-sm font-semibold text-white">
                   Evolución Mensual: Ventas vs Ganancia Neta ({isUSD ? '$ USD' : 'Bs.'})
-                </h3>
+                </h2>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 font-normal">
+              <p className="text-xs text-slate-300 mt-0.5 font-normal">
                 Crecimiento de ingresos y rentabilidad a lo largo del año {selectedYear}
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs">
-              <span className="flex items-center gap-1 text-slate-600">
-                <span className="w-3 h-1 bg-amber-500 rounded-full inline-block"></span> Ventas Totales
+              <span className="flex items-center gap-1 text-slate-200">
+                <span className="w-3 h-1 bg-amber-400 rounded-full inline-block"></span> Ventas Totales
               </span>
-              <span className="flex items-center gap-1 text-slate-600">
-                <span className="w-3 h-1 bg-emerald-600 rounded-full inline-block"></span> Ganancia Limpia
+              <span className="flex items-center gap-1 text-slate-200">
+                <span className="w-3 h-1 bg-emerald-400 rounded-full inline-block"></span> Ganancia Limpia
               </span>
             </div>
           </div>
@@ -325,10 +328,10 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
                     <stop offset="95%" stopColor="#059669" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#292f42" />
+                <XAxis dataKey="name" stroke="#cbd5e1" fontSize={12} tickLine={false} />
                 <YAxis 
-                  stroke="#94a3b8" 
+                  stroke="#cbd5e1" 
                   fontSize={12} 
                   tickLine={false} 
                   tickFormatter={(v) => isUSD ? `$${v.toFixed(0)}` : `${(v / 1000).toFixed(0)}k`} 
@@ -358,15 +361,15 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
         </div>
 
         {/* Cost Distribution Donut (1 Col on LG) */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
+        <div className="bg-[#151821] rounded-2xl p-5 border border-[#292f42] shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <PieIcon className="w-4 h-4 text-amber-600" />
-              <h3 className="text-sm font-bold text-slate-900">
+              <PieIcon className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-bold text-white">
                 Distribución de Costos y Ganancia
-              </h3>
+              </h2>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-300">
               Desglose porcentual del total recaudado ({isUSD ? '$ USD' : 'Bs.'})
             </p>
           </div>
@@ -393,21 +396,21 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
             
             {/* Center Label in Donut */}
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
-              <span className="text-xs text-slate-400 font-medium">Margen</span>
-              <span className="text-base font-bold text-emerald-700">{formatPercent(config.gananciaLimpia)}</span>
-              <span className="text-[10px] text-slate-400">Ganancia</span>
+              <span className="text-xs text-slate-300 font-medium">Margen</span>
+              <span className="text-base font-bold text-emerald-400">{formatPercent(config.gananciaLimpia)}</span>
+              <span className="text-[11px] text-slate-300">Ganancia</span>
             </div>
           </div>
 
           {/* Legend Items with amounts */}
-          <div className="space-y-1.5 pt-2 border-t border-slate-100 text-xs">
+          <div className="space-y-1.5 pt-2 border-t border-[#292f42] text-xs">
             {pieCostData.map((item) => (
-              <div key={item.name} className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-slate-600">
+              <div key={item.name} className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-slate-200">
                   <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-                  <span className="truncate max-w-[130px]">{item.name}</span>
+                  <span className="truncate max-w-[140px]">{item.name}</span>
                 </span>
-                <span className="font-semibold text-slate-800">
+                <span className="font-semibold text-white">
                   {formatPercent(item.percentage)} ({isUSD ? formatUSD(item.valueUSD) : isBs ? formatBs(item.valueBs) : `${formatBs(item.valueBs)} / ${formatUSD(item.valueUSD)}`})
                 </span>
               </div>
@@ -421,21 +424,21 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
         {/* Top Products Bar Chart */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+        <div className="bg-[#151821] rounded-2xl p-5 border border-[#292f42] shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-amber-600" />
-              <h3 className="text-sm font-semibold text-slate-900">
+              <BarChart3 className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-semibold text-white">
                 Rendimiento por Producto ({isUSD ? '$ USD' : 'Bs.'})
-              </h3>
+              </h2>
             </div>
-            <span className="text-xs font-medium text-slate-500 bg-slate-100 dark:bg-white/[0.06] dark:text-slate-300 px-2 py-0.5 rounded-md">
+            <span className="text-xs font-medium text-slate-200 bg-white/[0.06] px-2 py-0.5 rounded-md">
               {productPerformance.length} productos vendidos
             </span>
           </div>
 
           {productPerformance.length === 0 ? (
-            <div className="h-56 flex items-center justify-center text-slate-400 text-xs">
+            <div className="h-56 flex items-center justify-center text-slate-300 text-xs">
               No hay ventas registradas en este período.
             </div>
           ) : (
@@ -449,14 +452,14 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
                       <stop offset="100%" stopColor="#FFB366" stopOpacity={1} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#292f42" />
                   <XAxis 
                     type="number" 
-                    stroke="#94a3b8" 
+                    stroke="#cbd5e1" 
                     fontSize={11} 
                     tickFormatter={(v) => isUSD ? `$${v.toFixed(0)}` : `${(v / 1000).toFixed(0)}k`} 
                   />
-                  <YAxis type="category" dataKey="name" stroke="#64748b" fontSize={11} width={80} />
+                  <YAxis type="category" dataKey="name" stroke="#cbd5e1" fontSize={11} width={80} />
                   <Tooltip content={<CustomTooltip />} />
                   <Bar 
                     dataKey={isUSD ? "totalUSD" : "totalBs"} 
@@ -471,21 +474,21 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
           )}
 
           {/* Product Quick List */}
-          <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="mt-4 pt-3 border-t border-[#292f42] grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
             {productPerformance.map((p) => {
               const productMargin = p.totalBs > 0 ? (p.gananciaBs / p.totalBs) : 0;
               return (
-                <div key={p.name} className="p-2 bg-slate-50 rounded-lg border border-slate-100 flex flex-col justify-between">
+                <div key={p.name} className="p-2.5 bg-[#1c202c] rounded-lg border border-[#2d3448] flex flex-col justify-between">
                   <div>
                     <div className="flex items-center justify-between gap-1">
-                      <div className="font-semibold text-slate-800 truncate" title={p.name}>{p.name}</div>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 shrink-0">
+                      <div className="font-semibold text-white truncate" title={p.name}>{p.name}</div>
+                      <span className="text-[11px] font-bold text-emerald-200 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-500/40 shrink-0">
                         {formatPercent(productMargin)}
                       </span>
                     </div>
-                    <div className="text-slate-500 text-[11px]">{p.cantidad} unidades ({p.pedidos} pedidos)</div>
+                    <div className="text-slate-300 text-[11px] mt-0.5">{p.cantidad} unidades ({p.pedidos} pedidos)</div>
                   </div>
-                  <div className="font-bold text-amber-700 mt-1">
+                  <div className="font-bold text-amber-300 mt-1">
                     {isUSD ? formatUSD(p.totalUSD) : isBs ? formatBs(p.totalBs) : `${formatBs(p.totalBs)} (${formatUSD(p.totalUSD)})`}
                   </div>
                 </div>
@@ -495,21 +498,21 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
         </div>
 
         {/* Timeline of Sales in Selected Month */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+        <div className="bg-[#151821] rounded-2xl p-5 border border-[#292f42] shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-amber-600" />
-              <h3 className="text-sm font-semibold text-slate-900">
+              <Clock className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-semibold text-white">
                 Actividad Diaria de Ventas ({isUSD ? '$ USD' : 'Bs.'})
-              </h3>
+              </h2>
             </div>
-            <span className="text-xs font-medium text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/40">
+            <span className="text-xs font-medium text-emerald-200 bg-emerald-950/50 px-2 py-0.5 rounded-md border border-emerald-700/50">
               {summary.totalPedidos} transacciones
             </span>
           </div>
 
           {dailyTimelineData.length === 0 ? (
-            <div className="h-56 flex items-center justify-center text-slate-400 text-xs">
+            <div className="h-56 flex items-center justify-center text-slate-300 text-xs">
               No hay datos para mostrar en este rango.
             </div>
           ) : (
@@ -526,10 +529,10 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
                       <stop offset="100%" stopColor="#059669" stopOpacity={0.85} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="displayDate" stroke="#94a3b8" fontSize={11} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#292f42" />
+                  <XAxis dataKey="displayDate" stroke="#cbd5e1" fontSize={11} />
                   <YAxis 
-                    stroke="#94a3b8" 
+                    stroke="#cbd5e1" 
                     fontSize={11} 
                     tickFormatter={(v) => isUSD ? `$${v.toFixed(0)}` : `${(v / 1000).toFixed(0)}k`} 
                   />
@@ -554,15 +557,15 @@ export const VisualDashboard: React.FC<VisualDashboardProps> = ({
           )}
 
           {/* Quick Metrics Footer */}
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>Ticket Promedio: <strong className="text-slate-800">
+          <div className="mt-4 pt-3 border-t border-[#292f42] flex items-center justify-between text-xs text-slate-300">
+            <span>Ticket Promedio: <strong className="text-white">
               {isUSD 
                 ? formatUSD(summary.totalPedidos > 0 ? summary.totalVentasUSD / summary.totalPedidos : 0) 
                 : isBs 
                 ? formatBs(summary.promedioTicketBs) 
                 : `${formatBs(summary.promedioTicketBs)} (${formatUSD(summary.totalPedidos > 0 ? summary.totalVentasUSD / summary.totalPedidos : 0)})`}
             </strong></span>
-            <span>Envíos con Delivery: <strong className="text-slate-800">{summary.totalDeliveryCount}</strong></span>
+            <span>Envíos con Delivery: <strong className="text-white">{summary.totalDeliveryCount}</strong></span>
           </div>
         </div>
 

@@ -64,6 +64,7 @@ import {
   normalizeText
 } from '../utils/recipeCostEngine';
 import { SupplierManagerModal } from './SupplierManagerModal';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ExpensesViewProps {
   expenses: ExpenseItem[];
@@ -128,6 +129,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [isSupplierManagerOpen, setIsSupplierManagerOpen] = useState(false);
+
+  const deleteExpenseA11y = useModalAccessibility({
+    isOpen: Boolean(itemToDelete),
+    onClose: () => setItemToDelete(null),
+  });
+  const deleteSupplierA11y = useModalAccessibility({
+    isOpen: Boolean(supplierToDelete),
+    onClose: () => setSupplierToDelete(null),
+  });
 
   // Auto-clear toast
   useEffect(() => {
@@ -261,9 +271,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             <Package className="w-3.5 h-3.5" />
           </span>
           <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
+            <h1 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
               Control de Gastos, Insumos e Inversión
-            </h2>
+            </h1>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
               Compras de repostería ({monthLabel})
             </p>
@@ -618,19 +628,32 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {/* Delete Expense Confirmation Modal */}
       {itemToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Trash2 className="w-5 h-5" />
+          <div
+            {...deleteExpenseA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={deleteExpenseA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar este gasto / insumo?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Esta acción eliminará el registro permanentemente
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar este gasto / insumo?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Esta acción eliminará el registro permanentemente
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setItemToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="my-4 p-3.5 bg-slate-50 dark:bg-[#1c202c] rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs space-y-1.5 text-slate-600 dark:text-slate-300">
@@ -681,19 +704,32 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {/* Delete Supplier Confirmation Modal */}
       {supplierToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400 mb-3">
-              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
-                <Building2 className="w-5 h-5" />
+          <div
+            {...deleteSupplierA11y.dialogProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={deleteSupplierA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar este proveedor?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {supplierToDelete.nombre}
+                  </span>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  ¿Eliminar este proveedor?
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {supplierToDelete.nombre}
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => setSupplierToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 my-4 leading-relaxed">
@@ -1161,6 +1197,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   onNotifyRecipeUpdated,
 }) => {
   const isEditing = Boolean(initialExpense && initialExpense.id);
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   const [fecha, setFecha] = useState(initialExpense?.fecha || getCaracasTodayDate());
   const [tipo, setTipo] = useState<ExpenseType>(initialExpense?.tipo || 'reabastecimiento');
@@ -1479,13 +1516,14 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
       }}
     >
       <div
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden"
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden focus:outline-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-[#292f42] bg-white dark:bg-[#151821] shrink-0">
           <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            <h3 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
               {isEditing ? 'Editar Gasto / Insumo' : 'Registrar Nuevo Gasto o Insumo'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1495,6 +1533,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#252b3d] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -1945,7 +1984,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
               ) : (
                 <input
                   type="text"
-                  placeholder="Nombre del proveedor (ej: Distribuidora La Repostera)"
+                  placeholder="Nombre del proveedor (ej: Distribuidora Ejemplo)"
                   value={supplierCustomName}
                   onChange={(e) => setSupplierCustomName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] text-slate-900 dark:text-white rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:bg-white dark:focus:bg-[#0f121a] outline-none"
@@ -2099,15 +2138,15 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
   onClose,
   onConfirm,
 }) => {
-  if (!isOpen || !expense) return null;
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   // Extract all known ingredients from current recipes
   const knownIngredients = useMemo(() => getAllUniqueRecipeIngredients(recipes), [recipes]);
 
   // Auto-detect best match from expense name
   const detectedIngredient = useMemo(
-    () => detectRecipeIngredientForExpense(expense.nombre, knownIngredients),
-    [expense.nombre, knownIngredients]
+    () => detectRecipeIngredientForExpense(expense?.nombre || '', knownIngredients),
+    [expense?.nombre, knownIngredients]
   );
 
   const [selectedIngredient, setSelectedIngredient] = useState<string>(
@@ -2117,11 +2156,13 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
   const [isCustomMode, setIsCustomMode] = useState<boolean>(!detectedIngredient && knownIngredients.length === 0);
 
   // Unit cost calculation (always per 1 kg, 1 L, or 1 unit — never bulk total)
-  const totalUSD = expense.costoUSD > 0 ? expense.costoUSD : (expense.tasaDolar > 0 ? expense.costoBs / expense.tasaDolar : 0);
-  const qty = expense.cantidad > 0 ? expense.cantidad : 1;
+  const totalUSD = expense
+    ? (expense.costoUSD > 0 ? expense.costoUSD : (expense.tasaDolar > 0 ? expense.costoBs / expense.tasaDolar : 0))
+    : 0;
+  const qty = expense && expense.cantidad > 0 ? expense.cantidad : 1;
   const fallbackUnitUSD = totalUSD / qty;
 
-  const analysis = useMemo(() => analyzeExpenseUnitCost(expense), [expense]);
+  const analysis = useMemo(() => (expense ? analyzeExpenseUnitCost(expense) : null), [expense]);
   const unitRefUSD = analysis ? analysis.unitReferenceCostUSD : fallbackUnitUSD;
   const unitRefLabel = analysis ? analysis.unitReferenceLabel : 'unidad';
 
@@ -2141,6 +2182,8 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
     );
   }, [recipes, effectiveTarget]);
 
+  if (!isOpen || !expense) return null;
+
   const handleUpdate = () => {
     if (!effectiveTarget) return;
     onConfirm(effectiveTarget);
@@ -2148,7 +2191,10 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-[#292f42]">
           <div className="flex items-center gap-2.5">
@@ -2156,7 +2202,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
               <ChefHat className="w-5 h-5" />
             </span>
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              <h3 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
                 Actualizar en Recetario y Costos
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -2167,6 +2213,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#252b3d] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -2365,6 +2412,7 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
   onRequestDelete,
 }) => {
   const isEditing = Boolean(initialSupplier && initialSupplier.id);
+  const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   const [nombre, setNombre] = useState(initialSupplier?.nombre || '');
   const [telefono, setTelefono] = useState(initialSupplier?.telefono || '');
@@ -2398,10 +2446,13 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full my-auto shadow-2xl border border-slate-200 dark:border-[#292f42]">
+      <div
+        {...dialogProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
+      >
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-[#292f42] sticky top-0 bg-white dark:bg-[#151821] z-10">
           <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            <h3 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
               {isEditing ? 'Editar Proveedor' : 'Registrar Proveedor'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -2411,6 +2462,7 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-[#252b3d] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -2432,7 +2484,7 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
             <input
               type="text"
               required
-              placeholder="ej: Distribuidora La Repostera C.A."
+              placeholder="ej: Distribuidora Ejemplo C.A."
               value={nombre}
               onChange={(e) => {
                 setNombre(e.target.value);

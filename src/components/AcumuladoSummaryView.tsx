@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { CostDistributionConfig, ExpenseItem, Sale, SummaryTotals } from '../types';
 import { formatBs, formatUSD, MONTH_NAMES_ES, parseYearMonth } from '../utils/calculations';
+import { formatProducerLabel } from '../utils/storage';
 import {
   aggregateCashFlowMonths,
   calculateMonthCashFlow,
@@ -33,6 +34,7 @@ interface AcumuladoSummaryViewProps {
   onSelectMonth: (month: number) => void;
   onOpenSheetsSync: () => void;
   summary?: SummaryTotals;
+  producerName?: string;
 }
 
 type AuditScope = 'year' | 'quarter' | 'month';
@@ -46,7 +48,9 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
   currencyMode,
   onSelectMonth,
   onOpenSheetsSync,
+  producerName = '',
 }) => {
+  const producerLabel = formatProducerLabel(producerName);
   const isUSD = currencyMode === 'USD';
   const isBs = currencyMode === 'Bs';
 
@@ -125,7 +129,7 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
     return (
       <div className="leading-tight">
         <div>{formatUSD(usd)}</div>
-        <div className="text-[10px] font-normal opacity-75">{formatBs(bs)}</div>
+        <div className="text-xs font-medium text-slate-600 dark:text-slate-300">{formatBs(bs)}</div>
       </div>
     );
   };
@@ -141,9 +145,9 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
             <span className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40">
               <Layers className="w-4 h-4" />
             </span>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
               Auditoría de Caja y Flujo de Inversión
-            </h2>
+            </h1>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Ingresos reales por ventas vs. egresos registrados (insumos, operativos y equipamiento) en{' '}
@@ -333,8 +337,8 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
                   {displayAmt(auditSummary.balanceNetoBs, auditSummary.balanceNetoUSD)}
                 </div>
                 <p
-                  className={`text-[11px] mt-1 ${
-                    isPositiveNet ? 'text-emerald-200/80' : 'text-rose-200/80'
+                  className={`text-xs mt-1 ${
+                    isPositiveNet ? 'text-emerald-100' : 'text-rose-100'
                   }`}
                 >
                   Ingresos menos todas las salidas
@@ -349,10 +353,10 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
                   <Wallet className="w-4 h-4" />
                 </span>
                 <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${
+                  className={`text-xs font-bold px-2 py-0.5 rounded-lg ${
                     isPositiveNet
                       ? 'text-slate-950 bg-emerald-300'
-                      : 'text-white bg-rose-500/70'
+                      : 'text-white bg-rose-500/80'
                   }`}
                 >
                   {auditSummary.pctBalanceNetoSobreVentas}%
@@ -366,53 +370,53 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
         <div className="mt-5 bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5 relative z-10 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-black/25 rounded-xl p-3 border border-white/5">
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+              <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
                 <span>1. Compras de Insumos</span>
                 <ShoppingBag className="w-3.5 h-3.5 text-amber-400" />
               </div>
               <div className="text-base font-bold text-white mt-1">
                 {displayAmt(auditSummary.totalInsumosBs, auditSummary.totalInsumosUSD)}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
+              <div className="text-xs text-slate-300 mt-0.5">
                 {auditSummary.insumosCount} compras ({auditSummary.pctInsumosSobreVentas}% de ventas)
               </div>
             </div>
 
             <div className="bg-black/25 rounded-xl p-3 border border-white/5">
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+              <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
                 <span>2. Gastos Operativos</span>
                 <Flame className="w-3.5 h-3.5 text-purple-400" />
               </div>
               <div className="text-base font-bold text-white mt-1">
                 {displayAmt(auditSummary.totalOperativoBs, auditSummary.totalOperativoUSD)}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
+              <div className="text-xs text-slate-300 mt-0.5">
                 {auditSummary.operativoCount} registros ({auditSummary.pctOperativoSobreVentas}% de ventas)
               </div>
             </div>
 
             <div className="bg-black/25 rounded-xl p-3 border border-white/5">
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+              <div className="flex items-center justify-between text-xs text-slate-300 font-semibold">
                 <span>3. Flujo Operativo Neto</span>
                 <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
               </div>
               <div className="text-base font-bold text-sky-300 mt-1">
                 {displayAmt(auditSummary.flujoOperativoBs, auditSummary.flujoOperativoUSD)}
               </div>
-              <div className="text-[10px] text-slate-400 mt-0.5">
+              <div className="text-xs text-slate-300 mt-0.5">
                 Ventas menos insumos y operativos
               </div>
             </div>
 
             <div className="bg-black/25 rounded-xl p-3 border border-pink-500/20">
-              <div className="flex items-center justify-between text-[11px] text-pink-300 font-semibold">
-                <span>4. Asignación Mamá (Ref.)</span>
+              <div className="flex items-center justify-between text-xs text-pink-300 font-semibold">
+                <span>4. {producerLabel} (Ref.)</span>
                 <HandCoins className="w-3.5 h-3.5 text-pink-400" />
               </div>
               <div className="text-base font-bold text-pink-200 mt-1">
                 {displayAmt(auditSummary.totalPagoMamaBs, auditSummary.totalPagoMamaUSD)}
               </div>
-              <div className="text-[10px] text-pink-200/70 mt-0.5">
+              <div className="text-xs text-pink-200 mt-0.5">
                 Calculado sobre ventas del período
               </div>
             </div>
@@ -519,7 +523,7 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
                   Inversión (Moldes)
                 </th>
                 <th className="py-3 px-3 text-right font-medium text-pink-800 dark:text-pink-300 bg-pink-50/70 dark:bg-pink-950/20">
-                  Mamá ({Math.round(config.pagoMama * 100)}%)
+                  {producerLabel} ({Math.round(config.pagoMama * 100)}%)
                 </th>
                 <th className="py-3 px-4 text-right font-bold text-slate-900 dark:text-white bg-slate-200/70 dark:bg-slate-800/70">
                   Balance Neto
@@ -536,7 +540,7 @@ export const AcumuladoSummaryView: React.FC<AcumuladoSummaryViewProps> = ({
                   <tr
                     key={m.month}
                     className={`hover:bg-slate-50 dark:hover:bg-[#1e2332] transition-colors ${
-                      !hasData ? 'opacity-40' : ''
+                      !hasData ? 'text-slate-400' : ''
                     }`}
                   >
                     <td className="py-3 px-4 font-bold text-slate-900 dark:text-white whitespace-nowrap">

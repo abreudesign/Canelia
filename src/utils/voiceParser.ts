@@ -205,10 +205,10 @@ const IGNORED_NAME_WORDS = new Set([
 /**
  * Robustly extracts the customer name from conversational Spanish sentences.
  * Supports:
- *  - "Torta de vainilla Elisabeth, 25 dólares..." -> "Elisabeth"
- *  - "Una torta de piña para Carlos Mendoza..." -> "Carlos Mendoza"
- *  - "Para la señora Mariana Silva..." -> "Sra. Mariana Silva"
- *  - "Cliente Irais Valles..." -> "Irais Valles"
+ *  - "Torta de vainilla Cliente 1, 25 dólares..." -> "Cliente 1"
+ *  - "Una torta de piña para Cliente 2..." -> "Cliente 2"
+ *  - "Para la señora Cliente 3..." -> "Sra. Cliente 3"
+ *  - "Cliente Demo 1..." -> "Demo 1"
  */
 export function extractCustomerName(transcript: string): string {
   // Pattern 1: Explicit triggers with optional titles (Señora, Señor, Sra, Sr)
@@ -249,7 +249,7 @@ export function extractCustomerName(transcript: string): string {
     }
   }
 
-  // Pattern 2: Fallback scanning for proper names without prepositions (e.g. "Torta tres leches Mariana Silva 12.975 bolívares")
+  // Pattern 2: Fallback scanning for proper names without prepositions (e.g. "Torta tres leches Cliente 1 12.975 bolívares")
   const tokens = transcript.split(/\s+/);
   const candidateWords: string[] = [];
   for (const token of tokens) {
