@@ -50,7 +50,12 @@ import {
   saveUIStyleMode,
   loadProducerName,
   saveProducerName,
-  formatProducerLabel
+  formatProducerLabel,
+  getDeletedCatalogProductIds,
+  markCatalogProductAsDeleted,
+  unmarkCatalogProductAsDeleted,
+  getAutoSyncedRecipeToCatalogIds,
+  markRecipesAutoSyncedToCatalog
 } from './utils/storage';
 import { calculateSummaries, matchProductInCatalog, parseYearMonth, reconcileSaleWithCatalog } from './utils/calculations';
 import { fetchCurrentDolarVzlaRate } from './utils/dolarVzlaApi';
@@ -59,8 +64,10 @@ import { Header } from './components/Header';
 import { SummaryCards } from './components/SummaryCards';
 import { SalesTable } from './components/SalesTable';
 import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
+import { buildCatalogItemFromRecipe, findLinkedCatalogProduct, getSuggestedRecipePriceUSD } from './utils/recipeToCatalog';
 import { INITIAL_RECIPES, BATCH_20261126_EXPENSES, BATCH_20261126_RELINK_MAP } from './data/initialData';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
+import type { RecipeToCatalogEntry } from './components/RecipeToCatalogModal';
 import { MotionConfig } from 'motion/react';
 import {
   CardsGridSkeleton,
@@ -108,6 +115,7 @@ import {
   bulkUploadSalesToCloud,
   subscribeToCloudCatalog,
   bulkUploadCatalogToCloud,
+  deleteCatalogProductFromCloud,
   saveCostConfigToCloud,
   subscribeToCloudCostConfig,
   subscribeToCloudExpenses,
@@ -152,6 +160,8 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isCloudSyncOpen, setIsCloudSyncOpen] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'offline' | 'disconnected' | 'quota-exhausted'>('disconnected');
+  const [isCloudCatalogReady, setIsCloudCatalogReady] = useState(false);
+  const [isCloudRecipesReady, setIsCloudRecipesReady] = useState(false);
 
   // Navigation and Filter States
   const [activeTab, setActiveTab] = useState<ViewTab>('ventas');
@@ -342,12 +352,22 @@ export default function App() {
       }
     );
 
+    const cloudReadyFallbackTimer = setTimeout(() => {
+      setIsCloudCatalogReady(true);
+      setIsCloudRecipesReady(true);
+    }, 2000);
+
     // Subscribe to cloud catalog
     const unsubCatalog = subscribeToCloudCatalog((cloudCatalog) => {
       if (cloudCatalog && cloudCatalog.length > 0) {
-        setCatalog(cloudCatalog);
-        saveCatalog(cloudCatalog);
+        const deletedCatIds = getDeletedCatalogProductIds();
+        const activeCloudCatalog = cloudCatalog.filter((c) => !deletedCatIds.has(c.id));
+        if (activeCloudCatalog.length > 0) {
+          setCatalog(activeCloudCatalog);
+          saveCatalog(activeCloudCatalog);
+        }
       }
+      setIsCloudCatalogReady(true);
     });
 
     // Subscribe to cloud cost config
@@ -772,9 +792,11 @@ export default function App() {
       activeRecipes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setRecipes(activeRecipes);
       saveRecipesToStorage(activeRecipes);
+      setIsCloudRecipesReady(true);
     });
 
     return () => {
+      clearTimeout(cloudReadyFallbackTimer);
       unsubSales();
       unsubCatalog();
       unsubConfig();
@@ -1004,6 +1026,10 @@ export default function App() {
   const handleSaveRecipe = (recipe: Recipe) => {
     unmarkRecipeAsDeleted(recipe.id);
     const exists = recipes.some((r) => r.id === recipe.id);
+    if (!exists) {
+      // Newly created recipes stay unlinked until the user explicitly adds them to Catalog
+      markRecipesAutoSyncedToCatalog([recipe.id]);
+    }
     let updated: Recipe[];
     if (exists) {
       updated = recipes.map((r) => (r.id === recipe.id ? recipe : r));
@@ -1352,6 +1378,10 @@ export default function App() {
   };
 
   const handleSaveCatalog = (newCatalog: ProductCatalogItem[]) => {
+    const nextIds = new Set(newCatalog.map((c) => c.id));
+    const removedIds = catalog.filter((c) => !nextIds.has(c.id)).map((c) => c.id);
+
+    newCatalog.forEach((c) => unmarkCatalogProductAsDeleted(c.id));
     setCatalog(newCatalog);
     saveCatalog(newCatalog);
 
@@ -1359,6 +1389,17 @@ export default function App() {
     // (e.g. Torta Pequeña at 39.9%) are updated to the latest product specifications
     const reconciled = sales.map((s) => reconcileSaleWithCatalog(s, newCatalog, config));
     updateSales(reconciled);
+
+    removedIds.forEach((id) => {
+      markCatalogProductAsDeleted(id);
+      deleteCatalogProductFromCloud(id).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error deleting catalog item from cloud:', err);
+        }
+      });
+    });
 
     bulkUploadCatalogToCloud(newCatalog, currentUser?.uid).catch((err) => {
       if (isQuotaExhaustedError(err)) {
@@ -1375,6 +1416,105 @@ export default function App() {
       }
     });
   };
+
+  const handleAddRecipesToCatalog = (entries: RecipeToCatalogEntry[]) => {
+    if (!entries || entries.length === 0) return;
+
+    const nextCatalog = [...catalog];
+    const recipeLinks = new Map<string, string>();
+    const processedRecipeIds: string[] = [];
+
+    for (const { recipe, catalogItem } of entries) {
+      unmarkCatalogProductAsDeleted(catalogItem.id);
+      unmarkCatalogProductAsDeleted(recipe.id);
+      const existingIdx = nextCatalog.findIndex((c) => c.id === catalogItem.id);
+      if (existingIdx >= 0) {
+        nextCatalog[existingIdx] = catalogItem;
+      } else {
+        nextCatalog.push(catalogItem);
+      }
+      recipeLinks.set(recipe.id, catalogItem.id);
+      processedRecipeIds.push(recipe.id);
+    }
+
+    markRecipesAutoSyncedToCatalog(processedRecipeIds);
+    handleSaveCatalog(nextCatalog);
+
+    const updatedRecipes = recipes.map((rec) => {
+      const linkedCatalogId = recipeLinks.get(rec.id);
+      if (!linkedCatalogId || rec.catalogProductId === linkedCatalogId) {
+        return rec;
+      }
+      return {
+        ...rec,
+        catalogProductId: linkedCatalogId,
+        updatedAt: Date.now(),
+      };
+    });
+
+    const changedRecipes = updatedRecipes.filter((r, idx) => r !== recipes[idx]);
+    if (changedRecipes.length > 0) {
+      setRecipes(updatedRecipes);
+      saveRecipesToStorage(updatedRecipes);
+      bulkUploadRecipesToCloud(changedRecipes, currentUser?.uid).catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error syncing linked recipes to cloud:', err);
+        }
+      });
+    }
+  };
+
+  // One-time auto-adaptation of all existing recipes (Roles, Galletas, Börek, Zanahoria, etc.)
+  // into Catalog with fixed prices and escandallo margins without overwriting existing catalog prices
+  useEffect(() => {
+    if (!isCloudCatalogReady || !isCloudRecipesReady) return;
+    if (!recipes || recipes.length === 0) return;
+
+    const deletedCatalogIds = getDeletedCatalogProductIds();
+    const autoSyncedIds = getAutoSyncedRecipeToCatalogIds();
+    const entriesToAdd: RecipeToCatalogEntry[] = [];
+    const alreadyPresentIds: string[] = [];
+
+    for (const rec of recipes) {
+      const existing = findLinkedCatalogProduct(rec, catalog);
+      if (existing) {
+        if (!autoSyncedIds.has(rec.id)) {
+          alreadyPresentIds.push(rec.id);
+        }
+        continue;
+      }
+
+      if (autoSyncedIds.has(rec.id) || deletedCatalogIds.has(rec.id)) {
+        continue;
+      }
+
+      const suggestedPrice = getSuggestedRecipePriceUSD(rec);
+      if (suggestedPrice <= 0) continue;
+
+      const { catalogItem } = buildCatalogItemFromRecipe({
+        recipe: rec,
+        fallbackConfig: config,
+        fixedPriceUSD: suggestedPrice,
+      });
+
+      if (deletedCatalogIds.has(catalogItem.id)) {
+        continue;
+      }
+
+      entriesToAdd.push({ recipe: rec, catalogItem });
+    }
+
+    if (alreadyPresentIds.length > 0) {
+      markRecipesAutoSyncedToCatalog(alreadyPresentIds);
+    }
+
+    if (entriesToAdd.length > 0) {
+      markRecipesAutoSyncedToCatalog(entriesToAdd.map((e) => e.recipe.id));
+      handleAddRecipesToCatalog(entriesToAdd);
+    }
+  }, [isCloudCatalogReady, isCloudRecipesReady, recipes, catalog, config]);
 
   const handleImportSales = (importedSales: Sale[]) => {
     // Merge new sales avoiding duplicate IDs
@@ -1566,21 +1706,26 @@ export default function App() {
               recipes={recipes}
               catalog={catalog}
               expenses={expenses}
+              config={config}
               tasaCambio={defaultTasa || tasaDolarActual}
+              producerName={producerName}
               isLoading={cloudSyncStatus === 'syncing' && recipes.length === 0}
               onSaveRecipe={handleSaveRecipe}
               onDeleteRecipe={handleDeleteRecipe}
+              onAddRecipesToCatalog={handleAddRecipesToCatalog}
             />
           )}
 
           {activeTab === 'productos' && (
             <ProductsCatalogView
               catalog={catalog}
+              recipes={recipes}
               config={config}
               defaultTasa={defaultTasa}
               currencyMode={currencyMode}
               isLoading={cloudSyncStatus === 'syncing' && catalog.length === 0}
               onSaveCatalog={handleSaveCatalog}
+              onAddRecipesToCatalog={handleAddRecipesToCatalog}
               producerName={producerName}
             />
           )}

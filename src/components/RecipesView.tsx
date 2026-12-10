@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ExpenseItem, ProductCatalogItem, Recipe } from '../types';
+import { CostDistributionConfig, ExpenseItem, ProductCatalogItem, Recipe } from '../types';
 import { 
   ChefHat, 
   Plus, 
@@ -14,33 +14,44 @@ import {
   PieChart,
   DollarSign,
   Scale,
+  ShoppingBag,
+  Check,
   X
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { RecipeModal } from './RecipeModal';
 import { RecipeDetailModal } from './RecipeDetailModal';
+import { RecipeToCatalogEntry, RecipeToCatalogModal } from './RecipeToCatalogModal';
 import { ProductSymbolIcon } from './ProductSymbolIcon';
 import { CardsGridSkeleton } from './LoadingSkeletons';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
+import { DEFAULT_COST_CONFIG } from '../data/initialData';
+import { findLinkedCatalogProduct } from '../utils/recipeToCatalog';
 
 interface RecipesViewProps {
   recipes: Recipe[];
   catalog: ProductCatalogItem[];
   expenses: ExpenseItem[];
+  config?: CostDistributionConfig;
   tasaCambio: number;
+  producerName?: string;
   isLoading?: boolean;
   onSaveRecipe: (recipe: Recipe) => void;
   onDeleteRecipe: (id: string) => void;
+  onAddRecipesToCatalog?: (entries: RecipeToCatalogEntry[]) => void;
 }
 
 export const RecipesView: React.FC<RecipesViewProps> = ({
   recipes,
   catalog,
   expenses,
+  config = DEFAULT_COST_CONFIG,
   tasaCambio,
+  producerName = '',
   isLoading = false,
   onSaveRecipe,
   onDeleteRecipe,
+  onAddRecipesToCatalog,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'grande' | 'pequena' | 'porcion'>('all');
@@ -50,10 +61,16 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   const [recipeToEdit, setRecipeToEdit] = useState<Recipe | null>(null);
   const [selectedDetailRecipe, setSelectedDetailRecipe] = useState<Recipe | null>(null);
   const [recipeToDelete, setRecipeToDelete] = useState<Recipe | null>(null);
+  const [isCatalogExportOpen, setIsCatalogExportOpen] = useState(false);
+  const [focusedCatalogRecipe, setFocusedCatalogRecipe] = useState<Recipe | null>(null);
   const deleteModalA11y = useModalAccessibility({
     isOpen: Boolean(recipeToDelete),
     onClose: () => setRecipeToDelete(null),
   });
+
+  const pendingCatalogCount = useMemo(() => {
+    return recipes.filter((r) => !findLinkedCatalogProduct(r, catalog)).length;
+  }, [recipes, catalog]);
 
   // Filtered recipes
   const filteredRecipes = useMemo(() => {
@@ -116,6 +133,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       ...rec,
       id: `recipe-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       nombre: `${rec.nombre} (Copia)`,
+      catalogProductId: undefined,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -141,7 +159,26 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {onAddRecipesToCatalog && recipes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedCatalogRecipe(null);
+                setIsCatalogExportOpen(true);
+              }}
+              className="btn-ghost px-3.5 py-2 text-xs font-semibold rounded-xl flex items-center gap-2 border border-[#2d3448] hover:border-amber-500/60"
+              title="Adaptar recetas listas como productos con precio fijo en el Catálogo"
+            >
+              <ShoppingBag className="w-4 h-4 text-amber-400" />
+              <span>Pasar al Catálogo</span>
+              {pendingCatalogCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  {pendingCatalogCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleOpenCreate}
@@ -208,6 +245,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredRecipes.map((recipe) => {
+            const linkedCatalogProduct = findLinkedCatalogProduct(recipe, catalog);
             const margin = recipe.margenGananciaPorcentaje || 0;
             const marginBadgeClass = 
               margin >= 50
@@ -307,16 +345,50 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                   </div>
 
                   {/* Card Action Buttons */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDetailRecipe(recipe)}
-                      className="btn-ghost px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1"
-                      title="Ver Ficha Técnica imprimible"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-slate-400" />
-                      Ficha
-                    </button>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetailRecipe(recipe)}
+                        className="btn-ghost px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1"
+                        title="Ver Ficha Técnica imprimible"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-slate-400" />
+                        Ficha
+                      </button>
+
+                      {onAddRecipesToCatalog && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusedCatalogRecipe(recipe);
+                            setIsCatalogExportOpen(true);
+                          }}
+                          className={`px-2.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1 transition-colors cursor-pointer border ${
+                            linkedCatalogProduct
+                              ? 'bg-emerald-950/50 text-emerald-300 border-emerald-700/60 hover:bg-emerald-900/50'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                          }`}
+                          title={
+                            linkedCatalogProduct
+                              ? `En Catálogo a $${linkedCatalogProduct.precioSugeridoUSD.toFixed(2)} USD fijo (clic para revisar o actualizar)`
+                              : 'Añadir esta receta como producto con precio fijo en el Catálogo'
+                          }
+                        >
+                          {linkedCatalogProduct ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Catálogo (${linkedCatalogProduct.precioSugeridoUSD.toFixed(0)})</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              <span>Al Catálogo</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -518,6 +590,24 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
             </div>
           </motion.div>
         </div>
+      )}
+
+      {/* Recipe to Catalog Modal */}
+      {onAddRecipesToCatalog && (
+        <RecipeToCatalogModal
+          isOpen={isCatalogExportOpen}
+          onClose={() => {
+            setIsCatalogExportOpen(false);
+            setFocusedCatalogRecipe(null);
+          }}
+          recipes={recipes}
+          catalog={catalog}
+          config={config}
+          defaultTasa={tasaCambio}
+          producerName={producerName}
+          focusedRecipe={focusedCatalogRecipe}
+          onAddEntriesToCatalog={onAddRecipesToCatalog}
+        />
       )}
 
     </div>

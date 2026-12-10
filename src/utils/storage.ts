@@ -520,6 +520,11 @@ const RECIPE_SEED_FLAGS = [
   { id: 'rec-roles-canela-16', key: 'canelia_roles_canela_seeded_v1' },
   { id: 'rec-galletas-craqueladas-22', key: 'canelia_galletas_craqueladas_seeded_v1' },
   { id: 'rec-borek-empanada-turca', key: 'canelia_borek_seeded_v1' },
+  { id: 'rec-torta-fria-fresa', key: 'canelia_torta_fria_fresa_seeded_v1' },
+  { id: 'prep-crema-pastelera-fresas', key: 'canelia_prep_crema_pastelera_seeded_v1' },
+  { id: 'prep-nevado', key: 'canelia_prep_nevado_seeded_v1' },
+  { id: 'prep-almibar', key: 'canelia_prep_almibar_seeded_v1' },
+  { id: 'prep-bizcocho', key: 'canelia_prep_bizcocho_seeded_v1' },
 ];
 
 export function loadRecipesFromStorage(): Recipe[] {
@@ -741,6 +746,70 @@ export function unmarkRecipeAsDeleted(id: string): void {
     }
   } catch (e) {
     console.error('Error unmarking recipe as deleted:', e);
+  }
+}
+
+const DELETED_CATALOG_KEY = 'canelia_deleted_catalog_v1';
+const AUTO_SYNCED_RECIPE_CATALOG_KEY = 'canelia_auto_catalog_synced_ids_v1';
+
+export function getDeletedCatalogProductIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_CATALOG_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markCatalogProductAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedCatalogProductIds();
+    set.add(id);
+    localStorage.setItem(DELETED_CATALOG_KEY, JSON.stringify(Array.from(set)));
+  } catch (e) {
+    console.error('Error marking catalog product as deleted:', e);
+  }
+}
+
+export function unmarkCatalogProductAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedCatalogProductIds();
+    if (set.has(id)) {
+      set.delete(id);
+      localStorage.setItem(DELETED_CATALOG_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {
+    console.error('Error unmarking catalog product as deleted:', e);
+  }
+}
+
+export function getAutoSyncedRecipeToCatalogIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(AUTO_SYNCED_RECIPE_CATALOG_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markRecipesAutoSyncedToCatalog(ids: string[]): void {
+  try {
+    if (!ids || ids.length === 0) return;
+    const set = getAutoSyncedRecipeToCatalogIds();
+    let changed = false;
+    for (const id of ids) {
+      if (id && !set.has(id)) {
+        set.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(AUTO_SYNCED_RECIPE_CATALOG_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {
+    console.error('Error saving auto-synced recipe catalog IDs:', e);
   }
 }
 

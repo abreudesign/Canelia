@@ -11,23 +11,29 @@ import {
   AlertCircle,
   CheckCircle2,
   Tag,
+  ChefHat,
 } from 'lucide-react';
-import { CostDistributionConfig, ProductCatalogItem } from '../types';
+import { CostDistributionConfig, ProductCatalogItem, Recipe } from '../types';
 import { DEFAULT_CATALOG } from '../data/initialData';
 import { formatBs, formatUSD } from '../utils/calculations';
-import { formatProducerLabel } from '../utils/storage';
+import { formatProducerLabel, markCatalogProductAsDeleted } from '../utils/storage';
 import { motion } from 'motion/react';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
+import { ProductSymbolIcon } from './ProductSymbolIcon';
 import { CatalogSkeleton } from './LoadingSkeletons';
+import { RecipeToCatalogEntry, RecipeToCatalogModal } from './RecipeToCatalogModal';
+import { findLinkedCatalogProduct, findLinkedRecipeForCatalogItem } from '../utils/recipeToCatalog';
 
 interface ProductsCatalogViewProps {
   catalog: ProductCatalogItem[];
+  recipes?: Recipe[];
   config: CostDistributionConfig;
   defaultTasa: number;
   currencyMode: 'Bs' | 'USD' | 'both';
   isLoading?: boolean;
   onSaveCatalog: (catalog: ProductCatalogItem[]) => void;
+  onAddRecipesToCatalog?: (entries: RecipeToCatalogEntry[]) => void;
   producerName?: string;
 }
 
@@ -35,11 +41,13 @@ type TypeFilter = 'all' | 'grande' | 'pequena' | 'porcion';
 
 export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   catalog,
+  recipes = [],
   config,
   defaultTasa,
   currencyMode,
   isLoading = false,
   onSaveCatalog,
+  onAddRecipesToCatalog,
   producerName = '',
 }) => {
   const producerLabel = formatProducerLabel(producerName);
@@ -72,9 +80,14 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   const [editProdGananciaPct, setEditProdGananciaPct] = useState((config.gananciaLimpia * 100).toFixed(1));
   const [editProdError, setEditProdError] = useState<string | null>(null);
 
-  // Confirmation modals (no native window.confirm)
+  // Confirmation & Recipe Import modals (no native window.confirm)
   const [productToDelete, setProductToDelete] = useState<ProductCatalogItem | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isRecipeImportOpen, setIsRecipeImportOpen] = useState(false);
+
+  const pendingRecipesCount = useMemo(() => {
+    return recipes.filter((r) => !findLinkedCatalogProduct(r, catalog)).length;
+  }, [recipes, catalog]);
 
   const deleteA11y = useModalAccessibility({
     isOpen: Boolean(productToDelete),
@@ -259,6 +272,11 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
 
   const handleConfirmDelete = () => {
     if (!productToDelete) return;
+    const linkedRecipe = findLinkedRecipeForCatalogItem(productToDelete, recipes);
+    markCatalogProductAsDeleted(productToDelete.id);
+    if (linkedRecipe) {
+      markCatalogProductAsDeleted(linkedRecipe.id);
+    }
     const updated = catalog.filter((i) => i.id !== productToDelete.id);
     onSaveCatalog(updated);
     if (editingProdId === productToDelete.id) {
@@ -301,6 +319,23 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onAddRecipesToCatalog && recipes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsRecipeImportOpen(true)}
+              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-[#2d3448] hover:border-amber-500/60"
+              title="Adaptar recetas del Recetario con precio fijo y márgenes al Catálogo"
+            >
+              <ChefHat className="w-3.5 h-3.5 text-amber-400" />
+              <span>Importar de Recetario</span>
+              {pendingRecipesCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  {pendingRecipesCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsResetModalOpen(true)}
@@ -1037,6 +1072,8 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
               );
             }
 
+            const linkedRecipe = findLinkedRecipeForCatalogItem(item, recipes);
+
             return (
               <div
                 key={item.id}
@@ -1044,33 +1081,53 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                      isGrande
-                        ? 'bg-orange-100 text-orange-900 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-700'
-                        : isPequena
-                        ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700'
-                        : isPorcion
-                        ? 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-950/80 dark:text-pink-200 dark:border-pink-800'
-                        : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#1c202c] dark:text-slate-200 dark:border-[#292f42]'
-                    }`}>
-                      <CakeSizeIcon tipo={tipo} size="md" />
-                    </div>
+                    {item.icono || linkedRecipe ? (
+                      <ProductSymbolIcon
+                        name={item.nombre}
+                        symbol={item.icono || linkedRecipe?.icono}
+                        recipeId={linkedRecipe?.id}
+                        size="md"
+                      />
+                    ) : (
+                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                        isGrande
+                          ? 'bg-orange-100 text-orange-900 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-700'
+                          : isPequena
+                          ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700'
+                          : isPorcion
+                          ? 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-950/80 dark:text-pink-200 dark:border-pink-800'
+                          : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#1c202c] dark:text-slate-200 dark:border-[#292f42]'
+                      }`}>
+                        <CakeSizeIcon tipo={tipo} size="md" />
+                      </div>
+                    )}
 
                     <div className="min-w-0">
                       <h3 className="font-bold text-slate-900 dark:text-white text-sm leading-snug break-words">
                         {item.nombre}
                       </h3>
-                      <span className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                        isGrande
-                          ? 'bg-orange-50 text-orange-900 border-orange-200 dark:bg-orange-950/60 dark:text-orange-200 dark:border-orange-800'
-                          : isPequena
-                          ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800'
-                          : isPorcion
-                          ? 'bg-pink-50 text-pink-800 border-pink-200 dark:bg-pink-950/60 dark:text-pink-200 dark:border-pink-800'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-[#1c202c] dark:text-slate-300 dark:border-[#292f42]'
-                      }`}>
-                        {isGrande ? 'Torta Grande' : isPequena ? 'Torta Pequeña' : isPorcion ? 'Porción' : 'General'}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                          isGrande
+                            ? 'bg-orange-50 text-orange-900 border-orange-200 dark:bg-orange-950/60 dark:text-orange-200 dark:border-orange-800'
+                            : isPequena
+                            ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800'
+                            : isPorcion
+                            ? 'bg-pink-50 text-pink-800 border-pink-200 dark:bg-pink-950/60 dark:text-pink-200 dark:border-pink-800'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-[#1c202c] dark:text-slate-300 dark:border-[#292f42]'
+                        }`}>
+                          {isGrande ? 'Torta Grande' : isPequena ? 'Torta Pequeña' : isPorcion ? 'Porción' : 'General'}
+                        </span>
+                        {linkedRecipe && (
+                          <span
+                            title={`Adaptado desde receta: ${linkedRecipe.nombre}`}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-950/60 text-amber-300 border border-amber-800/60"
+                          >
+                            <ChefHat className="w-3 h-3" />
+                            Recetario
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1103,7 +1160,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                 <div className="pt-3 border-t border-slate-100 dark:border-[#242938] flex items-center justify-between gap-2">
                   {item.personalizarCostos && item.costos ? (
                     <span className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800">
-                      ⚙️ {(item.costos.gananciaLimpia * 100).toFixed(0)}% gan. • {(item.costos.reabastecimiento * 100).toFixed(0)}% ins.
+                      {(item.costos.gananciaLimpia * 100).toFixed(1)}% gan. • {(item.costos.reabastecimiento * 100).toFixed(1)}% ins. • {(item.costos.pagoMama * 100).toFixed(1)}% M.O. • {(item.costos.luzGas * 100).toFixed(1)}% gas
                     </span>
                   ) : (
                     <span className="text-[10px] font-medium px-2 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 dark:bg-[#1c202c] dark:text-slate-400 dark:border-[#292f42]">
@@ -1247,6 +1304,19 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
             </div>
           </motion.div>
         </div>
+      )}
+      {/* Import from Recipes Modal */}
+      {onAddRecipesToCatalog && (
+        <RecipeToCatalogModal
+          isOpen={isRecipeImportOpen}
+          onClose={() => setIsRecipeImportOpen(false)}
+          recipes={recipes}
+          catalog={catalog}
+          config={config}
+          defaultTasa={defaultTasa}
+          producerName={producerName}
+          onAddEntriesToCatalog={onAddRecipesToCatalog}
+        />
       )}
     </div>
   );

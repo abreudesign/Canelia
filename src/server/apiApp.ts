@@ -23,6 +23,18 @@ const getAI = () => {
   });
 };
 
+const getTranscribeAI = () => {
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY || '',
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+};
+
 const VENEZUELAN_TRANSCRIBE_PROMPT = `Transcribe este audio con máxima exactitud en español venezolano.
 El audio es una nota de voz de un pedido para una pastelería y repostería artesanal llamada Canelia.
 El usuario dicta pedidos indicando el producto (por ejemplo: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo), el cliente (por ejemplo: Cliente 1, Cliente 2, Cliente 3) y el monto, casi siempre en Bolívares (Bs.) o miles de bolívares (por ejemplo: "21.625 bolívares", "21625 bolívares", "10.380 Bs", "10380", "12.975 bolívares", "15.570 Bs", "25 mil bolívares", "veinticinco mil bolívares", "veintiún mil seiscientos veinticinco bolívares") o en dólares.
@@ -194,7 +206,7 @@ export function mountApiRoutes(app: Express): void {
 
       let transcript = '';
       try {
-        const ai = getAI();
+        const ai = getTranscribeAI();
         const response = await ai.models.generateContent({
           model: 'gemini-3.5-transcribe',
           contents: {
@@ -217,27 +229,30 @@ export function mountApiRoutes(app: Express): void {
       }
 
       if (!transcript) {
-        try {
-          const ai = getAI();
-          const fallbackRes = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: safeMimeType,
-                    data: base64Audio,
+        for (const fallbackModel of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
+          try {
+            const ai = getAI();
+            const fallbackRes = await ai.models.generateContent({
+              model: fallbackModel,
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: safeMimeType,
+                      data: base64Audio,
+                    },
                   },
-                },
-                {
-                  text: VENEZUELAN_TRANSCRIBE_PROMPT,
-                },
-              ],
-            },
-          });
-          transcript = extractTranscript(fallbackRes);
-        } catch (fallbackErr: any) {
-          console.error('Fallback transcribe failed:', fallbackErr);
+                  {
+                    text: VENEZUELAN_TRANSCRIBE_PROMPT,
+                  },
+                ],
+              },
+            });
+            transcript = extractTranscript(fallbackRes);
+            if (transcript) break;
+          } catch (fallbackErr: any) {
+            console.error(`Fallback transcribe (${fallbackModel}) failed:`, fallbackErr?.message);
+          }
         }
       }
 

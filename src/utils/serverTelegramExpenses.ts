@@ -543,9 +543,9 @@ Reglas estrictas:
 
   let response: any;
   let lastErr: any;
-  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
   for (let i = 0; i < modelsToTry.length; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 500 * i));
+    if (i > 0) await new Promise((r) => setTimeout(r, 400 * i));
     try {
       response = await ai.models.generateContent({
         model: modelsToTry[i],
@@ -560,9 +560,12 @@ Reglas estrictas:
         msg.includes('503') ||
         msg.includes('429') ||
         msg.includes('500') ||
+        msg.includes('404') ||
+        msg.includes('not found') ||
         msg.includes('unavailable') ||
         msg.includes('high demand') ||
-        msg.includes('overloaded');
+        msg.includes('overloaded') ||
+        msg.includes('timeout');
       if (!transient) throw err;
     }
   }

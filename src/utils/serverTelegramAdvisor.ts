@@ -427,9 +427,9 @@ Pregunta actual de la usuaria en Telegram:
 
   const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
     { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 0 },
-    { model: 'gemini-3.1-flash-lite', useThinking: false, delayMs: 500 },
-    { model: 'gemini-4-hydrogen', useThinking: false, delayMs: 1200 },
-    { model: 'gemini-3.1-flash-lite', useThinking: false, delayMs: 2200 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, delayMs: 300 },
+    { model: 'gemini-4-hydrogen', useThinking: false, delayMs: 900 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, delayMs: 1600 },
   ];
 
   for (const attempt of attempts) {

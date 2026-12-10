@@ -167,6 +167,18 @@ const getAI = () => {
   });
 };
 
+const getTranscribeAI = () => {
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY || '',
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+};
+
 function extractTranscript(resp: any): string {
   const partsText: string[] = [];
   const candidates = resp?.candidates || [];
@@ -224,7 +236,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
   let lastTranscriptionErr: any = null;
 
   try {
-    const ai = getAI();
+    const ai = getTranscribeAI();
     const response = await ai.models.generateContent({
       model: 'gemini-3.5-transcribe',
       contents: {
@@ -248,12 +260,17 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
   }
 
   if (!transcript) {
-    for (const fallbackModel of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
-      await new Promise((r) => setTimeout(r, 350));
+    const fallbackAttempts: Array<{ model: string; delayMs: number }> = [
+      { model: 'gemini-3.5-flash-lite', delayMs: 200 },
+      { model: 'gemini-4-hydrogen', delayMs: 600 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 1200 },
+    ];
+    for (const attempt of fallbackAttempts) {
+      await new Promise((r) => setTimeout(r, attempt.delayMs));
       try {
         const ai = getAI();
         const fallbackRes = await ai.models.generateContent({
-          model: fallbackModel,
+          model: attempt.model,
           contents: {
             parts: [
               {
@@ -275,7 +292,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
         }
       } catch (fallbackErr: any) {
         lastTranscriptionErr = fallbackErr;
-        console.error(`[Telegram Voice] Fallback (${fallbackModel}) failed:`, fallbackErr?.message);
+        console.error(`[Telegram Voice] Fallback (${attempt.model}) failed:`, fallbackErr?.message);
       }
     }
   }

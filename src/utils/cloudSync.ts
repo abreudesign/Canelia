@@ -243,6 +243,20 @@ export async function bulkUploadCatalogToCloud(catalog: ProductCatalogItem[], us
   }
 }
 
+export async function deleteCatalogProductFromCloud(productId: string): Promise<void> {
+  if (!productId || _cloudQuotaExhausted) return;
+  try {
+    const ref = doc(db, PRODUCTS_COLLECTION, productId);
+    await deleteDoc(ref);
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
 /**
  * Save cost configuration
  */
