@@ -61,6 +61,13 @@ import { SalesTable } from './components/SalesTable';
 import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
 import { INITIAL_RECIPES, BATCH_20261126_EXPENSES, BATCH_20261126_RELINK_MAP } from './data/initialData';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
+import { MotionConfig } from 'motion/react';
+import {
+  CardsGridSkeleton,
+  CatalogSkeleton,
+  ExpensesSkeleton,
+  PageSectionSkeleton,
+} from './components/LoadingSkeletons';
 
 const ResumenView = lazy(() => import('./components/ResumenView').then((m) => ({ default: m.ResumenView })));
 const ExpensesView = lazy(() => import('./components/ExpensesView').then((m) => ({ default: m.ExpensesView })));
@@ -1388,6 +1395,7 @@ export default function App() {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen min-h-dvh w-full overflow-x-clip bg-slate-50 dark:bg-[#040508] text-slate-800 dark:text-slate-100 flex transition-colors selection:bg-amber-500 selection:text-slate-950">
       
       {/* Left Expandable/Collapsible Sidebar */}
@@ -1492,15 +1500,21 @@ export default function App() {
             tasaEuroActual={defaultTasa}
             catalog={catalog}
             producerName={producerName}
+            isLoading={cloudSyncStatus === 'syncing' && sales.length === 0}
           />
         )}
 
         <Suspense
           fallback={
-            <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
-              <div className="w-7 h-7 rounded-full border-2 border-amber-500/30 border-t-amber-500 animate-spin" />
-              <span className="text-xs font-medium">Cargando sección...</span>
-            </div>
+            activeTab === 'gastos' ? (
+              <ExpensesSkeleton />
+            ) : activeTab === 'productos' ? (
+              <CatalogSkeleton />
+            ) : activeTab === 'recetas' ? (
+              <CardsGridSkeleton />
+            ) : (
+              <PageSectionSkeleton />
+            )
           }
         >
           {activeTab === 'resumen' && (
@@ -1536,6 +1550,7 @@ export default function App() {
               currencyMode={currencyMode}
               tasaDolarActual={tasaDolarActual}
               summary={currentSummary}
+              isLoading={cloudSyncStatus === 'syncing' && expenses.length === 0}
               onSaveExpense={handleSaveExpense}
               onDeleteExpense={handleDeleteExpense}
               onSaveSupplier={handleSaveSupplier}
@@ -1552,6 +1567,7 @@ export default function App() {
               catalog={catalog}
               expenses={expenses}
               tasaCambio={defaultTasa || tasaDolarActual}
+              isLoading={cloudSyncStatus === 'syncing' && recipes.length === 0}
               onSaveRecipe={handleSaveRecipe}
               onDeleteRecipe={handleDeleteRecipe}
             />
@@ -1563,6 +1579,7 @@ export default function App() {
               config={config}
               defaultTasa={defaultTasa}
               currencyMode={currencyMode}
+              isLoading={cloudSyncStatus === 'syncing' && catalog.length === 0}
               onSaveCatalog={handleSaveCatalog}
               producerName={producerName}
             />
@@ -1571,8 +1588,8 @@ export default function App() {
 
       </main>
 
-      {/* Footer (with bottom clearance for Voice FAB) */}
-      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] pt-4 pb-24 sm:pb-20 text-center text-xs text-slate-500 dark:text-slate-400">
+      {/* Footer */}
+      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] py-4 text-center text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-[1720px] w-full mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
             Gestor de Ventas & Finanzas • Sincronización continua y cálculo automático de costos
@@ -1735,13 +1752,15 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Voice-to-Order Floating Action Button (Mobile & Desktop) */}
+      {/* Voice-to-Order Modal HUD (triggered from sidebar without floating over footer) */}
       <VoiceOrderButton
         catalog={catalog}
         defaultTasa={defaultTasa}
         onOrderParsed={handleVoiceOrderParsed}
+        hideFab
       />
 
     </div>
+    </MotionConfig>
   );
 }

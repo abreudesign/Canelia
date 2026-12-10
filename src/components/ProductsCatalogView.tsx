@@ -16,14 +16,17 @@ import { CostDistributionConfig, ProductCatalogItem } from '../types';
 import { DEFAULT_CATALOG } from '../data/initialData';
 import { formatBs, formatUSD } from '../utils/calculations';
 import { formatProducerLabel } from '../utils/storage';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
+import { CatalogSkeleton } from './LoadingSkeletons';
 
 interface ProductsCatalogViewProps {
   catalog: ProductCatalogItem[];
   config: CostDistributionConfig;
   defaultTasa: number;
   currencyMode: 'Bs' | 'USD' | 'both';
+  isLoading?: boolean;
   onSaveCatalog: (catalog: ProductCatalogItem[]) => void;
   producerName?: string;
 }
@@ -35,6 +38,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   config,
   defaultTasa,
   currencyMode,
+  isLoading = false,
   onSaveCatalog,
   producerName = '',
 }) => {
@@ -269,6 +273,10 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
     setIsResetModalOpen(false);
   };
 
+  if (isLoading) {
+    return <CatalogSkeleton />;
+  }
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -296,7 +304,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
           <button
             type="button"
             onClick={() => setIsResetModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1c202c] hover:bg-slate-200 dark:hover:bg-[#252b3d] border border-slate-200 dark:border-[#292f42] rounded-xl transition-colors cursor-pointer"
+            className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl"
             title="Restablecer catálogo inicial predeterminado"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -306,7 +314,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
           <button
             type="button"
             onClick={() => (isCreating ? setIsCreating(false) : openCreateForm())}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-950 bg-[#F8801D] hover:bg-[#ffa04d] rounded-xl shadow-md shadow-orange-500/20 transition-all cursor-pointer active:scale-95"
+            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-xl"
           >
             {isCreating ? (
               <>
@@ -1032,7 +1040,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
             return (
               <div
                 key={item.id}
-                className="bg-white dark:bg-[#151821] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-[#292f42] shadow-xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                className="card-interactive bg-white dark:bg-[#151821] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-[#292f42] shadow-xs flex flex-col justify-between gap-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
@@ -1131,9 +1139,10 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
       {/* Delete Product Confirmation Modal */}
       {productToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -1170,29 +1179,30 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
               <button
                 type="button"
                 onClick={() => setProductToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Eliminar Producto
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Reset Catalog Confirmation Modal */}
       {isResetModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...resetA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-amber-600 dark:text-amber-400 mb-3">
               <div className="flex items-center gap-3">
@@ -1222,20 +1232,20 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsResetModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmResetCatalog}
-                className="px-4 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-primary px-4 py-2 text-xs rounded-xl flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Restablecer Catálogo
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>

@@ -12,7 +12,8 @@ import {
 import { CostDistributionConfig } from '../types';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
 import { UIStyleMode, formatProducerLabel } from '../utils/storage';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -98,9 +99,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs overscroll-contain">
-      <div
+      <motion.div
         {...dialogProps}
-        className="bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-[#292f42] overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-none"
+        {...modalPanelMotionProps}
+        className="bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-[#292f42] overflow-hidden outline-none"
       >
         
         {/* Header */}
@@ -357,7 +359,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="submit"
               form="settings-modal-form"
               disabled={!isSumValid}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-950 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition-all cursor-pointer"
+              className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Save className="w-4 h-4" />
               Guardar Configuración
@@ -365,7 +367,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-      </div>
+      </motion.div>
     </div>
   );
 };

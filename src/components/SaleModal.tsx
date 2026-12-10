@@ -36,7 +36,8 @@ import {
   getCaracasTodayDate
 } from '../utils/calculations';
 import { fetchDolarVzlaRateForDate } from '../utils/dolarVzlaApi';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { CakeSizeIcon } from './CakeSizeIcon';
 import { ReceiptModal } from './ReceiptModal';
 
@@ -753,8 +754,9 @@ export const SaleModal: React.FC<SaleModalProps> = ({
         e.stopPropagation();
       }}
     >
-      <div
+      <motion.div
         {...dialogProps}
+        {...modalPanelMotionProps}
         className="bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-800 overflow-hidden focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
@@ -1690,7 +1692,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             tasaRefFallback={tasaCambio || defaultTasa}
           />
         )}
-      </div>
+      </motion.div>
     </div>
   );
 

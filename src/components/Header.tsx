@@ -163,10 +163,10 @@ export const Header: React.FC<HeaderProps> = ({
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold bg-emerald-950/70 text-emerald-200 border-emerald-500/40 whitespace-nowrap"
-                  title="Tasa oficial Dólar BCV"
+                  title="Tasa oficial BCV"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span className="font-bold">BCV ${tasaDolarActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="font-bold">BCV {tasaDolarActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </a>
               )}
             </div>
@@ -175,17 +175,17 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Quick Actions */}
           <div className="flex items-center flex-wrap gap-1.5 sm:gap-2 min-w-0">
             
-            {/* Live Dólar Rate Badge (Desktop) */}
+            {/* Live BCV Rate Badge (Desktop) */}
             {tasaDolarActual && tasaDolarActual > 0 && (
               <a
                 href="https://www.dolarvzla.com"
                 target="_blank"
                 rel="noreferrer"
                 className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-200 border-emerald-500/40 whitespace-nowrap"
-                title="Tasa oficial Dólar BCV obtenida de dolarvzla.com para compras de insumos"
+                title="Tasa oficial BCV obtenida de dolarvzla.com"
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="text-[11px] font-medium text-emerald-400">Dólar BCV:</span>
+                <span className="text-[11px] font-semibold text-emerald-400">BCV</span>
                 <span className="font-extrabold text-emerald-200">
                   {tasaDolarActual.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
                 </span>
@@ -199,49 +199,49 @@ export const Header: React.FC<HeaderProps> = ({
                 target="_blank"
                 rel="noreferrer"
                 className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-xs bg-[#242730] hover:bg-[#2e323e] text-[#F3E9DD] border-[#F3E9DD]/20 whitespace-nowrap"
-                title="Tasa oficial Euro BCV obtenida de dolarvzla.com"
+                title="Tasa oficial Euro (€) obtenida de dolarvzla.com"
               >
                 <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                <span className="text-[11px] font-medium text-slate-400">Euro BCV:</span>
+                <span className="text-xs font-bold text-slate-300">€</span>
                 <span className="font-extrabold">{defaultTasa.toLocaleString('es-VE')} Bs.</span>
               </a>
             )}
 
-            {/* Currency selector toggle */}
-            <div className="inline-flex p-0.5 rounded-xl border text-xs font-medium bg-[#121316] border-[#F3E9DD]/15 shrink-0">
+            {/* Currency selector toggle (Compact) */}
+            <div className="inline-flex items-center p-0.5 rounded-lg border text-[11px] font-medium bg-[#121316] border-[#F3E9DD]/15 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('Bs')}
-                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'Bs'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
-                title="Mostrar valores en Bolívares (Bs.)"
+                title="Mostrar valores en Bolívares (Bs)"
               >
-                Bs.
+                Bs
               </button>
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('USD')}
-                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'USD'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
-                title="Mostrar valores en Dólares ($)"
+                title="Mostrar valores en Dólares (USD)"
               >
-                $ USD
+                USD
               </button>
               <button
                 type="button"
                 onClick={() => onChangeCurrencyMode('both')}
-                className={`min-h-[44px] px-2.5 sm:px-3 py-2.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[32px] px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   currencyMode === 'both'
                     ? 'bg-[#F8801D] text-slate-950 font-semibold shadow-xs'
                     : 'text-[#d9d0c5] hover:text-[#F3E9DD]'
                 }`}
-                title="Mostrar ambos (Bs. y $)"
+                title="Mostrar ambos (Bs y USD)"
               >
                 Ambos
               </button>

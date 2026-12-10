@@ -32,7 +32,8 @@ import {
   ServerTelegramStatusResponse
 } from '../utils/telegramBot';
 import { parseVoiceOrder, voiceOrderToDraftSale } from '../utils/voiceParser';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface TelegramBotModalProps {
   isOpen: boolean;
@@ -245,9 +246,10 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overscroll-contain"
       onClick={(e) => e.stopPropagation()}
     >
-      <div 
+      <motion.div 
         {...dialogProps}
-        className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#12151e] rounded-3xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden text-slate-800 dark:text-slate-100 outline-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         
@@ -642,7 +644,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
           </button>
         </div>
 
-      </div>
+      </motion.div>
     </div>
   );
 };

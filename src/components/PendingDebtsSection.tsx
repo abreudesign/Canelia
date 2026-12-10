@@ -25,7 +25,8 @@ import {
 import { CustomerDebt, DebtCakeItem, DebtPayment, ProductCatalogItem, Sale } from '../types';
 import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { loadDebtsFromStorage, saveDebtsToStorage, markDebtAsDeleted } from '../utils/storage';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface PendingDebtsSectionProps {
   tasaEuroActual?: number;
@@ -375,7 +376,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     <section id="cuentas-por-cobrar-section" className="mt-10 pt-6 border-t-2 border-dashed border-slate-300 dark:border-[#2d3448] space-y-4">
       
       {/* Section Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#151821] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
+      <div className="card-interactive flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#151821] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="p-3 rounded-xl bg-amber-500/10 text-amber-600 dark:text-[#F8801D] border border-amber-500/20 shrink-0">
             <Receipt className="w-6 h-6" />
@@ -469,7 +470,166 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile Debt Cards (<=640px) */}
+          <div className="min-[641px]:hidden p-3 space-y-3">
+            {filteredDebts.map((debt) => {
+              const isExpanded = expandedDebtId === debt.id;
+              const isPaid = debt.estado === 'pagado';
+              const isPartial = debt.estado === 'parcial';
+
+              return (
+                <article
+                  key={debt.id}
+                  className={`card-interactive rounded-2xl border overflow-hidden transition-colors ${
+                    isPaid
+                      ? 'opacity-80 bg-[#161a24]/50 border-[#292f42]'
+                      : isPartial
+                      ? 'bg-amber-950/15 border-amber-800/40'
+                      : 'bg-rose-950/15 border-rose-800/40'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedDebtId(isExpanded ? null : debt.id)}
+                    aria-expanded={isExpanded}
+                    className="w-full text-left p-4 space-y-2.5 cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[11px] font-medium text-slate-300">{debt.fecha}</span>
+                          {isPaid && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-700/60">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Pagado ✓
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm font-bold text-white truncate">{debt.cliente}</div>
+                        <div className="text-[11px] text-slate-300">
+                          {debt.totalCantidadTortas} {debt.totalCantidadTortas === 1 ? 'torta' : 'tortas'} · Total {formatUSD(debt.totalUSD)}
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="text-[11px] text-slate-400 block">
+                          {isPaid ? 'Saldo' : 'Pendiente'}
+                        </span>
+                        <div
+                          className={`text-base font-extrabold ${
+                            isPaid
+                              ? 'text-slate-400 line-through'
+                              : isPartial
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {formatUSD(debt.saldoPendienteUSD)}
+                        </div>
+                        {!isPaid && (
+                          <div className={`text-[11px] font-semibold ${isPartial ? 'text-amber-300/80' : 'text-rose-400/80'}`}>
+                            {formatBs(debt.saldoPendienteBs)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] text-[11px] text-slate-300">
+                      <span>Abonado: <strong className="text-emerald-400">{formatUSD(debt.montoAbonadoUSD)}</strong></span>
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <span>{isExpanded ? 'Ocultar' : 'Detalle'}</span>
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-amber-300" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                      </span>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="px-4 pb-4 pt-3 border-t border-white/10 bg-[#10131c] space-y-3 text-xs">
+                      {debt.telefonoCliente && (
+                        <a
+                          href={`https://wa.me/${debt.telefonoCliente.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-[#F8801D] hover:underline inline-flex items-center gap-1.5"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{debt.telefonoCliente}</span>
+                        </a>
+                      )}
+                      {debt.notas && (
+                        <p className="text-xs text-slate-300 italic bg-[#151821] p-2.5 rounded-xl border border-[#292f42]">
+                          "{debt.notas}"
+                        </p>
+                      )}
+                      <div className="space-y-1">
+                        {debt.items.map((item, idx) => (
+                          <div key={idx} className="flex items-center justify-between text-xs text-slate-200">
+                            <span>
+                              <strong className="text-amber-300">{item.cantidad}x</strong> {item.nombre}
+                            </span>
+                            <span className="text-slate-300 font-semibold">${item.subtotalUSD}</span>
+                          </div>
+                        ))}
+                      </div>
+                      {debt.pagos && debt.pagos.length > 0 && (
+                        <div className="pt-2 border-t border-white/10 space-y-1">
+                          <span className="text-[11px] font-bold text-slate-300 block">Abonos registrados:</span>
+                          {debt.pagos.map((p, pIdx) => (
+                            <div key={p.id || pIdx} className="flex justify-between text-[11px] text-slate-300">
+                              <span>{p.fecha} · {p.metodoPago?.replace('_', ' ') || 'Efectivo'}</span>
+                              <span className="font-bold text-emerald-400">+{formatUSD(p.montoUSD)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                        {!isPaid && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPaymentModal(debt)}
+                              className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <DollarSign className="w-3.5 h-3.5" />
+                              <span>Abonar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkAsFullyPaid(debt)}
+                              className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-950/60 border border-emerald-700/50 rounded-xl inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Saldar</span>
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(debt)}
+                          className="btn-ghost min-h-[38px] px-3 py-1.5 text-xs rounded-xl border border-[#2d3448] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDebtToDelete(debt)}
+                          className="btn-danger min-h-[38px] px-3 py-1.5 text-xs rounded-xl inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Borrar</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Desktop & Tablet Debts Table (>640px) */}
+          <div className="hidden min-[641px]:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-[#191d28] border-b border-slate-200 dark:border-[#292f42] text-slate-500 dark:text-slate-400 text-[11px]">
@@ -487,11 +647,16 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                 {filteredDebts.map((debt) => {
                   const isExpanded = expandedDebtId === debt.id;
                   const isPaid = debt.estado === 'pagado';
+                  const isPartial = debt.estado === 'parcial';
 
                   return (
                     <React.Fragment key={debt.id}>
-                      <tr className={`transition-colors hover:bg-slate-50/80 dark:hover:bg-[#1b202c]/50 ${
-                        isPaid ? 'opacity-75 bg-slate-50/40 dark:bg-[#161a24]/30' : ''
+                      <tr className={`transition-colors ${
+                        isPaid
+                          ? 'opacity-75 bg-slate-50/40 dark:bg-[#161a24]/30 hover:bg-[#1b202c]/50'
+                          : isPartial
+                          ? 'bg-amber-950/15 hover:bg-amber-950/25'
+                          : 'bg-rose-950/15 hover:bg-rose-950/25'
                       }`}>
                         
                         {/* Fecha */}
@@ -585,33 +750,31 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
                           <div className={`font-black text-sm ${
                             isPaid
                               ? 'text-slate-400 line-through'
-                              : 'text-rose-600 dark:text-rose-400'
+                              : isPartial
+                              ? 'text-amber-300'
+                              : 'text-rose-400'
                           }`}>
                             {formatUSD(debt.saldoPendienteUSD)}
                           </div>
                           {!isPaid && (
-                            <div className="text-[11px] font-bold text-rose-700/80 dark:text-rose-400/80">
+                            <div className={`text-[11px] font-bold ${
+                              isPartial ? 'text-amber-300/80' : 'text-rose-400/80'
+                            }`}>
                               {formatBs(debt.saldoPendienteBs)}
                             </div>
                           )}
                         </td>
 
-                        {/* Estado Badge */}
+                        {/* Estado Badge: solo aparece para "Pagado ✓"; pendiente se comunica con saldo y color de fila */}
                         <td className="py-3 px-3 text-center whitespace-nowrap">
                           {isPaid ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800/40">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800/40">
                               <CheckCircle2 className="w-3 h-3" />
-                              Saldado
-                            </span>
-                          ) : debt.estado === 'parcial' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800/40">
-                              <Clock className="w-3 h-3" />
-                              Abonado
+                              Pagado ✓
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800/40">
-                              <AlertCircle className="w-3 h-3" />
-                              Pendiente
+                            <span className="text-xs text-slate-400" aria-label={isPartial ? 'Abono parcial pendiente' : 'Saldo pendiente'}>
+                              —
                             </span>
                           )}
                         </td>
@@ -704,15 +867,17 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
       {/* Modal: Crear / Editar Deuda */}
       {isFormOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/70 backdrop-blur-xs overflow-y-auto overscroll-contain">
-          <div
+          <motion.div
             {...formA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] my-auto focus:outline-hidden"
           >
             
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-[#292f42]">
@@ -974,16 +1139,17 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               </div>
 
             </form>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Modal: Registrar Abono / Pago */}
       {debtToPay && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div
+          <motion.div
             {...payA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#292f42]">
@@ -1113,16 +1279,17 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               </div>
             </form>
 
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Modal: Confirmar Eliminación */}
       {debtToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -1154,19 +1321,19 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setDebtToDelete(null)}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-lg cursor-pointer"
+                className="btn-ghost px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={() => handleDeleteDebt(debtToDelete.id)}
-                className="px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
+                className="btn-danger px-3.5 py-1.5 text-xs rounded-lg cursor-pointer"
               >
                 Eliminar
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 

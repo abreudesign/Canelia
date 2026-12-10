@@ -25,7 +25,8 @@ import {
   Calendar,
   Save
 } from 'lucide-react';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface RecipeDetailModalProps {
   isOpen: boolean;
@@ -262,9 +263,10 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
         }
       }}
     >
-      <div
+      <motion.div
         {...dialogProps}
-        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-hidden print:max-h-none print:shadow-none print:border-0 print:overflow-visible"
+        {...modalPanelMotionProps}
+        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden outline-hidden print:max-h-none print:shadow-none print:border-0 print:overflow-visible"
       >
         
         {/* Modal Action Bar (Pinned at top, Hidden during print) */}
@@ -641,7 +643,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
 
         </div>
 
-      </div>
+      </motion.div>
     </div>
   );
 };

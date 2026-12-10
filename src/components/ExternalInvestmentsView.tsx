@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { ExternalInvestment, InvestmentExpenseItem } from '../types';
 import { formatBs, formatUSD, formatPercent, getCaracasTodayDate } from '../utils/calculations';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ExternalInvestmentsViewProps {
   investments: ExternalInvestment[];
@@ -802,8 +803,9 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
       {/* MODAL: Confirmar Eliminación de Inversión */}
       {investmentToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteInvA11y.dialogProps}
+            {...modalPanelMotionProps}
             className="relative bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4 focus:outline-hidden"
           >
             <button
@@ -829,7 +831,7 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
               <button
                 type="button"
                 onClick={() => setInvestmentToDelete(null)}
-                className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+                className="btn-ghost flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs sm:text-sm font-semibold cursor-pointer"
               >
                 Cancelar
               </button>
@@ -839,20 +841,21 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
                   onDeleteInvestment(investmentToDelete.id);
                   setInvestmentToDelete(null);
                 }}
-                className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+                className="btn-danger flex-1 px-4 py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
               >
                 Sí, Eliminar
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* MODAL: Confirmar Eliminación de Gasto Individual */}
       {expenseToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteExpA11y.dialogProps}
+            {...modalPanelMotionProps}
             className="relative bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-200 dark:border-[#292f42] shadow-2xl space-y-4 focus:outline-hidden"
           >
             <button
@@ -878,7 +881,7 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
               <button
                 type="button"
                 onClick={() => setExpenseToDelete(null)}
-                className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+                className="btn-ghost flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs sm:text-sm font-semibold cursor-pointer"
               >
                 Cancelar
               </button>
@@ -908,12 +911,12 @@ export const ExternalInvestmentsView: React.FC<ExternalInvestmentsViewProps> = (
                   });
                   setExpenseToDelete(null);
                 }}
-                className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+                className="btn-danger flex-1 px-4 py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
               >
                 Eliminar Gasto
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>
@@ -1029,9 +1032,10 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
-      <div
+      <motion.div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden focus:outline-hidden"
       >
         {/* Header */}
         <div className="shrink-0 p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
@@ -1242,19 +1246,19 @@ const InvestmentFormModal: React.FC<InvestmentFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+            className="btn-ghost px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs sm:text-sm font-semibold cursor-pointer"
           >
             Cancelar
           </button>
           <button
             type="submit"
             form="investment-form"
-            className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+            className="btn-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
           >
             {initialData ? 'Guardar Cambios' : 'Registrar Inversión'}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
@@ -1354,9 +1358,10 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
-      <div
+      <motion.div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full max-h-[92dvh] flex flex-col border border-slate-200 dark:border-[#292f42] shadow-2xl overflow-hidden focus:outline-hidden"
       >
         {/* Header */}
         <div className="shrink-0 p-4 sm:p-5 border-b border-slate-200 dark:border-[#292f42] flex items-center justify-between bg-slate-50/80 dark:bg-[#1a1e2b]">
@@ -1549,19 +1554,19 @@ const ExpenseItemModal: React.FC<ExpenseItemModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-[#1c202c] cursor-pointer"
+            className="btn-ghost px-4 py-2.5 rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs sm:text-sm font-semibold cursor-pointer"
           >
             Cancelar
           </button>
           <button
             type="submit"
             form="investment-expense-form"
-            className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] text-white dark:text-slate-950 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+            className="btn-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
           >
             {initialExpense ? 'Guardar Cambios' : 'Registrar Gasto'}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };

@@ -63,8 +63,10 @@ import {
   POPULAR_BAKERY_INGREDIENTS,
   normalizeText
 } from '../utils/recipeCostEngine';
+import { motion } from 'motion/react';
 import { SupplierManagerModal } from './SupplierManagerModal';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
+import { ExpensesSkeleton } from './LoadingSkeletons';
 
 interface ExpensesViewProps {
   expenses: ExpenseItem[];
@@ -77,6 +79,7 @@ interface ExpensesViewProps {
   selectedMonth: number | 'all';
   summary: SummaryTotals;
   tasaDolarActual: number;
+  isLoading?: boolean;
   onSaveExpense: (expense: ExpenseItem) => void;
   onDeleteExpense: (expenseId: string) => void;
   onSaveSupplier: (supplier: Supplier) => void;
@@ -100,6 +103,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   selectedMonth,
   summary,
   tasaDolarActual,
+  isLoading = false,
   onSaveExpense,
   onDeleteExpense,
   onSaveSupplier,
@@ -243,6 +247,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     ? `Todo el Año ${selectedYear}` 
     : `${MONTH_NAMES_ES[(selectedMonth as number) - 1]} ${selectedYear}`;
 
+  if (isLoading) {
+    return <ExpensesSkeleton />;
+  }
+
   return (
     <div className="space-y-4">
       {/* Toast Feedback for Recipe Cost Update */}
@@ -289,7 +297,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               setEditingExpense(null);
               setIsExpenseModalOpen(true);
             }}
-            className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] dark:text-slate-950 px-3 py-1.5 rounded-xl text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            className="btn-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Registrar Gasto</span>
@@ -302,7 +310,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               setEditingSupplier(null);
               setIsSupplierModalOpen(true);
             }}
-            className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-[#1c202c] dark:hover:bg-[#252b3d] dark:text-slate-200 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors border border-slate-200 dark:border-[#2d3448] cursor-pointer"
+            className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium"
           >
             <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <span>Nuevo Proveedor</span>
@@ -312,89 +320,166 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           <button
             type="button"
             onClick={() => setIsSupplierManagerOpen(true)}
-            className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 dark:text-rose-300 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors border border-rose-200 dark:border-rose-900/60 cursor-pointer shadow-2xs"
+            className="btn-danger flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium"
             title="Ver lista de proveedores, seleccionar cuáles eliminar o limpiar proveedores de prueba"
           >
-            <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+            <Trash2 className="w-3.5 h-3.5" />
             <span>Proveedores ({suppliers.length})</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Cards: Insumos, Inversión, Operativo & Total Compras */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Reabastecimiento de Insumos */}
-        <div className="bg-white dark:bg-[#151821] p-4 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Reabastecimiento Insumos</span>
-            <span className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40">
-              <ShoppingBag className="w-4 h-4" />
-            </span>
+      {/* Unified Summary Banner: Total del Período + Interactive Category Filter Cards */}
+      <div className="bg-[#151821] rounded-2xl p-3.5 sm:p-4 border border-[#292f42] shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        {/* Left: Total del Período (Click to show Todos) */}
+        <button
+          type="button"
+          onClick={() => setSubTab('todos')}
+          title="Ver todos los gastos del período"
+          className={`flex items-center gap-3.5 text-left rounded-xl p-1.5 -m-1.5 transition-colors cursor-pointer ${
+            subTab === 'todos' ? 'bg-blue-950/25 ring-1 ring-blue-500/30' : 'hover:bg-white/[0.03]'
+          }`}
+        >
+          <span className="p-2.5 rounded-xl bg-blue-950/60 text-blue-400 border border-blue-800/50 shrink-0">
+            <Layers className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-slate-400">
+              Total del Período • {monthLabel}
+            </div>
+            <div className="text-xl sm:text-2xl font-extrabold text-white tracking-tight leading-tight mt-0.5">
+              {displayAmount(metrics.totalGastosBs, metrics.totalGastosUSD)}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              {metrics.count} {metrics.count === 1 ? 'compra' : 'compras'} • toca una categoría para filtrar
+            </div>
           </div>
-          <div className="text-xl font-semibold text-slate-900 dark:text-white mt-2">
-            {displayAmount(metrics.reabastecimientoBs, metrics.reabastecimientoUSD)}
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Compras de materia prima:</span>
-            <span className="font-semibold text-amber-700 dark:text-amber-400">
+        </button>
+
+        {/* Right: 3 Interactive Category Cards synced with subTab */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 lg:max-w-[780px]">
+          {/* Card 1: Reabastecimiento */}
+          <button
+            type="button"
+            onClick={() => setSubTab('reabastecimiento')}
+            aria-pressed={subTab === 'reabastecimiento'}
+            className={`card-interactive text-left px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
+              subTab === 'reabastecimiento'
+                ? 'bg-[#361b08]/85 border-amber-500/80 ring-1 ring-amber-400/20 shadow-lg shadow-amber-950/40'
+                : 'bg-[#1a1e2a] hover:bg-[#202534] border-[#292f42] hover:border-amber-700/40'
+            }`}
+          >
+            <div className="flex items-center gap-1.5">
+              <ShoppingBag
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  subTab === 'reabastecimiento' ? 'text-amber-400' : 'text-slate-400'
+                }`}
+              />
+              <span
+                className={`text-xs font-bold truncate ${
+                  subTab === 'reabastecimiento' ? 'text-amber-300' : 'text-slate-200'
+                }`}
+              >
+                Reabastecimiento
+              </span>
+            </div>
+            <div
+              className={`text-sm sm:text-base font-extrabold mt-1 truncate ${
+                subTab === 'reabastecimiento' ? 'text-amber-200' : 'text-white'
+              }`}
+            >
+              {displayAmount(metrics.reabastecimientoBs, metrics.reabastecimientoUSD)}
+            </div>
+            <div
+              className={`text-[11px] mt-0.5 ${
+                subTab === 'reabastecimiento' ? 'text-amber-300/85 font-medium' : 'text-slate-400'
+              }`}
+            >
               {metrics.reabastecimientoCount} {metrics.reabastecimientoCount === 1 ? 'registro' : 'registros'}
-            </span>
-          </div>
-        </div>
+            </div>
+          </button>
 
-        {/* Card 2: Inversión Única (Moldes y Equipos) */}
-        <div className="bg-white dark:bg-[#151821] p-4 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Inversión (Moldes/Equipos)</span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40">
-              <Wrench className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="text-xl font-semibold text-emerald-700 dark:text-emerald-400 mt-2">
-            {displayAmount(metrics.inversionBs, metrics.inversionUSD)}
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Equipamiento y moldes:</span>
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+          {/* Card 2: Inversión */}
+          <button
+            type="button"
+            onClick={() => setSubTab('inversion')}
+            aria-pressed={subTab === 'inversion'}
+            className={`card-interactive text-left px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
+              subTab === 'inversion'
+                ? 'bg-[#062d22]/85 border-emerald-500/80 ring-1 ring-emerald-400/20 shadow-lg shadow-emerald-950/40'
+                : 'bg-[#1a1e2a] hover:bg-[#202534] border-[#292f42] hover:border-emerald-700/40'
+            }`}
+          >
+            <div className="flex items-center gap-1.5">
+              <Wrench
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  subTab === 'inversion' ? 'text-emerald-400' : 'text-slate-400'
+                }`}
+              />
+              <span
+                className={`text-xs font-bold truncate ${
+                  subTab === 'inversion' ? 'text-emerald-300' : 'text-slate-200'
+                }`}
+              >
+                Inversión
+              </span>
+            </div>
+            <div
+              className={`text-sm sm:text-base font-extrabold mt-1 truncate ${
+                subTab === 'inversion' ? 'text-emerald-200' : 'text-white'
+              }`}
+            >
+              {displayAmount(metrics.inversionBs, metrics.inversionUSD)}
+            </div>
+            <div
+              className={`text-[11px] mt-0.5 ${
+                subTab === 'inversion' ? 'text-emerald-300/85 font-medium' : 'text-slate-400'
+              }`}
+            >
               {metrics.inversionCount} {metrics.inversionCount === 1 ? 'registro' : 'registros'}
-            </span>
-          </div>
-        </div>
+            </div>
+          </button>
 
-        {/* Card 3: Gastos Operativos */}
-        <div className="bg-white dark:bg-[#151821] p-4 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Gastos Operativos (Gas/Servicios)</span>
-            <span className="p-1.5 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200 dark:border-purple-800/40">
-              <Flame className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="text-xl font-semibold text-slate-900 dark:text-white mt-2">
-            {displayAmount(metrics.operativoBs, metrics.operativoUSD)}
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Servicios y gas:</span>
-            <span className="font-semibold text-purple-700 dark:text-purple-400">
+          {/* Card 3: Operativo */}
+          <button
+            type="button"
+            onClick={() => setSubTab('operativo')}
+            aria-pressed={subTab === 'operativo'}
+            className={`card-interactive text-left px-3.5 py-2.5 rounded-xl border transition-all cursor-pointer ${
+              subTab === 'operativo'
+                ? 'bg-[#221238]/85 border-purple-500/80 ring-1 ring-purple-400/20 shadow-lg shadow-purple-950/40'
+                : 'bg-[#1a1e2a] hover:bg-[#202534] border-[#292f42] hover:border-purple-700/40'
+            }`}
+          >
+            <div className="flex items-center gap-1.5">
+              <Flame
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  subTab === 'operativo' ? 'text-purple-400' : 'text-slate-400'
+                }`}
+              />
+              <span
+                className={`text-xs font-bold truncate ${
+                  subTab === 'operativo' ? 'text-purple-300' : 'text-slate-200'
+                }`}
+              >
+                Operativo
+              </span>
+            </div>
+            <div
+              className={`text-sm sm:text-base font-extrabold mt-1 truncate ${
+                subTab === 'operativo' ? 'text-purple-200' : 'text-white'
+              }`}
+            >
+              {displayAmount(metrics.operativoBs, metrics.operativoUSD)}
+            </div>
+            <div
+              className={`text-[11px] mt-0.5 ${
+                subTab === 'operativo' ? 'text-purple-300/85 font-medium' : 'text-slate-400'
+              }`}
+            >
               {metrics.operativoCount} {metrics.operativoCount === 1 ? 'registro' : 'registros'}
-            </span>
-          </div>
-        </div>
-
-        {/* Card 4: Total Gastado */}
-        <div className="bg-white dark:bg-[#151821] p-4 rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Compras del Período</span>
-            <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/40">
-              <Layers className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="text-xl font-semibold text-slate-900 dark:text-white mt-2">
-            {displayAmount(metrics.totalGastosBs, metrics.totalGastosUSD)}
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Registros:</span>
-            <span className="font-semibold text-slate-700 dark:text-slate-300">{metrics.count} compras</span>
-          </div>
+            </div>
+          </button>
         </div>
       </div>
 
@@ -628,9 +713,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {/* Delete Expense Confirmation Modal */}
       {itemToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteExpenseA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -681,7 +767,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setItemToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
               >
                 Cancelar
               </button>
@@ -691,22 +777,23 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   onDeleteExpense(itemToDelete.id);
                   setItemToDelete(null);
                 }}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Eliminar Gasto
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Delete Supplier Confirmation Modal */}
       {supplierToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteSupplierA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -740,7 +827,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSupplierToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
               >
                 Cancelar
               </button>
@@ -750,13 +837,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   onDeleteSupplier(supplierToDelete.id);
                   setSupplierToDelete(null);
                 }}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Eliminar Proveedor
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>
@@ -775,14 +862,35 @@ interface ExpensesTableProps {
   onOpenUpdateRecipe?: (item: ExpenseItem) => void;
 }
 
+const formatExpenseDateBanner = (fecha: string): string => {
+  const parts = fecha.split('-');
+  if (parts.length !== 3) return fecha;
+  const year = parts[0];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  const monthName = MONTH_NAMES_ES[monthIdx];
+  if (!monthName || Number.isNaN(day)) return fecha;
+  return `${day} ${monthName.toUpperCase()} ${year}`;
+};
+
 const ExpensesTable: React.FC<ExpensesTableProps> = ({
   expenses,
-  currencyMode,
   subTab,
   onEdit,
   onRequestDelete,
   onOpenUpdateRecipe,
 }) => {
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, ExpenseItem[]>();
+    const sorted = [...expenses].sort((a, b) => b.fecha.localeCompare(a.fecha));
+    for (const item of sorted) {
+      const list = map.get(item.fecha) || [];
+      list.push(item);
+      map.set(item.fecha, list);
+    }
+    return Array.from(map.entries());
+  }, [expenses]);
+
   if (expenses.length === 0) {
     return (
       <div className="bg-white dark:bg-[#151821] rounded-2xl p-12 text-center border border-slate-200 dark:border-[#292f42]">
@@ -803,20 +911,20 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
     switch (tipo) {
       case 'reabastecimiento':
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-            <ShoppingBag className="w-3 h-3" /> Reabastecimiento
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-800/50">
+            <ShoppingBag className="w-2.5 h-2.5" /> Reabastecimiento
           </span>
         );
       case 'inversion':
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-            <Wrench className="w-3 h-3" /> Inversión Única
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-950/60 text-emerald-300 border border-emerald-800/50">
+            <Wrench className="w-2.5 h-2.5" /> Inversión
           </span>
         );
       case 'operativo':
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/50">
-            <Flame className="w-3 h-3" /> Gasto Operativo
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-purple-950/60 text-purple-300 border border-purple-800/50">
+            <Flame className="w-2.5 h-2.5" /> Operativo
           </span>
         );
     }
@@ -825,153 +933,156 @@ const ExpensesTable: React.FC<ExpensesTableProps> = ({
   return (
     <div className="space-y-3">
       <div className="bg-white dark:bg-[#151821] rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse">
-          <thead>
-            <tr className="bg-slate-50/80 dark:bg-[#1c202c] border-b border-slate-200 dark:border-[#292f42] text-slate-600 dark:text-slate-300 font-semibold">
-              <th className="py-3 px-4">Fecha</th>
-              <th className="py-3 px-4">Insumo / Descripción</th>
-              <th className="py-3 px-4">Tipo & Categoría</th>
-              <th className="py-3 px-4">Cantidad / Peso</th>
-              <th className="py-3 px-4">Proveedor</th>
-              <th className="py-3 px-4 text-right">Precio en Bs.</th>
-              <th className="py-3 px-4 text-right">Tasa Dólar</th>
-              <th className="py-3 px-4 text-right">Total ($ USD)</th>
-              <th className="py-3 px-4 text-center">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-[#242938]">
-            {expenses.map((item) => (
-              <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-[#1c202c]/60 transition-colors">
-                <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-700 dark:text-slate-300">
-                  {item.fecha}
-                </td>
-                <td className="py-3 px-4">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-bold text-slate-900 dark:text-white">{item.nombre}</span>
-                    {item.source === 'telegram-server' && (
-                      <span
-                        title="Registrado desde el Bot de Telegram"
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/50"
-                      >
-                        <Send className="w-2.5 h-2.5 -rotate-12" /> Telegram
-                      </span>
-                    )}
-                  </div>
-                  {item.notas && <div className="text-[11px] text-slate-400 dark:text-slate-400 mt-0.5">{item.notas}</div>}
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap">
-                  <div className="space-y-1">
-                    {getTypeBadge(item.tipo)}
-                    {item.categoriaInsumo && (
-                      <span className="block text-[10px] text-slate-400 dark:text-slate-400 capitalize">
-                        {item.categoriaInsumo}
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap text-slate-700 dark:text-slate-300">
-                  <span className="font-semibold text-slate-900 dark:text-white">{item.cantidad}</span> {item.unidad || 'unidades'}
-                  {item.pesoOContenido && (
-                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                      ({item.pesoOContenido})
-                    </span>
-                  )}
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap text-slate-700 dark:text-slate-300">
-                  {item.proveedor ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200">
-                      <Building2 className="w-3 h-3 text-slate-400" />
-                      {item.proveedor}
-                    </span>
-                  ) : (
-                    <span className="text-slate-400 italic">No especificado</span>
-                  )}
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap text-right font-bold text-slate-900 dark:text-white">
-                  <div>{formatBs(item.costoBs)}</div>
-                  {item.cantidad > 0 && item.costoBs > 0 && (
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-                      {formatBs(item.costoBs / item.cantidad)} C/U
-                    </div>
-                  )}
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap text-right text-slate-500 dark:text-slate-400">
-                  {item.tasaDolar ? `${item.tasaDolar.toFixed(2)}` : '-'}
-                </td>
-                <td className="py-3 px-4 whitespace-nowrap text-right font-bold text-amber-700 dark:text-amber-400">
-                  {(() => {
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50/80 dark:bg-[#1c202c] border-b border-slate-200 dark:border-[#292f42] text-slate-600 dark:text-slate-300 font-semibold">
+                <th className="py-3 px-4">Insumo / Descripción</th>
+                <th className="py-3 px-4">Cantidad / Peso</th>
+                <th className="py-3 px-4">Proveedor</th>
+                <th className="py-3 px-4 text-right">Precio en Bs.</th>
+                <th className="py-3 px-4 text-right">Total ($ USD)</th>
+                <th className="py-3 px-4 text-center">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-[#242938]">
+              {groupedByDate.map(([fecha, groupItems]) => (
+                <React.Fragment key={fecha}>
+                  {/* Date Segment Banner */}
+                  <tr className="bg-[#10131c] border-y border-[#242938]">
+                    <td colSpan={6} className="py-2 px-4">
+                      <div className="flex items-center gap-2 text-xs">
+                        <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-extrabold text-amber-300 uppercase tracking-wide">
+                          {formatExpenseDateBanner(fecha)}
+                        </span>
+                        <span className="text-slate-400 font-medium">
+                          • {groupItems.length} {groupItems.length === 1 ? 'compra' : 'compras'}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+
+                  {groupItems.map((item) => {
                     const totalUSD = item.costoUSD > 0 ? item.costoUSD : (item.tasaDolar > 0 ? item.costoBs / item.tasaDolar : 0);
                     const unitUSD = item.cantidad > 0 ? totalUSD / item.cantidad : 0;
+
                     return (
-                      <>
-                        <div className="font-bold text-amber-700 dark:text-amber-400">
-                          {formatUSD(totalUSD)}
-                        </div>
-                        {unitUSD > 0 && (
-                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-                            {unitUSD < 0.01 ? `$${unitUSD.toFixed(3)}` : formatUSD(unitUSD)} C/U
+                      <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-[#1c202c]/60 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900 dark:text-white">{item.nombre}</span>
+                            {item.source === 'telegram-server' && (
+                              <span
+                                title="Registrado desde el Bot de Telegram"
+                                aria-label="Registrado desde Telegram"
+                                className="inline-flex items-center justify-center p-1 rounded-md bg-sky-950/70 text-sky-400 border border-sky-700/60 shrink-0"
+                              >
+                                <Send className="w-3 h-3 -rotate-12" />
+                              </span>
+                            )}
+                            {subTab === 'todos' && getTypeBadge(item.tipo)}
                           </div>
-                        )}
-                      </>
+                          {item.notas ? (
+                            <div className="text-[11px] text-slate-400 mt-0.5">{item.notas}</div>
+                          ) : item.categoriaInsumo ? (
+                            <div className="text-[11px] text-slate-400 mt-0.5 capitalize">{item.categoriaInsumo}</div>
+                          ) : null}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-slate-700 dark:text-slate-300">
+                          <span className="font-semibold text-slate-900 dark:text-white">{item.cantidad}</span> {item.unidad || 'unidades'}
+                          {item.pesoOContenido && (
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                              ({item.pesoOContenido})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-slate-700 dark:text-slate-300">
+                          {item.proveedor ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-slate-800 dark:text-slate-200">
+                              <Building2 className="w-3 h-3 text-slate-400" />
+                              {item.proveedor}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 italic">No especificado</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-right font-bold text-slate-900 dark:text-white">
+                          <div>{formatBs(item.costoBs)}</div>
+                          {item.cantidad > 0 && item.costoBs > 0 && (
+                            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+                              {formatBs(item.costoBs / item.cantidad)} C/U
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          className="py-3 px-4 whitespace-nowrap text-right font-bold text-amber-700 dark:text-amber-400"
+                          title={item.tasaDolar ? `Tasa aplicada: ${item.tasaDolar.toFixed(2)} Bs./$` : undefined}
+                        >
+                          <div className="font-bold text-amber-700 dark:text-amber-400">
+                            {formatUSD(totalUSD)}
+                          </div>
+                          {unitUSD > 0 && (
+                            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                              {unitUSD < 0.01 ? `$${unitUSD.toFixed(3)}` : formatUSD(unitUSD)} C/U
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            {onOpenUpdateRecipe && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenUpdateRecipe(item)}
+                                title="Actualizar precio de este insumo en Recetario y Costos"
+                                className="px-2 py-1 text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 dark:text-amber-300 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/60 rounded-lg transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
+                              >
+                                <ChefHat className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                <span className="hidden sm:inline text-[10px] font-bold">Recetas</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onEdit(item)}
+                              title="Editar compra"
+                              className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 dark:hover:text-amber-300 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRequestDelete(item)}
+                              title="Eliminar compra"
+                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
                     );
-                  })()}
+                  })}
+                </React.Fragment>
+              ))}
+            </tbody>
+            <tfoot className="bg-slate-50 dark:bg-[#1c202c] border-t-2 border-slate-200 dark:border-[#292f42] text-xs">
+              {/* Total general de compras filtradas */}
+              <tr className="font-bold text-slate-800 dark:text-slate-100">
+                <td colSpan={3} className="py-3 px-4 text-right">
+                  Total Gastado ({expenses.length} compras):
                 </td>
-                <td className="py-3 px-4 whitespace-nowrap text-center">
-                  <div className="flex items-center justify-center gap-1.5">
-                    {onOpenUpdateRecipe && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenUpdateRecipe(item)}
-                        title="Actualizar precio de este insumo en Recetario y Costos"
-                        className="px-2 py-1 text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 dark:text-amber-300 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800/60 rounded-lg transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
-                      >
-                        <ChefHat className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                        <span className="hidden sm:inline text-[10px] font-bold">Recetas</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onEdit(item)}
-                      title="Editar compra"
-                      className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 dark:hover:text-amber-300 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRequestDelete(item)}
-                      title="Eliminar compra"
-                      className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                <td className="py-3 px-4 text-right text-slate-900 dark:text-white font-extrabold text-sm">
+                  {formatBs(expenses.reduce((a, c) => a + c.costoBs, 0))}
                 </td>
+                <td className="py-3 px-4 text-right text-amber-700 dark:text-amber-400 font-extrabold text-sm">
+                  {formatUSD(expenses.reduce((a, c) => a + (c.costoUSD > 0 ? c.costoUSD : (c.tasaDolar > 0 ? c.costoBs / c.tasaDolar : 0)), 0))}
+                </td>
+                <td className="py-3 px-4"></td>
               </tr>
-            ))}
-          </tbody>
-          <tfoot className="bg-slate-50 dark:bg-[#1c202c] border-t-2 border-slate-200 dark:border-[#292f42] text-xs">
-            {/* Total general de compras filtradas */}
-            <tr className="font-bold text-slate-800 dark:text-slate-100">
-              <td colSpan={5} className="py-3 px-4 text-right">
-                Total Gastado ({expenses.length} compras):
-              </td>
-              <td className="py-3 px-4 text-right text-slate-900 dark:text-white font-extrabold text-sm">
-                {formatBs(expenses.reduce((a, c) => a + c.costoBs, 0))}
-              </td>
-              <td className="py-3 px-4 text-right text-slate-400 font-normal">
-                -
-              </td>
-              <td className="py-3 px-4 text-right text-amber-700 dark:text-amber-400 font-extrabold text-sm">
-                {formatUSD(expenses.reduce((a, c) => a + (c.costoUSD > 0 ? c.costoUSD : (c.tasaDolar > 0 ? c.costoBs / c.tasaDolar : 0)), 0))}
-              </td>
-              <td className="py-3 px-4"></td>
-            </tr>
-          </tfoot>
-        </table>
+            </tfoot>
+          </table>
+        </div>
       </div>
-    </div>
     </div>
   );
 };
@@ -1074,7 +1185,7 @@ const SuppliersDirectory: React.FC<SuppliersDirectoryProps> = ({
           const totalPurchasedUSD = supplierPurchases.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
           return (
-            <div key={sup.id} className="bg-white dark:bg-[#151821] rounded-2xl border border-slate-200 dark:border-[#292f42] p-5 shadow-xs flex flex-col justify-between">
+            <div key={sup.id} className="card-interactive bg-white dark:bg-[#151821] rounded-2xl border border-slate-200 dark:border-[#292f42] p-5 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1482,8 +1593,9 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain"
       onClick={(e) => e.stopPropagation()}
     >
-      <div
+      <motion.div
         {...dialogProps}
+        {...modalPanelMotionProps}
         className="bg-white dark:bg-[#151821] rounded-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden focus:outline-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -2067,20 +2179,20 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+            className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
           >
             Cancelar
           </button>
           <button
             type="submit"
             form="expense-modal-form"
-            className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] dark:text-slate-950 rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="btn-primary px-5 py-2 text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
             {isEditing ? 'Guardar Cambios' : 'Registrar Compra'}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 
@@ -2158,9 +2270,10 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div
+      <motion.div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-4 sm:p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full p-4 sm:p-6 my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-[#292f42]">
@@ -2355,7 +2468,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
             </span>
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
@@ -2413,8 +2526,9 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div
+      <motion.div
         {...dialogProps}
+        {...modalPanelMotionProps}
         className="bg-white dark:bg-[#151821] rounded-2xl max-w-lg w-full my-auto shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
       >
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-[#292f42] sticky top-0 bg-white dark:bg-[#151821] z-10">
@@ -2549,13 +2663,13 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 dark:bg-[#F8801D] dark:hover:bg-[#ea6d0a] dark:text-slate-950 rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="btn-primary px-5 py-2 text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {isEditing ? 'Guardar Cambios' : 'Registrar Proveedor'}
@@ -2563,7 +2677,7 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
             </div>
           </div>
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 };

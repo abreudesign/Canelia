@@ -38,7 +38,8 @@ import {
   PRODUCT_SYMBOL_OPTIONS,
   resolveProductSymbol,
 } from './ProductSymbolIcon';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface RecipeModalProps {
   isOpen: boolean;
@@ -643,9 +644,10 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain"
     >
-      <div
+      <motion.div
         {...dialogProps}
-        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 outline-hidden"
+        {...modalPanelMotionProps}
+        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden outline-hidden"
       >
 
         {/* Modal Header */}
@@ -1298,7 +1300,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
           </div>
 
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 };

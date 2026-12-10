@@ -14,7 +14,8 @@ import {
   X,
   Bot,
   ChefHat,
-  ShoppingBag
+  ShoppingBag,
+  Mic
 } from 'lucide-react';
 import { ViewTab } from '../types';
 import { User } from '../firebase';
@@ -460,6 +461,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         )}
+
+        {/* Dictar Pedido (Voz) */}
+        <div className="relative group">
+          <button
+            type="button"
+            onClick={() => {
+              if (onCloseMobile) onCloseMobile();
+              window.dispatchEvent(new CustomEvent('open-voice-order'));
+            }}
+            onMouseEnter={() => setHoveredItem('voice')}
+            onMouseLeave={() => setHoveredItem(null)}
+            className={`w-full flex items-center gap-2.5 rounded-xl transition-all duration-200 cursor-pointer ${
+              isCollapsed ? 'justify-center p-2.5' : 'px-3 py-2 text-left'
+            } text-slate-300 hover:bg-white/[0.06] hover:text-white border border-transparent`}
+          >
+            <div className="p-1.5 rounded-lg shrink-0 text-amber-400 bg-amber-500/15 group-hover:bg-amber-500/25 transition-colors">
+              <Mic className="w-4 h-4" />
+            </div>
+
+            {!isCollapsed && (
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-xs font-medium truncate">
+                  Dictar Pedido
+                </span>
+                <span className="text-[10px] text-slate-400 truncate">
+                  Registro rápido por voz
+                </span>
+              </div>
+            )}
+          </button>
+
+          {isCollapsed && hoveredItem === 'voice' && (
+            <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+              <div className="bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
+                <div className="font-semibold text-amber-400">
+                  Dictar Pedido
+                </div>
+                <div className="text-[11px] text-slate-400 font-normal mt-0.5">
+                  Crear venta hablando por voz
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
 
       </div>
     </div>

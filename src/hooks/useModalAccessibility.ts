@@ -78,6 +78,12 @@ export function releaseBodyScrollLock() {
   }
 }
 
+export const modalPanelMotionProps = {
+  initial: { opacity: 0, scale: 0.96 },
+  animate: { opacity: 1, scale: 1 },
+  transition: { duration: 0.15, ease: [0.16, 1, 0.3, 1] as const },
+};
+
 export interface UseModalAccessibilityOptions {
   isOpen: boolean;
   onClose: () => void;

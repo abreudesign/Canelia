@@ -15,7 +15,8 @@ import { toPng, toBlob } from 'html-to-image';
 import { Sale } from '../types';
 import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
 import { CANELIA_LOGO_DATA_URL } from '../utils/logoBase64';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ReceiptModalProps {
   isOpen: boolean;
@@ -267,9 +268,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       `}</style>
 
       {/* Modal Dialog Container */}
-      <div
+      <motion.div
         {...dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl flex flex-col my-auto animate-in fade-in zoom-in-95 duration-150 outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-xl w-full border border-slate-200 dark:border-[#292f42] shadow-2xl flex flex-col my-auto outline-hidden"
       >
         
         {/* Modal Header */}
@@ -621,7 +623,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         </div>
 
-      </div>
+      </motion.div>
 
     </div>
   );

@@ -29,8 +29,28 @@ const DELETED_RECIPES_KEY = 'canelia_deleted_recipes_v1';
 
 export type ThemeMode = 'dark' | 'light';
 export type UIStyleMode = 'luminous' | 'classic';
+export type SalesTableViewMode = 'compact' | 'full';
 
 const UI_STYLE_STORAGE_KEY = 'ventas_app_ui_style_v1';
+const SALES_VIEW_MODE_STORAGE_KEY = 'ventas_app_sales_view_mode_v2';
+
+export function loadSalesTableViewMode(): SalesTableViewMode {
+  try {
+    const raw = localStorage.getItem(SALES_VIEW_MODE_STORAGE_KEY);
+    if (raw === 'full' || raw === 'compact') return raw;
+    return 'full';
+  } catch {
+    return 'full';
+  }
+}
+
+export function saveSalesTableViewMode(mode: SalesTableViewMode): void {
+  try {
+    localStorage.setItem(SALES_VIEW_MODE_STORAGE_KEY, mode);
+  } catch (e) {
+    console.error('Error saving sales view mode', e);
+  }
+}
 
 export function loadProducerName(): string {
   try {

@@ -58,7 +58,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         
         {/* Card 1: Total Ventas */}
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#181d2c] dark:to-[#10121b] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-blue-400/50 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(96,165,250,0.15)] relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
+        <div className="card-interactive bg-white dark:bg-gradient-to-b dark:from-[#181d2c] dark:to-[#10121b] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-blue-400/50 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(96,165,250,0.15)] relative overflow-hidden flex flex-col justify-between group">
           {/* Subtle Ambient Light */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-blue-500/10 dark:bg-blue-500/15 blur-2xl group-hover:scale-125 transition-transform" />
           
@@ -83,7 +83,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
         </div>
 
         {/* Card 2: Reabastecimiento de Ingredientes (Warm Amber Ambient Lighting) */}
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#1d1f2b] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-amber-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(245,158,11,0.2)] relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
+        <div className="card-interactive bg-white dark:bg-gradient-to-b dark:from-[#1d1f2b] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-amber-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(245,158,11,0.2)] relative overflow-hidden flex flex-col justify-between group">
           {/* Warm Amber/Copper Ambient Lighting */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-amber-500/10 dark:bg-amber-500/20 blur-2xl group-hover:scale-125 transition-transform" />
 
@@ -108,7 +108,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
         </div>
 
         {/* Card 3: Mano de Obra */}
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#1c1d2d] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-pink-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(236,72,153,0.2)] relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
+        <div className="card-interactive bg-white dark:bg-gradient-to-b dark:from-[#1c1d2d] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-pink-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(236,72,153,0.2)] relative overflow-hidden flex flex-col justify-between group">
           {/* Subtle Pink Ambient Lighting */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-pink-500/10 dark:bg-pink-500/15 blur-2xl group-hover:scale-125 transition-transform" />
 
@@ -133,7 +133,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
         </div>
 
         {/* Card 4: Fondo Luz y Gas */}
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#1b1c2d] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-purple-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(168,85,247,0.2)] relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
+        <div className="card-interactive bg-white dark:bg-gradient-to-b dark:from-[#1b1c2d] dark:to-[#11131c] rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-white/[0.08] dark:border-t-purple-400/60 shadow-xs dark:shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(168,85,247,0.2)] relative overflow-hidden flex flex-col justify-between group">
           {/* Subtle Purple Ambient Lighting */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full bg-purple-500/10 dark:bg-purple-500/15 blur-2xl group-hover:scale-125 transition-transform" />
 
@@ -158,7 +158,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
         </div>
 
         {/* Card 5: Ganancia Limpia Negocio (Luminous Hero Card) */}
-        <div className="bg-gradient-to-br from-[#064e3b] via-[#043729] to-[#021f17] text-white rounded-2xl p-4 sm:p-5 shadow-xl shadow-emerald-950/40 dark:shadow-[0_14px_34px_rgba(6,78,59,0.35),inset_0_1px_0_rgba(52,211,153,0.4)] border border-emerald-500/60 dark:border-emerald-400/60 dark:border-t-emerald-300/80 relative overflow-hidden flex flex-col justify-between group transition-all hover:-translate-y-0.5">
+        <div className="card-interactive bg-gradient-to-br from-[#064e3b] via-[#043729] to-[#021f17] text-white rounded-2xl p-4 sm:p-5 shadow-xl shadow-emerald-950/40 dark:shadow-[0_14px_34px_rgba(6,78,59,0.35),inset_0_1px_0_rgba(52,211,153,0.4)] border border-emerald-500/60 dark:border-emerald-400/60 dark:border-t-emerald-300/80 relative overflow-hidden flex flex-col justify-between group">
           {/* Radiant Emerald Ambient Lighting */}
           <div className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full bg-emerald-400/25 blur-2xl group-hover:scale-125 transition-transform" />
 
@@ -199,7 +199,7 @@ export const SummaryCards: React.FC<SummaryCardsProps> = ({
 
       {/* Arqueo de Entradas en Caja (Efectivo USD, Efectivo Bs, Banco/Digital) */}
       {showArqueo && (
-        <div className="bg-white dark:bg-gradient-to-b dark:from-[#171a26] dark:to-[#11131b] rounded-2xl p-4 border border-slate-200 dark:border-white/[0.08] shadow-xs dark:shadow-[0_8px_20px_rgba(0,0,0,0.3)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div className="card-interactive bg-white dark:bg-gradient-to-b dark:from-[#171a26] dark:to-[#11131b] rounded-2xl p-4 border border-slate-200 dark:border-white/[0.08] shadow-xs dark:shadow-[0_8px_20px_rgba(0,0,0,0.3)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300/40 shrink-0">
               <Coins className="w-4 h-4" />

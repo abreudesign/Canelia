@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { CurrencyMode, ExpenseItem, Supplier } from '../types';
 import { formatBs, formatUSD } from '../utils/calculations';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface SupplierManagerModalProps {
   isOpen: boolean;
@@ -151,9 +152,10 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overscroll-contain">
-      <div
+      <motion.div
         {...mainA11y.dialogProps}
-        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+        {...modalPanelMotionProps}
+        className="bg-white dark:bg-[#151821] rounded-2xl max-w-3xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 dark:border-[#292f42] overflow-hidden focus:outline-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 dark:border-[#292f42] shrink-0">
@@ -431,14 +433,15 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
             Cerrar
           </button>
         </div>
-      </div>
+      </motion.div>
 
       {/* Confirmation Modal: Single Supplier Delete */}
       {supplierToDelete && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div
+          <motion.div
             {...singleDeleteA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -472,29 +475,30 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSupplierToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmSingleDelete}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Sí, Eliminar Proveedor
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Confirmation Modal: Batch Delete */}
       {showBatchDeleteConfirm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div
+          <motion.div
             {...batchDeleteA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -528,29 +532,30 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowBatchDeleteConfirm(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmBatchDelete}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Sí, Eliminar ({selectedIds.size})
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
       {/* Confirmation Modal: Delete Demo Suppliers */}
       {showDemoDeleteConfirm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div
+          <motion.div
             {...demoDeleteA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 focus:outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
               <div className="flex items-center gap-3">
@@ -596,20 +601,20 @@ export const SupplierManagerModal: React.FC<SupplierManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowDemoDeleteConfirm(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmDemoDelete}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Eliminar Proveedores de Ejemplo
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>

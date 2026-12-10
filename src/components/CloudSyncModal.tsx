@@ -31,7 +31,8 @@ import {
 import { Sale } from '../types';
 import { bulkUploadSalesToCloud } from '../utils/cloudSync';
 import { getDeletedSaleIds } from '../utils/storage';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface CloudSyncModalProps {
   isOpen: boolean;
@@ -184,8 +185,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overscroll-contain">
-      <div
+      <motion.div
         {...dialogProps}
+        {...modalPanelMotionProps}
         className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[92dvh] overflow-hidden flex flex-col outline-hidden"
       >
         {/* Header */}
@@ -464,7 +466,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };

@@ -3,7 +3,8 @@ import { Mic, MicOff, Sparkles, X, Check, Volume2, AlertCircle, ShoppingBag } fr
 import { ProductCatalogItem, Sale } from '../types';
 import { parseVoiceOrder, voiceOrderToDraftSale, ParsedVoiceSale } from '../utils/voiceParser';
 import { formatUSD, formatBs } from '../utils/calculations';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { motion } from 'motion/react';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 // TypeScript declaration for Web Speech API
 interface SpeechRecognitionEvent extends Event {
@@ -44,12 +45,14 @@ interface VoiceOrderButtonProps {
   catalog: ProductCatalogItem[];
   defaultTasa: number;
   onOrderParsed: (draftSale: Sale) => void;
+  hideFab?: boolean;
 }
 
 export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   catalog,
   defaultTasa,
   onOrderParsed,
+  hideFab = false,
 }) => {
   const [isListening, setIsListening] = useState(false);
   const [isSupported, setIsSupported] = useState(true);
@@ -88,7 +91,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
 
   // Hide FAB automatically whenever any dialog/modal is open
   useEffect(() => {
-    if (typeof document === 'undefined') return;
+    if (hideFab || typeof document === 'undefined') return;
     const syncDialogState = () => {
       setIsAnyModalOpen(Boolean(document.querySelector('[role="dialog"]')));
     };
@@ -96,7 +99,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
     const observer = new MutationObserver(syncDialogState);
     observer.observe(document.body, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, []);
+  }, [hideFab]);
 
   // Global trigger listener: allows external controls to trigger voice mode
   useEffect(() => {
@@ -233,8 +236,8 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
 
   return (
     <>
-      {/* Floating Action Button (FAB) at Bottom-Right - hidden while any modal is open */}
-      {!showHud && !isAnyModalOpen && (
+      {/* Floating Action Button (FAB) at Bottom-Right - omitted when hideFab is true */}
+      {!hideFab && !showHud && !isAnyModalOpen && (
         <div className="fixed bottom-6 right-5 sm:bottom-7 sm:right-7 z-40 flex flex-col items-end gap-2 select-none">
           {/* Floating Voice Button */}
           <button
@@ -278,9 +281,10 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 overscroll-contain animate-in fade-in"
           onClick={(e) => e.stopPropagation()}
         >
-          <div 
+          <motion.div 
             {...dialogProps}
-            className="w-full max-w-lg max-h-[92dvh] bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-4 sm:p-5 space-y-4 animate-in slide-in-from-bottom duration-200 flex flex-col overflow-hidden outline-hidden"
+            {...modalPanelMotionProps}
+            className="w-full max-w-lg max-h-[92dvh] bg-[#12151e] text-white rounded-3xl border border-white/10 shadow-2xl p-4 sm:p-5 space-y-4 flex flex-col overflow-hidden outline-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             
@@ -485,7 +489,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
               </div>
             </div>
 
-          </div>
+          </motion.div>
         </div>
       )}
     </>

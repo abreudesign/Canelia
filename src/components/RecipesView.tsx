@@ -16,16 +16,19 @@ import {
   Scale,
   X
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { RecipeModal } from './RecipeModal';
 import { RecipeDetailModal } from './RecipeDetailModal';
 import { ProductSymbolIcon } from './ProductSymbolIcon';
-import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { CardsGridSkeleton } from './LoadingSkeletons';
+import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface RecipesViewProps {
   recipes: Recipe[];
   catalog: ProductCatalogItem[];
   expenses: ExpenseItem[];
   tasaCambio: number;
+  isLoading?: boolean;
   onSaveRecipe: (recipe: Recipe) => void;
   onDeleteRecipe: (id: string) => void;
 }
@@ -35,6 +38,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   catalog,
   expenses,
   tasaCambio,
+  isLoading = false,
   onSaveRecipe,
   onDeleteRecipe,
 }) => {
@@ -139,8 +143,9 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
 
         <div className="flex items-center gap-2.5">
           <button
+            type="button"
             onClick={handleOpenCreate}
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-md shadow-amber-500/20 transition-all flex items-center gap-2 cursor-pointer"
+            className="btn-primary px-4 py-2 text-xs rounded-xl flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
             Nueva Receta
@@ -183,7 +188,9 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       </div>
 
       {/* Recipe Cards Grid */}
-      {filteredRecipes.length === 0 ? (
+      {isLoading ? (
+        <CardsGridSkeleton cards={6} />
+      ) : filteredRecipes.length === 0 ? (
         <div className="p-12 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-800/30">
           <ChefHat className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-700 dark:text-slate-200">No se encontraron recetas</h3>
@@ -191,8 +198,9 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
             {searchTerm ? 'No hay recetas que coincidan con la búsqueda.' : 'Crea tu primera receta para calcular costos de producción exactos.'}
           </p>
           <button
+            type="button"
             onClick={handleOpenCreate}
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-amber-600 hover:bg-amber-700 text-white transition-all shadow-sm"
+            className="btn-primary px-4 py-2 text-xs rounded-xl"
           >
             + Crear Nueva Receta
           </button>
@@ -211,7 +219,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
             return (
               <div
                 key={recipe.id}
-                className="group flex flex-col rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/90 shadow-2xs hover:shadow-lg hover:border-amber-400/60 dark:hover:border-amber-500/60 transition-all duration-200 overflow-hidden"
+                className="card-interactive group flex flex-col rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/90 shadow-2xs hover:border-amber-400/60 dark:hover:border-amber-500/60 overflow-hidden"
               >
                 {/* Top Card Gradient Header with Simplified Vector Symbol */}
                 <div className="relative overflow-hidden p-4 border-b border-slate-100 dark:border-slate-700/60 bg-gradient-to-r from-amber-500/5 via-orange-500/5 to-transparent">
@@ -301,11 +309,12 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                   {/* Card Action Buttons */}
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-1.5">
                     <button
+                      type="button"
                       onClick={() => setSelectedDetailRecipe(recipe)}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors flex items-center gap-1"
+                      className="btn-ghost px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1"
                       title="Ver Ficha Técnica imprimible"
                     >
-                      <Eye className="w-3.5 h-3.5 text-slate-500" />
+                      <Eye className="w-3.5 h-3.5 text-slate-400" />
                       Ficha
                     </button>
 
@@ -441,9 +450,10 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       {/* Delete Recipe Confirmation Modal (replaces native confirm() blocked in iframes) */}
       {recipeToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
+          <motion.div
             {...deleteModalA11y.dialogProps}
-            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] animate-in fade-in zoom-in-95 duration-150 outline-hidden"
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] outline-hidden"
           >
             <div className="flex items-start justify-between gap-3 mb-3">
               <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
@@ -490,7 +500,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRecipeToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-xl transition-colors cursor-pointer"
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
               >
                 Cancelar
               </button>
@@ -500,13 +510,13 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                   onDeleteRecipe(recipeToDelete.id);
                   setRecipeToDelete(null);
                 }}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500 rounded-xl transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+                className="btn-danger px-4 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Eliminar Ficha
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
 
