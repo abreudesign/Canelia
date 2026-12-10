@@ -334,3 +334,15 @@ export interface ExternalInvestment {
   updatedAt: number;
 }
 
+export interface AddOn {
+  id: string;
+  nombre: string;
+  fuente: 'receta' | 'insumo';
+  refId: string; // id de la receta (Recipe) o del insumo / catálogo (ProductCatalogItem o gasto)
+  costoPorcionBs: number; // derivado del costo de la receta o del precio unitario del insumo
+  precioVentaBs: number; // lo define la dueña en el formulario
+  activo: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+}
+

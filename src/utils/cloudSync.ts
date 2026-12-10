@@ -8,7 +8,7 @@ import {
   getDocs
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { CostDistributionConfig, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
+import { AddOn, CostDistributionConfig, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
 
 const SALES_COLLECTION = 'sales';
 const PRODUCTS_COLLECTION = 'products';
@@ -17,6 +17,7 @@ const EXPENSES_COLLECTION = 'expenses';
 const SUPPLIERS_COLLECTION = 'suppliers';
 const INVESTMENTS_COLLECTION = 'investments';
 const RECIPES_COLLECTION = 'recipes';
+const ADDONS_COLLECTION = 'addons';
 
 // Quota exhaustion tracking to prevent hammering Firebase when daily free write limit is reached
 let _cloudQuotaExhausted = false;
@@ -640,6 +641,88 @@ export async function bulkUploadRecipesToCloud(recipes: Recipe[], userId?: strin
     for (const rec of recipes) {
       const ref = doc(db, RECIPES_COLLECTION, rec.id);
       const payload: any = { ...rec };
+      if (userId) payload.userId = userId;
+      const cleanPayload = sanitizeForFirestore(payload);
+      batch.set(ref, cleanPayload, { merge: true });
+    }
+    await batch.commit();
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
+export function subscribeToCloudAddOns(
+  callback: (addons: AddOn[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  try {
+    const colRef = collection(db, ADDONS_COLLECTION);
+    return onSnapshot(
+      colRef,
+      (snapshot) => {
+        const addons: AddOn[] = [];
+        snapshot.forEach((docSnap) => {
+          addons.push({ ...(docSnap.data() as AddOn), id: docSnap.id });
+        });
+        callback(addons);
+      },
+      (error) => {
+        console.error('Error listening to cloud add-ons:', error);
+        if (isQuotaExhaustedError(error)) {
+          setCloudQuotaExhausted(true);
+        }
+        if (onError) onError(error);
+      }
+    );
+  } catch (err: any) {
+    console.error('Error setting up add-ons cloud listener:', err);
+    if (onError) onError(err);
+    return () => {};
+  }
+}
+
+export async function saveAddOnToCloud(addon: AddOn, userId?: string): Promise<void> {
+  if (_cloudQuotaExhausted) return;
+  try {
+    const ref = doc(db, ADDONS_COLLECTION, addon.id);
+    const payload: any = { ...addon };
+    if (userId) payload.userId = userId;
+    const cleanPayload = sanitizeForFirestore(payload);
+    await setDoc(ref, cleanPayload, { merge: true });
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function deleteAddOnFromCloud(addonId: string): Promise<void> {
+  if (_cloudQuotaExhausted) return;
+  try {
+    const ref = doc(db, ADDONS_COLLECTION, addonId);
+    await deleteDoc(ref);
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function bulkUploadAddOnsToCloud(addons: AddOn[], userId?: string): Promise<void> {
+  if (!addons || addons.length === 0 || _cloudQuotaExhausted) return;
+  try {
+    const batch = writeBatch(db);
+    for (const item of addons) {
+      const ref = doc(db, ADDONS_COLLECTION, item.id);
+      const payload: any = { ...item };
       if (userId) payload.userId = userId;
       const cleanPayload = sanitizeForFirestore(payload);
       batch.set(ref, cleanPayload, { merge: true });

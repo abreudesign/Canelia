@@ -1,4 +1,4 @@
-import { CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
+import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
 import {
   DEFAULT_CATALOG,
   DEFAULT_COST_CONFIG,
@@ -7,6 +7,7 @@ import {
   INITIAL_RECIPES,
   INITIAL_SALES,
   INITIAL_SUPPLIERS,
+  INITIAL_ADDONS,
   BATCH_20261126_EXPENSES,
   BATCH_20261126_RELINK_MAP,
 } from '../data/initialData';
@@ -521,6 +522,7 @@ const RECIPE_SEED_FLAGS = [
   { id: 'rec-galletas-craqueladas-22', key: 'canelia_galletas_craqueladas_seeded_v1' },
   { id: 'rec-borek-empanada-turca', key: 'canelia_borek_seeded_v1' },
   { id: 'rec-torta-fria-fresa', key: 'canelia_torta_fria_fresa_seeded_v1' },
+  { id: 'rec-torta-tres-leches', key: 'canelia_torta_tres_leches_seeded_v1' },
   { id: 'prep-crema-pastelera-fresas', key: 'canelia_prep_crema_pastelera_seeded_v1' },
   { id: 'prep-nevado', key: 'canelia_prep_nevado_seeded_v1' },
   { id: 'prep-almibar', key: 'canelia_prep_almibar_seeded_v1' },
@@ -810,6 +812,82 @@ export function markRecipesAutoSyncedToCatalog(ids: string[]): void {
     }
   } catch (e) {
     console.error('Error saving auto-synced recipe catalog IDs:', e);
+  }
+}
+
+const ADDONS_STORAGE_KEY = 'canelia_addons_v1';
+const DELETED_ADDONS_KEY = 'canelia_deleted_addons_v1';
+
+export function loadAddOnsFromStorage(): AddOn[] {
+  try {
+    const raw = localStorage.getItem(ADDONS_STORAGE_KEY);
+    if (raw === null) {
+      saveAddOnsFromStorage(INITIAL_ADDONS);
+      return INITIAL_ADDONS;
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return INITIAL_ADDONS;
+
+    const deletedIds = getDeletedAddOnIds();
+    let updatedList: AddOn[] = parsed;
+    let changed = false;
+
+    for (const init of INITIAL_ADDONS) {
+      if (!deletedIds.has(init.id) && !updatedList.some((item) => item.id === init.id)) {
+        updatedList.push(init);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      saveAddOnsFromStorage(updatedList);
+    }
+
+    return updatedList;
+  } catch (e) {
+    console.error('Error loading add-ons from storage', e);
+    return INITIAL_ADDONS;
+  }
+}
+
+export function saveAddOnsFromStorage(addons: AddOn[]): void {
+  try {
+    localStorage.setItem(ADDONS_STORAGE_KEY, JSON.stringify(addons));
+  } catch (e) {
+    console.error('Error saving add-ons to storage', e);
+  }
+}
+
+export function getDeletedAddOnIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_ADDONS_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markAddOnAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedAddOnIds();
+    set.add(id);
+    localStorage.setItem(DELETED_ADDONS_KEY, JSON.stringify(Array.from(set)));
+  } catch (e) {
+    console.error('Error marking add-on as deleted:', e);
+  }
+}
+
+export function unmarkAddOnAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedAddOnIds();
+    if (set.has(id)) {
+      set.delete(id);
+      localStorage.setItem(DELETED_ADDONS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {
+    console.error('Error unmarking add-on as deleted:', e);
   }
 }
 

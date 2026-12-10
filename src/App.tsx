@@ -512,6 +512,12 @@ export default function App() {
         { id: 'rec-roles-canela-16', key: 'canelia_roles_canela_cloud_seeded_v1' },
         { id: 'rec-galletas-craqueladas-22', key: 'canelia_galletas_craqueladas_cloud_seeded_v1' },
         { id: 'rec-borek-empanada-turca', key: 'canelia_borek_cloud_seeded_v1' },
+        { id: 'rec-torta-fria-fresa', key: 'canelia_torta_fria_fresa_cloud_seeded_v1' },
+        { id: 'rec-torta-tres-leches', key: 'canelia_torta_tres_leches_cloud_seeded_v1' },
+        { id: 'prep-crema-pastelera-fresas', key: 'canelia_prep_crema_pastelera_cloud_seeded_v1' },
+        { id: 'prep-nevado', key: 'canelia_prep_nevado_cloud_seeded_v1' },
+        { id: 'prep-almibar', key: 'canelia_prep_almibar_cloud_seeded_v1' },
+        { id: 'prep-bizcocho', key: 'canelia_prep_bizcocho_cloud_seeded_v1' },
       ];
 
       const currentExp = loadExpensesFromStorage();

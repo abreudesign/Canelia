@@ -54,5 +54,10 @@ service cloud.firestore {
     match /telegramExpenseDrafts/{draftId} {
       allow read, write: if true;
     }
+
+    // Add-ons collection
+    match /addons/{addonId} {
+      allow read, write: if true;
+    }
   }
 }
