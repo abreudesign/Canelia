@@ -530,8 +530,9 @@ async function extractSupermarketOfferFromPhoto(params: {
   if (!process.env.GEMINI_API_KEY) return {};
 
   const ai = getAI();
-  const prompt = `Eres un lector rápido de etiquetas de precio en supermercados venezolanos.
-Extrae del producto o hablador en la foto (+ comentario del usuario) el nombre del insumo, el precio de venta, su moneda (USD o Bs) y el peso/cantidad del empaque (kg, g, l, ml, unidad).
+  const prompt = `Eres un lector rápido de etiquetas y habladores de precio en supermercados venezolanos.
+Extrae del producto o hablador en la foto (+ comentario del usuario) el nombre del insumo con su marca, el precio de venta, su moneda (USD o Bs) y el peso/cantidad del empaque (kg, g, l, ml, unidad).
+CONTEXTO VENEZUELA MUY IMPORTANTE: En los habladores de supermercado en Venezuela, las palabras "Ref", "REF", "Ref.", "REF:" o "R." seguidas de un número (aunque NO tengan el símbolo "$") significan DÓLARES ESTADOUNIDENSES ("USD"). Nunca confundas "Ref 2,50" con un código de referencia; es $2.50 USD. Códigos de barras o SKU largos sin decimales no son precios.
 Comentario del dueño: "${params.caption || ''}"`;
 
   const responseSchema = {
@@ -539,7 +540,7 @@ Comentario del dueño: "${params.caption || ''}"`;
     properties: {
       producto: { type: Type.STRING },
       precioOferta: { type: Type.NUMBER },
-      monedaOferta: { type: Type.STRING, description: 'USD o Bs' },
+      monedaOferta: { type: Type.STRING, description: 'USD (incluye precios marcados como Ref / $) o Bs' },
       cantidad: { type: Type.NUMBER },
       unidad: { type: Type.STRING, description: 'kg, g, l, ml, o unidad' },
       comercio: { type: Type.STRING },
@@ -561,16 +562,21 @@ Comentario del dueño: "${params.caption || ''}"`;
           responseSchema,
         },
       }),
-      3200,
+      5500,
       'supermarket-photo-extract'
     );
     const rawText = (res?.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     const parsed = JSON.parse(rawText);
     const mon = String(parsed?.monedaOferta || '').toUpperCase();
+    const parsedMon: 'USD' | 'Bs' | undefined = /\b(?:BS|BSF|BSD|BOLIVAR|BOLIVARES)\b/.test(mon)
+      ? 'Bs'
+      : /\b(?:USD|REF|DOLAR|DOLARES)\b|\$/.test(mon)
+      ? 'USD'
+      : undefined;
     return {
       producto: typeof parsed?.producto === 'string' && parsed.producto.trim() ? parsed.producto.trim() : undefined,
       precioOferta: typeof parsed?.precioOferta === 'number' && parsed.precioOferta > 0 ? parsed.precioOferta : undefined,
-      monedaOferta: mon === 'BS' ? 'Bs' : mon === 'USD' ? 'USD' : undefined,
+      monedaOferta: parsedMon,
       cantidad: typeof parsed?.cantidad === 'number' && parsed.cantidad > 0 ? parsed.cantidad : undefined,
       unidad: typeof parsed?.unidad === 'string' && parsed.unidad.trim() ? parsed.unidad.trim() : undefined,
       comercio: typeof parsed?.comercio === 'string' && parsed.comercio.trim() ? parsed.comercio.trim() : undefined,
@@ -591,10 +597,11 @@ function parseOfferFallbackFromText(question: string): {
   let precioOferta: number | undefined;
   let monedaOferta: 'USD' | 'Bs' | undefined;
 
-  const bsM = clean.match(/(?:a|en|por|vale|cuesta)?\s*(\d+(?:\.\d+)?)\s*(?:bs|bolivares|bsf)\b/i);
+  const bsM = clean.match(/(?:a|en|por|vale|cuesta)?\s*(\d+(?:\.\d+)?)\s*(?:bs|bolivares|bsf|bsd)\b/i);
   const usdM =
     clean.match(/\$\s*(\d+(?:\.\d+)?)/) ||
-    clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|(?:usd|dolares?|dolar)\b)/i);
+    clean.match(/\b(?:ref\.?|usd)\s*:?\s*(\d+(?:\.\d+)?)/i) ||
+    clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|(?:ref\.?|usd|dolares?|dolar)\b)/i);
   const barePriceM = clean.match(/\b(?:esta\s+a|a)\s+(\d+(?:\.\d+)?)\b/i);
 
   if (bsM?.[1]) {
@@ -1026,13 +1033,19 @@ Reglas de extracción (MUY IMPORTANTE):
    - Si hay varias marcas, sabores, presentaciones o tamaños distintos en la foto (ej. Natulac 340 g vs Cemil 395 g vs Maita 354 g), extráelos como ítems SEPARADOS.
    - Solo omite artículos si NO tienen precio legible en la foto o están demasiado borrosos/cortados como para confirmar su precio.
 3. PARA CADA PRODUCTO EXTRAE CON PRECISIÓN:
-   - "nombreConMarca": Nombre completo del producto INCLUYENDO su marca y variante/presentación si aparece en el empaque/hablador (ej. "Leche Condensada Azucarada Natulac", "Crema Tres Leches Master Top", "Harina de Maíz Blanco P.A.N.", "Mantequilla con Sal Mavesa"). No inventes marcas que no se lean.
+   - "nombreConMarca": Nombre completo del producto INCLUYENDO su marca y variante/presentación si aparece en el empaque o en el hablador (ej. "Leche Condensada Azucarada Natulac", "Crema Tres Leches Master Top", "Harina de Maíz Blanco P.A.N.", "Mantequilla con Sal Mavesa"). No inventes marcas que no se lean.
    - "cantidad": Número de envases/unidades que cubre el precio mostrado (normalmente 1 si es precio unitario/por envase; o 6, 12, 24, 30 si es un bulto, pack, caja o cartón). NUNCA pongas aquí los gramos ni mililitros del peso neto.
    - "unidad": Tipo de envase o unidad ('lata', 'frasco', 'botella', 'paquete', 'bolsa', 'pote', 'sobre', 'caja', 'bandeja', 'carton30', 'kg', 'l', 'unidad').
-   - "capacidad": Capacidad, peso neto o volumen POR UNIDAD leído en la etiqueta/envase/hablador CON su unidad (ej. "340 g", "395 g", "1 L", "500 ml", "900 g", "1 kg", "30 huevos").
-   - "precio": Valor numérico del precio como número decimal con punto. Convierte formato venezolano (ej. "1.860,33" -> 1860.33, "3.500,00" -> 3500, "1,98" -> 1.98). Si el hablador muestra precio en USD ($/REF) y en Bs, prioriza el de USD si está claro y explícito; si solo hay uno, usa ese.
-   - "moneda": "USD" o "Bs".
-   - "info": Información útil adicional visible en la etiqueta, envase o hablador (o en el caption) que ayude de referencia: ej. "Abrefácil · Incluye IVA", "Precio al mayor desde 6 u.", "Bulto x 12", "Sabor vainilla", "Oferta válida hoy". Máximo 90 caracteres, solo datos reales visibles.`;
+   - "capacidad": Capacidad, peso neto o volumen POR UNIDAD leído en la etiqueta/envase/hablador CON su unidad (ej. "340 g", "395 g", "1 L", "500 ml", "900 g", "1 kg", "30 huevos"). Si la etiqueta del supermercado dice algo abreviado como "340GR", "1LT" o "500ML", ponlo en capacidad como "340 g", "1 L", "500 ml".
+   - "precio" y "moneda" (REGLA CRÍTICA DE HABLADORES EN VENEZUELA):
+     * En etiquetas y habladores de supermercados venezolanos, el precio en dólares casi siempre viene marcado SIN símbolo "$" usando palabras como **"Ref"**, **"REF"**, **"Ref."**, **"REF:"**, **"R."**, **"PVP Ref"**, **"Precio Ref"** o **"Divisa"** seguido de un número (ej. "Ref 1.98", "REF: 2,50", "Ref. 4,20"). ESO ES EL PRECIO EN DÓLARES ("moneda": "USD"), ¡NO es un código de referencia ni SKU!
+     * Si el hablador muestra precio en "Ref" / "$" / "USD" Y también su equivalente en "Bs" / "Bs.D", prioriza el precio en "USD" ("Ref") porque es más exacto frente a cambios de tasa.
+     * Si SOLO muestra "Bs" / "Bs." / "Bs.D", usa ese número y "moneda": "Bs".
+     * Si SOLO muestra "Ref 2,50" (sin "$" y sin "Bs"), pon "precio": 2.5 y "moneda": "USD".
+     * Si el hablador desglosa Base + IVA y muestra un Total final, usa el total final; si dice "Ref 2,50 + IVA" sin calcular el total, usa 2.50 y anota "+ IVA" en "info".
+     * Convierte siempre formato numérico venezolano a punto decimal (ej. "1.860,33" -> 1860.33, "3.500,00" -> 3500, "1,98" -> 1.98).
+     * IGNORA códigos de barras (759...), códigos internos/SKU/PLU (COD, INT, ART) o fechas como precio.
+   - "info": Información útil adicional visible en la etiqueta, envase o hablador (o en el caption) que ayude de referencia: ej. "Ref. + IVA", "Exento", "Abrefácil", "Precio al mayor desde 6 u.", "Bulto x 12", "Sabor vainilla", "Oferta válida hoy". Máximo 90 caracteres, solo datos reales visibles.`;
 
   const responseSchema = {
     type: Type.OBJECT,
@@ -1064,11 +1077,11 @@ Reglas de extracción (MUY IMPORTANTE):
             },
             precio: {
               type: Type.NUMBER,
-              description: 'Precio numérico estándar (con punto decimal).',
+              description: 'Precio numérico estándar (con punto decimal). Si dice Ref 1,98 el precio es 1.98.',
             },
             moneda: {
               type: Type.STRING,
-              description: 'USD o Bs',
+              description: 'USD (para $, USD o Ref/REF) o Bs (para Bs/Bs.D)',
             },
             info: {
               type: Type.STRING,
@@ -1082,9 +1095,9 @@ Reglas de extracción (MUY IMPORTANTE):
     required: ['items'],
   };
 
-  const modelsToTry: Array<{ model: string; useThinkingLow: boolean; timeoutMs: number }> = [
-    { model: 'gemini-4-hydrogen', useThinkingLow: true, timeoutMs: 18000 },
-    { model: 'gemini-3.5-flash-lite', useThinkingLow: false, timeoutMs: 10000 },
+  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel; timeoutMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MEDIUM, timeoutMs: 20000 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 10000 },
   ];
 
   for (const attempt of modelsToTry) {
@@ -1101,8 +1114,8 @@ Reglas de extracción (MUY IMPORTANTE):
           config: {
             responseMimeType: 'application/json',
             responseSchema,
-            ...(attempt.useThinkingLow
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            ...(attempt.thinkingLevel
+              ? { thinkingConfig: { thinkingLevel: attempt.thinkingLevel } }
               : {}),
           },
         }),
@@ -1122,7 +1135,12 @@ Reglas de extracción (MUY IMPORTANTE):
         const nombreConMarca =
           typeof rawItem?.nombreConMarca === 'string' ? rawItem.nombreConMarca.trim() : '';
         if (!nombreConMarca) continue;
-        const mon = String(rawItem?.moneda || '').toUpperCase();
+        const mon = String(rawItem?.moneda || '').toUpperCase().trim();
+        const parsedMoneda: 'USD' | 'Bs' | undefined = /\b(?:BS|BSF|BSD|BOLIVAR|BOLIVARES|VEF)\b/.test(mon)
+          ? 'Bs'
+          : /\b(?:USD|REF|DOLAR|DOLARES|DIVISA)\b|\$/.test(mon)
+          ? 'USD'
+          : undefined;
         const precio =
           typeof rawItem?.precio === 'number' && Number.isFinite(rawItem.precio) && rawItem.precio > 0
             ? rawItem.precio
@@ -1142,7 +1160,7 @@ Reglas de extracción (MUY IMPORTANTE):
             typeof rawItem?.capacidad === 'string' ? rawItem.capacidad : undefined
           ),
           precio,
-          moneda: mon === 'BS' ? 'Bs' : mon === 'USD' ? 'USD' : undefined,
+          moneda: parsedMoneda,
           info:
             typeof rawItem?.info === 'string' && rawItem.info.trim()
               ? rawItem.info.trim()
