@@ -1,8 +1,10 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  AddOn,
   ExpenseCategory,
   ExpenseItem,
   ExpenseType,
+  ProductCatalogItem,
   Recipe,
   Supplier,
   TelegramExpenseDraft,
@@ -115,7 +117,11 @@ function getAI(): GoogleGenAI {
 /**
  * Classifies incoming Telegram text/transcript as 'expense', 'sale', 'query', or 'ambiguous'.
  */
-export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' | 'query' | 'ambiguous' {
+export function classifyTelegramMessageIntent(
+  text: string,
+  activeAddOnNames: string[] = [],
+  hasRecentContext: boolean = false
+): 'expense' | 'sale' | 'query' | 'ambiguous' {
   const raw = (text || '').trim();
   if (!raw) return 'ambiguous';
 
@@ -125,7 +131,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   if (/^\/(?:pedido|pedidos|venta|ventas)\b/i.test(raw)) {
     return 'sale';
   }
-  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa)\b/i.test(raw)) {
+  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa|presupuesto|cotizar|cotizacion|ayuda|start)\b/i.test(raw)) {
     return 'query';
   }
 
@@ -135,6 +141,8 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   const isExplicitSaleLog =
     !isHowToQuestion &&
+    !hasQuestionMark &&
+    !/\b(?:cuant[oa]s?|quien(?:es)?)\b/.test(norm) &&
     (/\b(entro\s+un\s+pedido|me\s+pidio|me\s+encargo|me\s+compro|me\s+compraron|vendimos|vendi\s+\d*\s*\w+|vendio\s+\d*\s*\w+)\b/.test(
       norm
     ) ||
@@ -145,6 +153,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   const isExplicitExpenseLog =
     !isHowToQuestion &&
+    !hasQuestionMark &&
     (/\b(gaste\s+\d|compre\s+\d|pague\s+\d)\b/.test(norm) ||
       /\b(?:registra|registrar|registrame|anota|anotar|anotame|guarda|guardar|guardame|agrega|agregar|ingresa|ingresar|carga|cargar|mete|meter)\s+(?:esta\s+|este\s+|la\s+|el\s+|una?\s+|un\s+)?(?:gasto|compra|factura|boleta|recibo)\b/.test(
         norm
@@ -154,10 +163,16 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   const queryStrongPatterns = [
     /\b(compara|comparar|comparame|comparacion|comparativa)\b/,
+    /\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/,
+    /\b(nueva\s+receta|crear\s+receta|agregar\s+receta|guardar\s+receta|armar\s+receta)\b/,
+    /\b(me\s+deben|quien(?:es)?\s+me\s+deben|deudores|fiados?|cuentas?\s+por\s+cobrar)\b/,
+    /\b(tendencias?|mas\s+rentable|menos\s+rentable|rentabilidad|deja\s+mas\s+ganancia|dejan\s+mas\s+ganancia|(?:a?\s*donde|adonde)\s+se\s+va\s+(?:la\s+plata|el\s+dinero)|analisis\s+del?\s+negocio|top\s+(?:productos|tortas|ventas)|productos?\s+mas\s+vendidos?)\b/,
+    /\b(estoy\s+en\s+el\s+super|la\s+compro|lo\s+compro|me\s+conviene|vale\s+la\s+pena\s+comprar)\b/,
+    /\b(?:torta|tarta|receta|ponque|quesillo|marquesa)\b[^.!?\n]*\blleva\b\s+[^.!?\n]*\d+\s*(?:g|gr|gramos?|kg|ml|l|litros?|huevos?|u)\b/,
     /\b(sale\s+mejor|sale\s+mas\s+barato|es\s+mas\s+barat[oa]|cuesta\s+menos|cual\s+(?:conviene|es\s+mejor)|cuales?\s+(?:convienen|son\s+mejores)|mejor\s+precio|mejores\s+precios|donde\s+(?:es|sale|esta)\s+mas\s+barat[oa])\b/,
     /\b(vs\.?|versus|contra\s+(?:los?\s+)?(?:gastos?|insumos?|recetas?|proveedores?|precios?))\b/,
     /\b(en cuanto|a cuanto|a como)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|cuesta|esta)\b/,
-    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|he\s+vendido|he\s+gastado|llevo|me\s+ahorro|ahorro)\b/,
+    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|vendi|vendimos|se\s+vendio|he\s+vendido|gaste|gastamos|he\s+gastado|llevo|llevamos|deben|me\s+ahorro|ahorro)\b/,
     /\bcuantas?\s+(ventas|pedidos|gastos|recetas|porciones|pedazos)\b/,
     /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa|ingredientes|insumos|productos)\b/,
     /^(?:el\s+|la\s+|los\s+|las\s+)?(costo|costos|precio|precios|margen|margenes|ganancia|rentabilidad|rendimiento|receta|ingredientes)\s+(de|del|para)\b/,
@@ -173,8 +188,30 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
     return 'query';
   }
 
+  const hasMoneyBeforeFollowUp =
+    /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) ||
+    /\$\s*\d+/.test(raw);
+  if (
+    hasRecentContext &&
+    !isExplicitTransactionLog &&
+    !hasMoneyBeforeFollowUp &&
+    /^(?:y\s+|pero\s+|entonces\s+|o\s+(?:si\s+)?|y\s+si\s+|con\s+|sin\s+|tambien\s+)/.test(norm)
+  ) {
+    return 'query';
+  }
+
   if (hasQuestionMark && !isExplicitTransactionLog) {
     return 'query';
+  }
+
+  // Strip dynamic active add-on phrases before checking expense keywords so ordering a cake
+  // with an add-on named like an ingredient doesn't trigger expense classification.
+  let normForExpenseCheck = norm;
+  for (const addonName of activeAddOnNames) {
+    const normAddon = normalizeText(addonName);
+    if (normAddon && normForExpenseCheck.includes(normAddon)) {
+      normForExpenseCheck = normForExpenseCheck.split(normAddon).join(' ').replace(/\s+/g, ' ').trim();
+    }
   }
 
   const expenseStrongPatterns = [
@@ -194,7 +231,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
 
   let expenseScore = isExplicitExpenseLog ? 4 : 0;
   for (const pat of expenseStrongPatterns) {
-    if (pat.test(norm)) expenseScore += 2;
+    if (pat.test(normForExpenseCheck)) expenseScore += 2;
   }
   if (/\b(en|de)\s+[a-z\s]+\s+(?:por\s+)?pago\s*movil\b/.test(norm) && !/\b(torta|tarta|pie)\b/.test(norm)) {
     expenseScore += 1;
@@ -203,6 +240,12 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   let saleScore = isExplicitSaleLog ? 4 : 0;
   for (const pat of saleStrongPatterns) {
     if (pat.test(norm)) saleScore += 2;
+  }
+  if (activeAddOnNames.some((n) => {
+    const normAddon = normalizeText(n);
+    return Boolean(normAddon && norm.includes(normAddon));
+  }) && /\b(torta|tortas|tarta|tartas|pie|pay|quesillo|marquesa|galletas?|roles?|borek|porcion)\b/.test(norm)) {
+    saleScore += 2;
   }
 
   const nonClientWords = new Set([
@@ -221,8 +264,11 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   const hasMoney =
     /\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) ||
     /\$\s*\d+/.test(raw);
+  const hasOrderOpening =
+    /^(?:una?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+(?:tortas?|tartas?|pies?|pays?|quesillos?|marquesas?|galletas?|roles?|borek)\b/.test(norm);
   const hasExplicitSaleAction =
     isExplicitSaleLog ||
+    hasOrderOpening ||
     /\b(pedido|encargo|venta|vendi|vendio|vendimos|entro un pedido|me pidio|me encargo|delivery|retiro en tienda)\b/.test(
       norm
     );
@@ -235,7 +281,7 @@ export function classifyTelegramMessageIntent(text: string): 'expense' | 'sale' 
   }
 
   if (saleScore > 0 && expenseScore === 0) {
-    // Only auto-register a sale when there is actual sale intent (order verb, money, or explicit client)
+    // Only auto-register a sale when there is actual sale intent (order verb, order opening, money, or explicit client)
     if (hasExplicitSaleAction || hasMoney || hasRealClientPhrase) {
       return 'sale';
     }
@@ -633,6 +679,150 @@ Reglas estrictas:
     notasGenerales: parsed.notasGenerales ? String(parsed.notasGenerales).trim() : undefined,
     items: normalizedItems,
   };
+}
+
+export interface GeminiExtractedOrderLine {
+  nombre: string;
+  cantidad: number;
+  precioUnitarioUSD?: number;
+  precioUnitarioBs?: number;
+  adicional: boolean;
+  addOnId?: string;
+  catalogId?: string;
+}
+
+export interface GeminiSaleOrderExtractionResult {
+  cliente: string;
+  delivery: boolean;
+  metodoPago?: 'pagomovil' | 'efectivo_usd' | 'mixto';
+  totalBs?: number;
+  totalUSD?: number;
+  descripcion?: string;
+  lineas: GeminiExtractedOrderLine[];
+}
+
+/**
+ * Uses Gemini with dynamic catalog + active add-ons list (never hardcoded)
+ * to extract customer order lines, marking any active add-ons with `adicional: true`.
+ */
+export async function extractSaleOrderWithGemini(params: {
+  orderText: string;
+  catalog: ProductCatalogItem[];
+  activeAddOns: AddOn[];
+  defaultTasa: number;
+}): Promise<GeminiSaleOrderExtractionResult | null> {
+  const { orderText, catalog, activeAddOns, defaultTasa } = params;
+  if (!orderText.trim() || !process.env.GEMINI_API_KEY) return null;
+
+  const safeTasa = defaultTasa > 0 ? defaultTasa : 865;
+  const activeCatalogSummary = catalog.slice(0, 40).map((c) => ({
+    id: c.id,
+    nombre: c.nombre,
+    tipo: c.tipo || 'otro',
+    precioUSD: c.precioSugeridoUSD || 0,
+  }));
+
+  const activeAddOnsList = activeAddOns
+    .filter((a) => a.activo && a.nombre.trim().length > 0)
+    .map((a) => ({
+      id: a.id,
+      nombre: a.nombre,
+      precioBs: a.precioVentaBs || 0,
+      precioUSD: Number(((a.precioVentaBs || 0) / safeTasa).toFixed(2)),
+    }));
+
+  const activeAddOnNamesStr = activeAddOnsList.map((a) => a.nombre).join(', ');
+
+  const systemInstruction = `Eres el asistente de pedidos de "Canelia" (pastelería y repostería artesanal en Venezuela).
+Extrae las líneas del pedido dictado o escrito en Telegram y devuelve un JSON exacto.
+
+Productos del catálogo:
+${JSON.stringify(activeCatalogSummary)}
+
+Adicionales activos disponibles (lista dinámica, NUNCA uses otros adicionales que no estén aquí):
+${JSON.stringify(activeAddOnsList)}
+
+Reglas estrictas:
+1. PRODUCTOS PRINCIPALES: Identifica el producto o los productos del catálogo pedidos (ej. torta, tarta, quesillo, galletas, roles, etc.) e inclúyelos en "lineas" con "adicional": false, "catalogId" exacto si coincide, "nombre", "cantidad" y precio si fue indicado o el del catálogo.
+2. ADICIONALES (CRÍTICO): Si el pedido menciona alguno de los adicionales activos [${activeAddOnNamesStr || 'ninguno'}] (por ejemplo "con <adicional>" o "y <adicional>"), inclúyelos como líneas separadas en "lineas" con "adicional": true, "addOnId" exacto de la lista de adicionales activos, "nombre" exacto de esa lista, "cantidad" igual al producto que acompaña, y "precioUnitarioBs" / "precioUnitarioUSD" tomados de la lista de adicionales activos. NUNCA incluyas ni inventes adicionales que no estén en esa lista activa.
+3. CLIENTE: Extrae el nombre del cliente si se menciona ("para Maria", "de Carlos", "Cliente 1"). NUNCA confundas el nombre de un producto o de un adicional con el nombre del cliente; si no se menciona cliente, devuelve "".
+4. MONTOS: Si el usuario indicó un total en Bolívares o USD, colócalo en totalBs / totalUSD. Si no indicó montos, omítelos o déjalos en 0 para usar los precios del catálogo + adicionales activos (tasa ref: ${safeTasa} Bs/$).
+5. DELIVERY Y PAGO: Detecta delivery (true/false) y metodoPago ('pagomovil' | 'efectivo_usd' | 'mixto').`;
+
+  const ai = getAI();
+  const config = {
+    systemInstruction,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        cliente: { type: Type.STRING, description: 'Nombre del cliente o vacío si no se mencionó.' },
+        delivery: { type: Type.BOOLEAN, description: 'true si solicita delivery/domicilio.' },
+        metodoPago: { type: Type.STRING, description: 'pagomovil | efectivo_usd | mixto' },
+        totalBs: { type: Type.NUMBER, description: 'Total en Bolívares solo si fue dictado explícitamente.' },
+        totalUSD: { type: Type.NUMBER, description: 'Total en USD solo si fue dictado explícitamente.' },
+        descripcion: { type: Type.STRING, description: 'Notas o detalles adicionales de decoración si los hubo.' },
+        lineas: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              nombre: { type: Type.STRING, description: 'Nombre del producto o del adicional activo.' },
+              cantidad: { type: Type.NUMBER, description: 'Cantidad pedida (default 1).' },
+              precioUnitarioUSD: { type: Type.NUMBER, description: 'Precio unitario en USD.' },
+              precioUnitarioBs: { type: Type.NUMBER, description: 'Precio unitario en Bs.' },
+              adicional: { type: Type.BOOLEAN, description: 'true si es un adicional de la lista de adicionales activos; false si es producto principal.' },
+              addOnId: { type: Type.STRING, description: 'ID exacto del adicional activo cuando adicional=true.' },
+              catalogId: { type: Type.STRING, description: 'ID exacto del producto del catálogo cuando adicional=false.' },
+            },
+            required: ['nombre', 'cantidad', 'adicional'],
+          },
+        },
+      },
+      required: ['cliente', 'delivery', 'lineas'],
+    },
+  };
+
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  for (const model of modelsToTry) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: `Pedido: "${orderText.trim()}"`,
+        config,
+      });
+      const jsonStr = cleanJsonText(response?.text || '{}');
+      const parsed = JSON.parse(jsonStr);
+      if (parsed && Array.isArray(parsed.lineas)) {
+        return {
+          cliente: typeof parsed.cliente === 'string' ? parsed.cliente.trim() : '',
+          delivery: Boolean(parsed.delivery),
+          metodoPago:
+            parsed.metodoPago === 'efectivo_usd' || parsed.metodoPago === 'mixto' || parsed.metodoPago === 'pagomovil'
+              ? parsed.metodoPago
+              : undefined,
+          totalBs: typeof parsed.totalBs === 'number' && parsed.totalBs > 0 ? parsed.totalBs : undefined,
+          totalUSD: typeof parsed.totalUSD === 'number' && parsed.totalUSD > 0 ? parsed.totalUSD : undefined,
+          descripcion: typeof parsed.descripcion === 'string' ? parsed.descripcion.trim() : '',
+          lineas: parsed.lineas
+            .filter((l: any) => l && typeof l.nombre === 'string' && l.nombre.trim().length > 0)
+            .map((l: any) => ({
+              nombre: String(l.nombre).trim(),
+              cantidad: Number(l.cantidad) > 0 ? Number(l.cantidad) : 1,
+              precioUnitarioUSD: typeof l.precioUnitarioUSD === 'number' ? l.precioUnitarioUSD : undefined,
+              precioUnitarioBs: typeof l.precioUnitarioBs === 'number' ? l.precioUnitarioBs : undefined,
+              adicional: Boolean(l.adicional),
+              addOnId: typeof l.addOnId === 'string' && l.addOnId.trim() ? l.addOnId.trim() : undefined,
+              catalogId: typeof l.catalogId === 'string' && l.catalogId.trim() ? l.catalogId.trim() : undefined,
+            })),
+        };
+      }
+    } catch (err: any) {
+      console.warn(`[ServerTelegram] extractSaleOrderWithGemini (${model}) fallback:`, err?.message || err);
+    }
+  }
+
+  return null;
 }
 
 const SUPPLIER_FILLER_TOKENS = new Set([

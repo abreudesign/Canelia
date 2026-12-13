@@ -1,3 +1,10 @@
+export interface SaleItemAddOn {
+  id: string;
+  nombre: string;
+  costoBs: number;
+  precioBs: number;
+}
+
 export interface SaleItemDetail {
   id: string;
   catalogId?: string;
@@ -7,6 +14,7 @@ export interface SaleItemDetail {
   precioUnitarioBs: number;
   subtotalBs: number;
   tipo?: 'grande' | 'pequena' | 'porcion' | 'otro';
+  addOns?: SaleItemAddOn[];
   // Product-specific cost percentages and calculated funds
   personalizarCostos?: boolean;
   costos?: CostDistributionConfig;
@@ -228,7 +236,7 @@ export interface TelegramExpenseDraftItem {
 
 export interface TelegramExpenseDraft {
   id: string;
-  draftKind: 'expense' | 'intent_resolution';
+  draftKind: 'expense' | 'intent_resolution' | 'quotation';
   chatId: string;
   messageId?: number;
   fromUser?: string;
@@ -242,6 +250,18 @@ export interface TelegramExpenseDraft {
   metodoPago: string;
   notasGenerales?: string;
   items: TelegramExpenseDraftItem[];
+  quotation?: {
+    titulo: string;
+    modo: 'custom_ingredients' | 'existing_recipe';
+    costoTotalUSD: number;
+    costoTotalBs: number;
+    precioSugeridoUSD: number;
+    precioSugeridoBs: number;
+    margenSugeridoPct: number;
+    adicionalesNombres?: string[];
+    faltantes?: string[];
+    resumenHtml?: string;
+  };
   estado: 'pendiente' | 'confirmado' | 'cancelado';
   createdExpenseIds?: string[];
   updatedRecipeNames?: string[];
@@ -338,10 +358,12 @@ export interface AddOn {
   id: string;
   nombre: string;
   fuente: 'receta' | 'insumo';
-  refId: string; // id de la receta (Recipe) o del insumo / catálogo (ProductCatalogItem o gasto)
+  refId: string; // id de la receta (Recipe) o del insumo (ProductCatalogItem)
   costoPorcionBs: number; // derivado del costo de la receta o del precio unitario del insumo
   precioVentaBs: number; // lo define la dueña en el formulario
   activo: boolean;
+  cantidadInsumo?: number; // cantidad usada si la fuente es insumo
+  unidadInsumo?: string; // ej. 'kg', 'g', 'unidad'
   createdAt?: number;
   updatedAt?: number;
 }

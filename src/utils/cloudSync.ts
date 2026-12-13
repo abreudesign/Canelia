@@ -8,7 +8,7 @@ import {
   getDocs
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { AddOn, CostDistributionConfig, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
+import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
 
 const SALES_COLLECTION = 'sales';
 const PRODUCTS_COLLECTION = 'products';
@@ -734,6 +734,43 @@ export async function bulkUploadAddOnsToCloud(addons: AddOn[], userId?: string):
       return;
     }
     throw err;
+  }
+}
+
+export async function saveDebtsToCloud(debts: CustomerDebt[]): Promise<void> {
+  if (_cloudQuotaExhausted) return;
+  try {
+    const ref = doc(db, SETTINGS_COLLECTION, 'customerDebts');
+    const cleanPayload = sanitizeForFirestore({
+      items: debts,
+      updatedAt: Date.now(),
+    });
+    await setDoc(ref, cleanPayload);
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
+export function subscribeToCloudDebts(
+  onUpdate: (debts: CustomerDebt[]) => void
+) {
+  try {
+    const ref = doc(db, SETTINGS_COLLECTION, 'customerDebts');
+    return onSnapshot(ref, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as { items?: CustomerDebt[] };
+        if (Array.isArray(data?.items)) {
+          onUpdate(data.items);
+        }
+      }
+    });
+  } catch (err) {
+    console.error('Error subscribing to cloud debts:', err);
+    return () => {};
   }
 }
 

@@ -263,8 +263,10 @@ export function reconcileSaleWithCatalog(
         matched = matchProductInCatalog(it.nombre, catalog);
       }
 
+      const itemAddOnsPerUnit = (it.addOns || []).reduce((sum, a) => sum + (a.precioBs || 0), 0);
+      const itemSubtotal = it.subtotalBs || (((it.precioUnitarioBs || 0) + itemAddOnsPerUnit) * (it.cantidad || 1));
+
       if (matched?.personalizarCostos && matched?.costos) {
-        const itemSubtotal = it.subtotalBs || (it.precioUnitarioBs || 0) * (it.cantidad || 1);
         return {
           ...it,
           catalogId: it.catalogId || matched.id,
@@ -289,40 +291,51 @@ export function reconcileSaleWithCatalog(
 
     const catalogMap = new Map(catalog.map((c) => [c.id, c]));
     const dist = computeSaleDistributionWithItems(
-      updatedItems.map((it) => ({
-        id: it.id,
-        catalogId: it.catalogId,
-        nombre: it.nombre,
-        subtotalBs: it.subtotalBs || (it.precioUnitarioBs || 0) * (it.cantidad || 1),
-        personalizarCostos: it.personalizarCostos,
-        costos: it.costos,
-      })),
+      updatedItems.map((it) => {
+        const itemAddOnsPerUnit = (it.addOns || []).reduce((sum, a) => sum + (a.precioBs || 0), 0);
+        return {
+          id: it.id,
+          catalogId: it.catalogId,
+          nombre: it.nombre,
+          subtotalBs: it.subtotalBs || (((it.precioUnitarioBs || 0) + itemAddOnsPerUnit) * (it.cantidad || 1)),
+          personalizarCostos: it.personalizarCostos,
+          costos: it.costos,
+        };
+      }),
       globalConfig,
       catalogMap,
       catalog
     );
 
+    const formatItemWithAddOns = (it: SaleItemDetail) => {
+      const base = it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre;
+      if (it.addOns && it.addOns.length > 0) {
+        return `${base} (+ ${it.addOns.map((a) => a.nombre).join(' + ')})`;
+      }
+      return base;
+    };
+
     let reconciledNombre = sale.nombreProducto;
     if (updatedItems.length === 1) {
       const onlyItem = updatedItems[0];
-      const singleItemName = onlyItem.cantidad > 1 ? `${onlyItem.cantidad}x ${onlyItem.nombre}` : onlyItem.nombre;
-      // If previous nombreProducto has '+' or mentions products not in this single item (e.g. was previously multi-item), update it
+      const hasAddOns = Boolean(onlyItem.addOns && onlyItem.addOns.length > 0);
+      const singleItemName = formatItemWithAddOns(onlyItem);
+      // If previous nombreProducto has '+' (and no addOns) or mentions products not in this single item (e.g. was previously multi-item), update it
       const prevLower = (sale.nombreProducto || '').toLowerCase();
       const onlyLower = (onlyItem.nombre || '').toLowerCase();
       if (
-        sale.nombreProducto.includes('+') ||
+        (!hasAddOns && sale.nombreProducto.includes('+')) ||
         (prevLower.includes('grande') && !onlyLower.includes('grande')) ||
         ((prevLower.includes('pequeñ') || prevLower.includes('mini')) && !onlyLower.includes('pequeñ') && !onlyLower.includes('mini'))
       ) {
         reconciledNombre = singleItemName;
       }
     } else if (updatedItems.length > 1) {
-      // If previous name had '+' but parts count doesn't match current items count, regenerate composite name
+      // If previous name had '+' but parts count doesn't match current items count (and no addOns), regenerate composite name
+      const anyAddOns = updatedItems.some((it) => it.addOns && it.addOns.length > 0);
       const parts = sale.nombreProducto.split('+');
-      if (parts.length !== updatedItems.length) {
-        reconciledNombre = updatedItems
-          .map((it) => (it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre))
-          .join(' + ');
+      if (!anyAddOns && parts.length !== updatedItems.length) {
+        reconciledNombre = updatedItems.map(formatItemWithAddOns).join(' + ');
       }
     }
 

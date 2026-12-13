@@ -19,7 +19,7 @@ import {
   Camera,
   Receipt
 } from 'lucide-react';
-import { ProductCatalogItem, Sale } from '../types';
+import { AddOn, ProductCatalogItem, Recipe, Sale } from '../types';
 import { 
   TelegramBotConfig, 
   testTelegramBot, 
@@ -41,6 +41,8 @@ interface TelegramBotModalProps {
   config: TelegramBotConfig;
   onSaveConfig: (newConfig: TelegramBotConfig) => void;
   catalog: ProductCatalogItem[];
+  addOns?: AddOn[];
+  recipes?: Recipe[];
   defaultTasa: number;
   onOrderCreatedFromBot: (sale: Sale) => void;
 }
@@ -51,6 +53,8 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
   config,
   onSaveConfig,
   catalog,
+  addOns = [],
+  recipes = [],
   defaultTasa,
   onOrderCreatedFromBot,
 }) => {
@@ -226,7 +230,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
   const handleRunSimulation = () => {
     if (!simulationText.trim()) return;
 
-    const parsed = parseVoiceOrder(simulationText, catalog, defaultTasa);
+    const parsed = parseVoiceOrder(simulationText, catalog, defaultTasa, addOns, recipes);
     const draftSale = voiceOrderToDraftSale(parsed, catalog, defaultTasa);
 
     const finalSale: Sale = {

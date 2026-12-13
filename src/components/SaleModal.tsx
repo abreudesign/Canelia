@@ -24,9 +24,12 @@ import {
   Coins,
   RotateCcw,
   Receipt,
-  Sparkles
+  Sparkles,
+  Check,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
-import { CostDistributionConfig, ProductCatalogItem, Sale, SaleItemDetail } from '../types';
+import { AddOn, CostDistributionConfig, ProductCatalogItem, Recipe, Sale, SaleItemAddOn, SaleItemDetail } from '../types';
 import { 
   computeSaleDistribution, 
   computeSaleDistributionWithItems, 
@@ -35,6 +38,7 @@ import {
   formatUSD,
   getCaracasTodayDate
 } from '../utils/calculations';
+import { calculateAddOnDerivedCost } from '../utils/addOns';
 import { fetchDolarVzlaRateForDate } from '../utils/dolarVzlaApi';
 import { motion } from 'motion/react';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
@@ -49,6 +53,8 @@ interface SaleModalProps {
   initialSale?: Sale | null;
   config: CostDistributionConfig;
   catalog: ProductCatalogItem[];
+  addOns?: AddOn[];
+  recipes?: Recipe[];
   defaultTasa?: number;
   theme?: 'light' | 'dark';
 }
@@ -61,6 +67,7 @@ interface OrderItemState {
   precioUnitarioUSD: number;
   precioUnitarioBs: number;
   cantidad: number;
+  addOns?: SaleItemAddOn[];
   personalizarCostos?: boolean;
   costos?: CostDistributionConfig;
 }
@@ -73,6 +80,8 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   initialSale,
   config,
   catalog,
+  addOns = [],
+  recipes = [],
   defaultTasa = 865,
 }) => {
   const [fecha, setFecha] = useState(getCaracasTodayDate);
@@ -109,6 +118,9 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   // In-modal confirmation to delete sale
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [expandedAddOnsItemId, setExpandedAddOnsItemId] = useState<string | null>(null);
+
+  const activeAddOns = useMemo(() => addOns.filter((a) => a.activo), [addOns]);
 
   const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
@@ -161,21 +173,30 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
       // Check whether initialSale.nombreProducto was an auto-generated composite name or matches items
       const rawInitialItems = initialSale.items || [];
+      const formatInitItem = (it: SaleItemDetail) => {
+        const base = it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre;
+        if (it.addOns && it.addOns.length > 0) {
+          return `${base} (+ ${it.addOns.map((a) => a.nombre).join(' + ')})`;
+        }
+        return base;
+      };
       const autoFromName = rawInitialItems.length > 0
         ? (rawInitialItems.length === 1
-            ? (rawInitialItems[0].cantidad > 1 ? `${rawInitialItems[0].cantidad}x ${rawInitialItems[0].nombre}` : rawInitialItems[0].nombre)
-            : rawInitialItems.map((it) => (it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre)).join(' + '))
+            ? formatInitItem(rawInitialItems[0])
+            : rawInitialItems.map(formatInitItem).join(' + '))
         : initialSale.nombreProducto;
 
       // Only treat as explicitly manual if user wrote a custom single name that differs from items and does not contain stale '+' composition
+      const anyInitialAddOns = rawInitialItems.some((it) => it.addOns && it.addOns.length > 0);
       const isCustomExplicit = Boolean(
         rawInitialItems.length > 0 &&
         initialSale.nombreProducto.trim().toUpperCase() !== autoFromName.trim().toUpperCase() &&
-        !initialSale.nombreProducto.includes('+')
+        (!initialSale.nombreProducto.includes('+') || anyInitialAddOns)
       );
 
       setCustomProductSummaryName(isCustomExplicit ? initialSale.nombreProducto : '');
       setIsNameManuallyEdited(isCustomExplicit);
+      setExpandedAddOnsItemId(null);
 
       // If initialSale has items array saved
       if (initialSale.items && initialSale.items.length > 0) {
@@ -188,6 +209,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             precioUnitarioUSD: it.precioUnitarioUSD,
             precioUnitarioBs: it.precioUnitarioBs,
             cantidad: it.cantidad || 1,
+            addOns: it.addOns ? [...it.addOns] : undefined,
             personalizarCostos: it.personalizarCostos,
             costos: it.costos,
           }))
@@ -258,6 +280,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
       // No product pre-selected at creation
       setItems([]);
+      setExpandedAddOnsItemId(null);
 
       // Fetch live rate for today
       loadTasaFromDolarVzla(today);
@@ -274,21 +297,30 @@ export const SaleModal: React.FC<SaleModalProps> = ({
     }
   }, [isOpen, initialSale?.id]);
 
-  // Derived calculations for multi-item order
+  // Derived calculations for multi-item order (including add-ons)
+  const getItemAddOnsPerUnitBs = (it: OrderItemState) =>
+    (it.addOns || []).reduce((s, a) => s + (a.precioBs || 0), 0);
+
   const totalCantidad = useMemo(() => {
     return items.reduce((sum, it) => sum + (it.cantidad || 0), 0);
   }, [items]);
 
   const itemsSubtotalBs = useMemo(() => {
-    return items.reduce((sum, it) => sum + ((it.precioUnitarioBs || 0) * (it.cantidad || 1)), 0);
+    return items.reduce(
+      (sum, it) => sum + ((it.precioUnitarioBs || 0) + getItemAddOnsPerUnitBs(it)) * (it.cantidad || 1),
+      0
+    );
   }, [items]);
 
   const itemsSubtotalUSD = useMemo(() => {
-    return items.reduce((sum, it) => sum + ((it.precioUnitarioUSD || 0) * (it.cantidad || 1)), 0);
-  }, [items]);
+    return items.reduce((sum, it) => {
+      const addOnsUSD = tasaCambio > 0 ? getItemAddOnsPerUnitBs(it) / tasaCambio : 0;
+      return sum + ((it.precioUnitarioUSD || 0) + addOnsUSD) * (it.cantidad || 1);
+    }, 0);
+  }, [items, tasaCambio]);
 
   const totalVentaBs = itemsSubtotalBs + (delivery ? deliveryCosto : 0);
-  const totalVentaUSD = tasaCambio > 0 ? Number((totalVentaBs / tasaCambio).toFixed(2)) : itemsSubtotalUSD;
+  const totalVentaUSD = tasaCambio > 0 ? Number((totalVentaBs / tasaCambio).toFixed(2)) : Number(itemsSubtotalUSD.toFixed(2));
 
   // Average or single unit price
   const precioUnitario = totalCantidad > 0 
@@ -298,11 +330,17 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   // Auto-generated name describing the contents (empty if no items selected)
   const autoGeneratedName = useMemo(() => {
     if (items.length === 0) return '';
+    const formatItem = (it: OrderItemState) => {
+      const base = it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre;
+      if (it.addOns && it.addOns.length > 0) {
+        return `${base} (+ ${it.addOns.map((a) => a.nombre).join(' + ')})`;
+      }
+      return base;
+    };
     if (items.length === 1) {
-      const it = items[0];
-      return it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre;
+      return formatItem(items[0]);
     }
-    return items.map((it) => `${it.cantidad}x ${it.nombre}`).join(' + ');
+    return items.map(formatItem).join(' + ');
   }, [items]);
 
   const effectiveNombreProducto = isNameManuallyEdited && customProductSummaryName.trim()
@@ -315,13 +353,14 @@ export const SaleModal: React.FC<SaleModalProps> = ({
   }, [catalog]);
 
   // Background intelligent cost distribution calculation with automatic product inheritance
+  // Uses the SAME distribution engine for both products and their selected add-ons
   const distribution = useMemo(() => {
     return computeSaleDistributionWithItems(
       items.map((it) => ({
         id: it.id,
         catalogId: it.catalogId,
         nombre: it.nombre,
-        subtotalBs: (it.precioUnitarioBs || 0) * (it.cantidad || 1),
+        subtotalBs: ((it.precioUnitarioBs || 0) + getItemAddOnsPerUnitBs(it)) * (it.cantidad || 1),
         personalizarCostos: it.personalizarCostos,
         costos: it.costos,
       })),
@@ -468,6 +507,33 @@ export const SaleModal: React.FC<SaleModalProps> = ({
     setCustomProductSummaryName('');
   };
 
+  // Handler: Toggle an active AddOn checkbox for a specific product item
+  const handleToggleItemAddOn = (itemId: string, addon: AddOn) => {
+    setManualTotalUSDInput(null);
+    setManualTotalBsInput(null);
+    setIsNameManuallyEdited(false);
+    setCustomProductSummaryName('');
+
+    const derived = calculateAddOnDerivedCost(addon, recipes, catalog, tasaCambio || defaultTasa);
+    const costoBs = derived.costoPorcionBs || addon.costoPorcionBs || 0;
+    const precioBs = addon.precioVentaBs || 0;
+
+    setItems((prevItems) =>
+      prevItems.map((it) => {
+        if (it.id !== itemId) return it;
+        const current = it.addOns || [];
+        const exists = current.some((a) => a.id === addon.id);
+        const nextAddOns = exists
+          ? current.filter((a) => a.id !== addon.id)
+          : [...current, { id: addon.id, nombre: addon.nombre, costoBs, precioBs }];
+        return {
+          ...it,
+          addOns: nextAddOns,
+        };
+      })
+    );
+  };
+
   // Handler: Change sale date -> automatically fetches that day's Euro rate from dolarvzla.com!
   const handleFechaChange = (newDate: string) => {
     setFecha(newDate);
@@ -528,10 +594,11 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
           if (items.length === 1) {
             const qty = items[0].cantidad || 1;
+            const addOnsBs = getItemAddOnsPerUnitBs(items[0]);
             setItems((prevItems) => [
               {
                 ...prevItems[0],
-                precioUnitarioBs: Math.round(targetItemsBs / qty),
+                precioUnitarioBs: Math.max(0, Math.round(targetItemsBs / qty) - addOnsBs),
               },
             ]);
           } else {
@@ -546,12 +613,14 @@ export const SaleModal: React.FC<SaleModalProps> = ({
         }
       } else if (items.length === 1 && tasaCambio > 0) {
         const qty = items[0].cantidad || 1;
-        const newUnitUSD = Number((targetItemsBs / tasaCambio / qty).toFixed(2));
+        const addOnsBs = getItemAddOnsPerUnitBs(items[0]);
+        const newUnitBs = Math.max(0, Math.round(targetItemsBs / qty) - addOnsBs);
+        const newUnitUSD = Number((newUnitBs / tasaCambio).toFixed(2));
         setItems((prevItems) => [
           {
             ...prevItems[0],
             precioUnitarioUSD: newUnitUSD,
-            precioUnitarioBs: Math.round(targetItemsBs / qty),
+            precioUnitarioBs: newUnitBs,
           },
         ]);
       } else if (items.length === 0) {
@@ -585,7 +654,8 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
       if (items.length === 1) {
         const qty = items[0].cantidad || 1;
-        const newUnitUSD = Number((targetItemsUSD / qty).toFixed(2));
+        const addOnsUSD = tasaCambio > 0 ? getItemAddOnsPerUnitBs(items[0]) / tasaCambio : 0;
+        const newUnitUSD = Math.max(0, Number(((targetItemsUSD / qty) - addOnsUSD).toFixed(2)));
         setItems([
           {
             ...items[0],
@@ -594,12 +664,17 @@ export const SaleModal: React.FC<SaleModalProps> = ({
           },
         ]);
       } else {
+        const totalAddOnsUSD = items.reduce(
+          (sum, it) => sum + ((tasaCambio > 0 ? getItemAddOnsPerUnitBs(it) / tasaCambio : 0) * (it.cantidad || 1)),
+          0
+        );
+        const targetBaseUSD = Math.max(0, targetItemsUSD - totalAddOnsUSD);
         const currentSumUSD = items.reduce(
           (sum, it) => sum + ((it.precioUnitarioUSD || 0) * (it.cantidad || 1)),
           0
         );
         if (currentSumUSD > 0) {
-          const ratio = targetItemsUSD / currentSumUSD;
+          const ratio = targetBaseUSD / currentSumUSD;
           setItems((prevItems) =>
             prevItems.map((it) => {
               const newUnitUSD = Number((it.precioUnitarioUSD * ratio).toFixed(2));
@@ -611,7 +686,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
             })
           );
         } else {
-          const perItemUSD = Number((targetItemsUSD / items.length).toFixed(2));
+          const perItemUSD = Number((targetBaseUSD / items.length).toFixed(2));
           setItems((prevItems) =>
             prevItems.map((it) => {
               const qty = it.cantidad || 1;
@@ -648,13 +723,19 @@ export const SaleModal: React.FC<SaleModalProps> = ({
       const original = items.find((it) => it.id === itemCalc.id);
       return {
         id: itemCalc.id,
-        catalogId: itemCalc.catalogId || original?.catalogId,
+        catalogId: original?.catalogId,
         nombre: itemCalc.nombre,
         cantidad: original?.cantidad || 1,
         precioUnitarioUSD: original?.precioUnitarioUSD || 0,
         precioUnitarioBs: original?.precioUnitarioBs || 0,
         subtotalBs: itemCalc.subtotalBs,
         tipo: original?.tipo,
+        addOns: (original?.addOns || []).map((a) => ({
+          id: a.id,
+          nombre: a.nombre,
+          costoBs: a.costoBs,
+          precioBs: a.precioBs,
+        })),
         personalizarCostos: itemCalc.isCustom,
         costos: itemCalc.costos,
         reabastecimientoBs: itemCalc.reabastecimientoBs,
@@ -1020,110 +1101,248 @@ export const SaleModal: React.FC<SaleModalProps> = ({
                   const isGrande = it.tipo === 'grande';
                   const isPequena = it.tipo === 'pequena';
                   const isPorcion = it.tipo === 'porcion';
-                  const itemSubtotalBs = it.precioUnitarioBs * it.cantidad;
-                  const itemSubtotalUSD = it.precioUnitarioUSD * it.cantidad;
+                  const addOnsPerUnitBs = getItemAddOnsPerUnitBs(it);
+                  const addOnsPerUnitUSD = tasaCambio > 0 ? addOnsPerUnitBs / tasaCambio : 0;
+                  const itemSubtotalBs = (it.precioUnitarioBs + addOnsPerUnitBs) * it.cantidad;
+                  const itemSubtotalUSD = (it.precioUnitarioUSD + addOnsPerUnitUSD) * it.cantidad;
+                  const selectedAddOns = it.addOns || [];
+                  const isAddOnsOpen = expandedAddOnsItemId === it.id;
 
                   return (
                     <div
                       key={it.id}
-                      className="p-2.5 sm:p-3 bg-white dark:bg-[#12151e] rounded-xl border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                      className="p-2.5 sm:p-3 bg-white dark:bg-[#12151e] rounded-xl border border-slate-200 dark:border-slate-700/80 flex flex-col gap-2.5 shadow-2xs"
                     >
-                      {/* Product Name & Cake Type Badge */}
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
-                          isGrande
-                            ? 'bg-orange-100 text-orange-950 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-800'
-                            : isPequena
-                            ? 'bg-amber-100 text-amber-950 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-800'
-                            : isPorcion
-                            ? 'bg-pink-100 text-pink-950 border-pink-300 dark:bg-pink-950/80 dark:text-pink-200 dark:border-pink-800'
-                            : 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200'
-                        }`}>
-                          <CakeSizeIcon tipo={it.tipo || 'otro'} size="sm" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <input
-                            type="text"
-                            value={it.nombre}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setItems((prev) =>
-                                prev.map((item) => (item.id === it.id ? { ...item, nombre: val } : item))
-                              );
-                            }}
-                            className="w-full text-xs font-bold text-slate-900 dark:text-white bg-transparent border-b border-dashed border-slate-300 dark:border-slate-700 focus:border-amber-500 focus:outline-hidden"
-                          />
-                          <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">Precio unitario:</span>
-                            <div className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md border border-slate-300 dark:border-slate-600">
-                              <span className="font-black text-emerald-600 dark:text-emerald-400 text-xs">$</span>
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                value={it.precioUnitarioUSD}
-                                onChange={(e) => {
-                                  const val = parseFloat(e.target.value);
-                                  handleUpdateItemUSD(it.id, isNaN(val) ? 0 : val);
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                className="w-14 text-center font-extrabold text-slate-900 dark:text-white bg-transparent focus:outline-hidden text-xs"
-                              />
-                              <span className="text-[10px] font-bold text-slate-500">USD</span>
-                            </div>
-                            <span className="text-slate-500 dark:text-slate-400 font-medium">({formatBs(it.precioUnitarioBs)})</span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        {/* Product Name & Cake Type Badge */}
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                            isGrande
+                              ? 'bg-orange-100 text-orange-950 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-800'
+                              : isPequena
+                              ? 'bg-amber-100 text-amber-950 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-800'
+                              : isPorcion
+                              ? 'bg-pink-100 text-pink-950 border-pink-300 dark:bg-pink-950/80 dark:text-pink-200 dark:border-pink-800'
+                              : 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200'
+                          }`}>
+                            <CakeSizeIcon tipo={it.tipo || 'otro'} size="sm" />
                           </div>
+                          <div className="min-w-0 flex-1">
+                            <input
+                              type="text"
+                              value={it.nombre}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setItems((prev) =>
+                                  prev.map((item) => (item.id === it.id ? { ...item, nombre: val } : item))
+                                );
+                              }}
+                              className="w-full text-xs font-bold text-slate-900 dark:text-white bg-transparent border-b border-dashed border-slate-300 dark:border-slate-700 focus:border-amber-500 focus:outline-hidden"
+                            />
+                            <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-700 dark:text-slate-300">Precio unitario:</span>
+                              <div className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md border border-slate-300 dark:border-slate-600">
+                                <span className="font-black text-emerald-600 dark:text-emerald-400 text-xs">$</span>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={it.precioUnitarioUSD}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value);
+                                    handleUpdateItemUSD(it.id, isNaN(val) ? 0 : val);
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="w-14 text-center font-extrabold text-slate-900 dark:text-white bg-transparent focus:outline-hidden text-xs"
+                                />
+                                <span className="text-[10px] font-bold text-slate-500">USD</span>
+                              </div>
+                              <span className="text-slate-500 dark:text-slate-400 font-medium">({formatBs(it.precioUnitarioBs)})</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quantity selector with -, input, + */}
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateItemQuantity(it.id, it.cantidad - 1)}
+                              className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-rose-500 hover:text-white flex items-center justify-center font-black transition-colors shadow-2xs cursor-pointer"
+                              title="Restar 1 unidad"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              type="number"
+                              min="1"
+                              value={it.cantidad}
+                              onChange={(e) => handleUpdateItemQuantity(it.id, Math.max(1, parseInt(e.target.value, 10) || 1))}
+                              className="w-12 text-center text-xs font-black text-slate-950 dark:text-white bg-transparent focus:outline-hidden"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateItemQuantity(it.id, it.cantidad + 1)}
+                              className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-amber-500 hover:text-white flex items-center justify-center font-black transition-colors shadow-2xs cursor-pointer"
+                              title="Sumar 1 unidad"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Line subtotal */}
+                          <div className="text-right min-w-0 sm:min-w-[115px]">
+                            <div className="text-xs font-black text-slate-900 dark:text-white">
+                              {formatBs(itemSubtotalBs)}
+                            </div>
+                            <div className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                              ≈ {formatUSD(itemSubtotalUSD)}
+                            </div>
+                            {selectedAddOns.length > 0 && (
+                              <div className="text-[9px] text-purple-400 font-semibold">
+                                +{selectedAddOns.length} {selectedAddOns.length === 1 ? 'adicional' : 'adicionales'}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Trash Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(it.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                            title="Eliminar producto del pedido"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      {/* Quantity selector with -, input, + */}
-                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateItemQuantity(it.id, it.cantidad - 1)}
-                            className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-rose-500 hover:text-white flex items-center justify-center font-black transition-colors shadow-2xs cursor-pointer"
-                            title="Restar 1 unidad"
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <input
-                            type="number"
-                            min="1"
-                            value={it.cantidad}
-                            onChange={(e) => handleUpdateItemQuantity(it.id, Math.max(1, parseInt(e.target.value, 10) || 1))}
-                            className="w-12 text-center text-xs font-black text-slate-950 dark:text-white bg-transparent focus:outline-hidden"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateItemQuantity(it.id, it.cantidad + 1)}
-                            className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-200 hover:bg-amber-500 hover:text-white flex items-center justify-center font-black transition-colors shadow-2xs cursor-pointer"
-                            title="Sumar 1 unidad"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
+                      {/* AddOns Toolbar & Selected Chips */}
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                          {selectedAddOns.length > 0 ? (
+                            selectedAddOns.map((sel) => {
+                              const selUSD = tasaCambio > 0 ? sel.precioBs / tasaCambio : 0;
+                              return (
+                                <span
+                                  key={sel.id}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30"
+                                >
+                                  <span>+ {sel.nombre} ({formatUSD(selUSD)})</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const found = addOns.find((a) => a.id === sel.id) || {
+                                        id: sel.id,
+                                        nombre: sel.nombre,
+                                        fuente: 'receta' as const,
+                                        refId: '',
+                                        costoPorcionBs: sel.costoBs,
+                                        precioVentaBs: sel.precioBs,
+                                        activo: true,
+                                      };
+                                      handleToggleItemAddOn(it.id, found);
+                                    }}
+                                    className="hover:text-rose-300 ml-0.5 cursor-pointer"
+                                    title={`Quitar ${sel.nombre}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              );
+                            })
+                          ) : (
+                            <span className="text-[10px] text-slate-400 italic">
+                              Sin adicionales
+                            </span>
+                          )}
                         </div>
 
-                        {/* Line subtotal */}
-                        <div className="text-right min-w-0 sm:min-w-[110px]">
-                          <div className="text-xs font-black text-slate-900 dark:text-white">
-                            {formatBs(itemSubtotalBs)}
-                          </div>
-                          <div className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
-                            ≈ {formatUSD(itemSubtotalUSD)}
-                          </div>
-                        </div>
-
-                        {/* Trash Button */}
                         <button
                           type="button"
-                          onClick={() => handleRemoveItem(it.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
-                          title="Eliminar producto del pedido"
+                          onClick={() => setExpandedAddOnsItemId(isAddOnsOpen ? null : it.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                            isAddOnsOpen || selectedAddOns.length > 0
+                              ? 'bg-purple-500/20 text-purple-200 border-purple-500/50 hover:bg-purple-500/30'
+                              : 'bg-[#1a1e28] text-purple-300 border-purple-500/30 hover:border-purple-400'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Sparkles className="w-3 h-3" />
+                          <span>
+                            + Adicionales{selectedAddOns.length > 0 ? ` (${selectedAddOns.length})` : ''}
+                          </span>
+                          {isAddOnsOpen ? (
+                            <ChevronUp className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
                         </button>
                       </div>
+
+                      {/* Expandable Active AddOns Checkboxes */}
+                      {isAddOnsOpen && (
+                        <div className="p-2.5 rounded-xl bg-[#0e111a] border border-purple-500/30 space-y-1.5">
+                          <div className="text-[10px] font-bold text-purple-300 uppercase tracking-wider flex items-center justify-between">
+                            <span>Selecciona los adicionales para este producto:</span>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedAddOnsItemId(null)}
+                              className="text-slate-400 hover:text-white text-[10px] cursor-pointer"
+                            >
+                              Listo
+                            </button>
+                          </div>
+
+                          {activeAddOns.length === 0 ? (
+                            <div className="text-[11px] text-slate-400 py-1.5">
+                              No hay adicionales activos. Créalos o actívalos en Catálogo y Productos → Adicionales.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {activeAddOns.map((addon) => {
+                                const isChecked = selectedAddOns.some((s) => s.id === addon.id);
+                                const addonUSD = tasaCambio > 0 ? addon.precioVentaBs / tasaCambio : 0;
+
+                                return (
+                                  <label
+                                    key={addon.id}
+                                    className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-all ${
+                                      isChecked
+                                        ? 'bg-purple-500/20 border-purple-400 text-white font-bold'
+                                        : 'bg-[#151821] border-slate-700/70 text-slate-300 hover:border-purple-500/50'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={isChecked}
+                                        onChange={() => handleToggleItemAddOn(it.id, addon)}
+                                        className="sr-only"
+                                      />
+                                      <span
+                                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                                          isChecked
+                                            ? 'bg-purple-500 border-purple-400 text-white'
+                                            : 'bg-[#0b0d14] border-slate-600 text-transparent'
+                                        }`}
+                                      >
+                                        <Check className="w-3 h-3 stroke-[3]" />
+                                      </span>
+                                      <span className="truncate">{addon.nombre}</span>
+                                    </div>
+                                    <span className="shrink-0 text-[11px] font-bold text-amber-300">
+                                      +{formatUSD(addonUSD)}
+                                      <span className="text-[10px] text-slate-400 font-normal ml-1">
+                                        ({formatBs(addon.precioVentaBs)})
+                                      </span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

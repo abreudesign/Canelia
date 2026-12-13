@@ -67,6 +67,8 @@ import { motion } from 'motion/react';
 import { SupplierManagerModal } from './SupplierManagerModal';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { ExpensesSkeleton } from './LoadingSkeletons';
+import { SuppliersAnalyticsPanel } from './SuppliersAnalyticsPanel';
+import { compararPorProducto, normalizarProducto, precioUnitario, resumenPorProveedor } from '../utils/purchaseAnalytics';
 
 interface ExpensesViewProps {
   expenses: ExpenseItem[];
@@ -193,10 +195,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     });
   }, [expenses, selectedYear, selectedMonth, subTab, filterCategory, filterSupplier, searchQuery]);
 
-  // Aggregated totals for filtered expenses
-  const metrics = useMemo(() => {
-    // Current period total for each type
-    const periodExpenses = expenses.filter((item) => {
+  // Expenses filtered strictly by selected period (month & year)
+  const periodExpenses = useMemo(() => {
+    return expenses.filter((item) => {
       const [yStr, mStr] = item.fecha.split('-');
       const itemYear = parseInt(yStr, 10);
       const itemMonth = parseInt(mStr, 10);
@@ -204,7 +205,23 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       if (selectedMonth !== 'all' && itemMonth !== selectedMonth) return false;
       return true;
     });
+  }, [expenses, selectedYear, selectedMonth]);
 
+  const uniqueSuppliersCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const s of suppliers) {
+      const k = normalizeText(s.nombre || '');
+      if (k) keys.add(k);
+    }
+    for (const summaryItem of resumenPorProveedor(expenses)) {
+      const k = normalizeText(summaryItem.proveedor || '');
+      if (k) keys.add(k);
+    }
+    return keys.size;
+  }, [suppliers, expenses]);
+
+  // Aggregated totals for filtered expenses
+  const metrics = useMemo(() => {
     const totalGastosBs = periodExpenses.reduce((acc, curr) => acc + curr.costoBs, 0);
     const totalGastosUSD = periodExpenses.reduce((acc, curr) => acc + curr.costoUSD, 0);
 
@@ -234,7 +251,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       operativoCount: opItems.length,
       count: periodExpenses.length,
     };
-  }, [expenses, selectedYear, selectedMonth]);
+  }, [periodExpenses]);
 
   // Currency display helper
   const displayAmount = (amountBs: number, amountUSD: number) => {
@@ -543,7 +560,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             }`}
           >
             <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            Proveedores ({suppliers.length})
+            Proveedores ({uniqueSuppliersCount})
           </button>
         </div>
 
@@ -562,11 +579,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         )}
       </div>
 
-      {/* View Content: Expenses Table OR Suppliers Directory */}
+      {/* View Content: Expenses Table OR Suppliers Analytics */}
       {subTab === 'proveedores' ? (
-        <SuppliersDirectory
+        <SuppliersAnalyticsPanel
           suppliers={suppliers}
           expenses={expenses}
+          periodExpenses={periodExpenses}
+          monthLabel={monthLabel}
           currencyMode={currencyMode}
           onEdit={(sup) => {
             setEditingSupplier(sup);
@@ -577,6 +596,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           onAddNewSupplier={() => {
             setEditingSupplier(null);
             setIsSupplierModalOpen(true);
+          }}
+          onNewExpense={() => {
+            setEditingExpense(null);
+            setIsExpenseModalOpen(true);
           }}
           onNewExpenseForSupplier={(sup) => {
             setEditingExpense({
@@ -618,6 +641,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           initialExpense={editingExpense}
           defaultTasaDolar={tasaDolarActual}
           suppliers={suppliers}
+          expenses={expenses}
           recipes={recipes}
           onUpdateRecipesWithExpense={onUpdateRecipesWithExpense}
           onNotifyRecipeUpdated={(msg) => setToastFeedback(msg)}
@@ -1282,6 +1306,7 @@ interface ExpenseFormModalProps {
   initialExpense: ExpenseItem | null;
   defaultTasaDolar: number;
   suppliers: Supplier[];
+  expenses?: ExpenseItem[];
   recipes?: Recipe[];
   onClose: () => void;
   onSave: (expense: ExpenseItem) => void;
@@ -1299,6 +1324,7 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
   initialExpense,
   defaultTasaDolar,
   suppliers,
+  expenses = [],
   recipes = [],
   onClose,
   onSave,
@@ -1452,6 +1478,101 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
     costoUSD,
     supplierCustomName,
     metodoPago,
+  ]);
+
+  const supplierCheaperHint = useMemo(() => {
+    if (!expenses || expenses.length === 0) return null;
+    const productKey = normalizarProducto(nombre.trim());
+    if (!productKey) return null;
+
+    const selectedSupFromId =
+      selectedSupplierId && selectedSupplierId !== 'custom'
+        ? suppliers.find((s) => s.id === selectedSupplierId)?.nombre || ''
+        : '';
+    const effectiveSupplier = (supplierCustomName.trim() || selectedSupFromId).trim();
+    if (!effectiveSupplier) return null;
+
+    const supplierKey = effectiveSupplier
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!supplierKey) return null;
+
+    const historicalExpenses = initialExpense?.id
+      ? expenses.filter((e) => e.id !== initialExpense.id)
+      : expenses;
+    const compMap = compararPorProducto(historicalExpenses);
+    const comparisons = compMap.get(productKey);
+    if (!comparisons || comparisons.length === 0) return null;
+
+    const best = comparisons[0];
+    if (best.proveedorKey === supplierKey) return null;
+
+    const currentSupplierEntry = comparisons.find((c) => c.proveedorKey === supplierKey);
+
+    const qtyNum = Number(cantidad) || 0;
+    const bsNum = Number(costoBs) || 0;
+    const usdNum = Number(costoUSD) || 0;
+    const rateNum = Number(tasaDolar) || 1;
+    let typedUnitPriceBs: number | null = null;
+    if (qtyNum > 0 && (bsNum > 0 || usdNum > 0)) {
+      const previewPrice = precioUnitario({
+        id: 'preview-hint',
+        fecha,
+        tipo,
+        nombre: nombre.trim(),
+        categoriaInsumo,
+        cantidad: qtyNum,
+        unidad: unidad || 'unidades',
+        pesoOContenido: pesoOContenido.trim(),
+        costoBs: bsNum,
+        tasaDolar: rateNum,
+        costoUSD: usdNum,
+        proveedor: effectiveSupplier,
+        createdAt: 0,
+      });
+      if (previewPrice && previewPrice.unidad === best.unidad) {
+        typedUnitPriceBs = previewPrice.precioBs;
+      }
+    }
+
+    const isKnownMoreExpensive =
+      Boolean(currentSupplierEntry && best.precioUnit < currentSupplierEntry.precioUnit - 0.01) ||
+      Boolean(typedUnitPriceBs !== null && best.precioUnit < typedUnitPriceBs - 0.01);
+
+    if (!isKnownMoreExpensive) return null;
+
+    const unit = best.unidad === 'litro' ? 'L' : best.unidad === 'unidad' ? 'u' : 'kg';
+    const bestPriceLabel =
+      best.precioUnitUSD > 0
+        ? `$${best.precioUnitUSD >= 1 ? best.precioUnitUSD.toFixed(2) : best.precioUnitUSD.toFixed(3)}/${unit}`
+        : `${formatBs(best.precioUnit)}/${unit}`;
+
+    return {
+      bestSupplier: best.proveedor,
+      bestPriceLabel,
+      bestPriceBs: best.precioUnit,
+      bestDate: best.ultimaFecha,
+      unit,
+    };
+  }, [
+    expenses,
+    nombre,
+    selectedSupplierId,
+    supplierCustomName,
+    suppliers,
+    initialExpense?.id,
+    cantidad,
+    costoBs,
+    costoUSD,
+    tasaDolar,
+    fecha,
+    tipo,
+    categoriaInsumo,
+    unidad,
+    pesoOContenido,
   ]);
 
   useEffect(() => {
@@ -2088,6 +2209,28 @@ const ExpenseFormModal: React.FC<ExpenseFormModalProps> = ({
               </select>
             </div>
           </div>
+
+          {supplierCheaperHint && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/45 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2"
+            >
+              <span>
+                💡 Este insumo te salió más barato en{' '}
+                <strong className="font-bold">{supplierCheaperHint.bestSupplier}</strong>{' '}
+                <span className="font-mono tabular-nums">
+                  ({supplierCheaperHint.bestPriceLabel})
+                </span>{' '}
+                la última vez
+              </span>
+              {supplierCheaperHint.bestDate && (
+                <span className="text-[11px] text-emerald-700/80 dark:text-emerald-300/75 font-mono tabular-nums shrink-0">
+                  {supplierCheaperHint.bestDate}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Actualizar en Recetario y Costos Card */}
           <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/40 space-y-2.5">

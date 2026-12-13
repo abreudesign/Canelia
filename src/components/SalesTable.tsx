@@ -173,50 +173,68 @@ export const SalesTable: React.FC<SalesTableProps> = ({
 
     if (items && items.length > 1) {
       return (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {items.map((it, idx) => {
-            const itIsGrande = it.tipo === 'grande' || it.nombre.toLowerCase().includes('grande');
-            const itIsPequena = it.tipo === 'pequena' || it.nombre.toLowerCase().includes('pequeñ') || it.nombre.toLowerCase().includes('mini');
-            const itIsPorcion = it.tipo === 'porcion' || it.nombre.toLowerCase().includes('porci');
-            const itTipo = it.tipo || (itIsGrande ? 'grande' : itIsPequena ? 'pequena' : itIsPorcion ? 'porcion' : undefined);
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {items.map((it, idx) => {
+              const itIsGrande = it.tipo === 'grande' || it.nombre.toLowerCase().includes('grande');
+              const itIsPequena = it.tipo === 'pequena' || it.nombre.toLowerCase().includes('pequeñ') || it.nombre.toLowerCase().includes('mini');
+              const itIsPorcion = it.tipo === 'porcion' || it.nombre.toLowerCase().includes('porci');
+              const itTipo = it.tipo || (itIsGrande ? 'grande' : itIsPequena ? 'pequena' : itIsPorcion ? 'porcion' : undefined);
+              const rate = sale.tasaCambio > 0 ? sale.tasaCambio : tasaDolarActual;
 
-            return (
-              <span
-                key={it.id || idx}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border ${
-                  itIsGrande
-                    ? 'bg-orange-950/60 text-orange-200 border-orange-700/60'
-                    : itIsPequena
-                    ? 'bg-amber-950/60 text-amber-200 border-amber-700/60'
-                    : itIsPorcion
-                    ? 'bg-pink-950/60 text-pink-200 border-pink-700/60'
-                    : 'bg-slate-800 text-slate-200 border-slate-700'
-                }`}
-              >
-                {itTipo && (
-                  <CakeSizeIcon
-                    tipo={itTipo}
-                    size="sm"
-                    className={
+              return (
+                <div key={it.id || idx} className="inline-flex flex-col gap-0.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border ${
                       itIsGrande
-                        ? 'text-orange-300'
+                        ? 'bg-orange-950/60 text-orange-200 border-orange-700/60'
                         : itIsPequena
-                        ? 'text-amber-300'
-                        : 'text-pink-300'
-                    }
-                  />
-                )}
-                {it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre}
-              </span>
-            );
-          })}
+                        ? 'bg-amber-950/60 text-amber-200 border-amber-700/60'
+                        : itIsPorcion
+                        ? 'bg-pink-950/60 text-pink-200 border-pink-700/60'
+                        : 'bg-slate-800 text-slate-200 border-slate-700'
+                    }`}
+                  >
+                    {itTipo && (
+                      <CakeSizeIcon
+                        tipo={itTipo}
+                        size="sm"
+                        className={
+                          itIsGrande
+                            ? 'text-orange-300'
+                            : itIsPequena
+                            ? 'text-amber-300'
+                            : 'text-pink-300'
+                        }
+                      />
+                    )}
+                    {it.cantidad > 1 ? `${it.cantidad}x ${it.nombre}` : it.nombre}
+                  </span>
+                  {it.addOns && it.addOns.length > 0 && (
+                    <div className="flex items-center gap-1 flex-wrap pl-1">
+                      {it.addOns.map((a, aIdx) => (
+                        <span
+                          key={a.id || aIdx}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-950/60 text-purple-200 border border-purple-700/50"
+                        >
+                          + {a.nombre} {rate > 0 ? `(${formatUSD(a.precioBs / rate)})` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       );
     }
 
     const singleItem = items && items.length === 1 ? items[0] : null;
+    const hasSingleAddOns = Boolean(singleItem?.addOns && singleItem.addOns.length > 0);
     const effectiveName = singleItem
-      ? sale.nombreProducto.includes('+') ||
+      ? hasSingleAddOns ||
+        sale.nombreProducto.includes('+') ||
         (sale.nombreProducto.toLowerCase().includes('grande') && !singleItem.nombre.toLowerCase().includes('grande'))
         ? singleItem.cantidad > 1
           ? `${singleItem.cantidad}x ${singleItem.nombre}`
@@ -236,29 +254,44 @@ export const SalesTable: React.FC<SalesTableProps> = ({
       ? singleItem.tipo === 'porcion' || singleItem.nombre.toLowerCase().includes('porci')
       : effectiveName.toLowerCase().includes('porci');
     const tipo = isGrande ? 'grande' : isPequena ? 'pequena' : isPorcion ? 'porcion' : undefined;
+    const rate = sale.tasaCambio > 0 ? sale.tasaCambio : tasaDolarActual;
 
     return (
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <span
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-semibold border ${
-            isGrande
-              ? 'bg-orange-950/60 text-orange-200 border-orange-700/60'
-              : isPequena
-              ? 'bg-amber-950/60 text-amber-200 border-amber-700/60'
-              : isPorcion
-              ? 'bg-pink-950/60 text-pink-200 border-pink-700/60'
-              : 'bg-slate-800 text-slate-200 border-slate-700'
-          }`}
-        >
-          {tipo && (
-            <CakeSizeIcon
-              tipo={tipo}
-              size="sm"
-              className={isGrande ? 'text-orange-300' : isPequena ? 'text-amber-300' : 'text-pink-300'}
-            />
-          )}
-          {effectiveName}
-        </span>
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-semibold border ${
+              isGrande
+                ? 'bg-orange-950/60 text-orange-200 border-orange-700/60'
+                : isPequena
+                ? 'bg-amber-950/60 text-amber-200 border-amber-700/60'
+                : isPorcion
+                ? 'bg-pink-950/60 text-pink-200 border-pink-700/60'
+                : 'bg-slate-800 text-slate-200 border-slate-700'
+            }`}
+          >
+            {tipo && (
+              <CakeSizeIcon
+                tipo={tipo}
+                size="sm"
+                className={isGrande ? 'text-orange-300' : isPequena ? 'text-amber-300' : 'text-pink-300'}
+              />
+            )}
+            {effectiveName}
+          </span>
+        </div>
+        {singleItem?.addOns && singleItem.addOns.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap pl-1">
+            {singleItem.addOns.map((a, aIdx) => (
+              <span
+                key={a.id || aIdx}
+                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-950/60 text-purple-200 border border-purple-700/50"
+              >
+                + {a.nombre} {rate > 0 ? `(${formatUSD(a.precioBs / rate)})` : ''}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     );
   };

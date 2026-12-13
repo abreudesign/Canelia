@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
+  AddOn,
   CostDistributionConfig, 
   ExpenseItem, 
   ExternalInvestment, 
@@ -55,7 +56,12 @@ import {
   markCatalogProductAsDeleted,
   unmarkCatalogProductAsDeleted,
   getAutoSyncedRecipeToCatalogIds,
-  markRecipesAutoSyncedToCatalog
+  markRecipesAutoSyncedToCatalog,
+  loadAddOnsFromStorage,
+  saveAddOnsFromStorage,
+  getDeletedAddOnIds,
+  markAddOnAsDeleted,
+  unmarkAddOnAsDeleted
 } from './utils/storage';
 import { calculateSummaries, matchProductInCatalog, parseYearMonth, reconcileSaleWithCatalog } from './utils/calculations';
 import { fetchCurrentDolarVzlaRate } from './utils/dolarVzlaApi';
@@ -135,6 +141,10 @@ import {
   saveRecipeToCloud,
   deleteRecipeFromCloud,
   bulkUploadRecipesToCloud,
+  subscribeToCloudAddOns,
+  saveAddOnToCloud,
+  deleteAddOnFromCloud,
+  bulkUploadAddOnsToCloud,
   isQuotaExhaustedError,
   subscribeToQuotaExhausted
 } from './utils/cloudSync';
@@ -154,6 +164,7 @@ export default function App() {
   const [suppliers, setSuppliers] = useState<Supplier[]>(loadSuppliersFromStorage);
   const [investments, setInvestments] = useState<ExternalInvestment[]>(loadInvestmentsFromStorage);
   const [recipes, setRecipes] = useState<Recipe[]>(loadRecipesFromStorage);
+  const [addOns, setAddOns] = useState<AddOn[]>(loadAddOnsFromStorage);
   const [tasaDolarActual, setTasaDolarActual] = useState<number>(loadTasaDolar);
 
   // Firebase Auth and Cloud Sync States
@@ -801,6 +812,30 @@ export default function App() {
       setIsCloudRecipesReady(true);
     });
 
+    const unsubAddOns = subscribeToCloudAddOns((cloudAddOns) => {
+      const deletedIds = getDeletedAddOnIds();
+      const activeAddOns = cloudAddOns.filter((a) => !deletedIds.has(a.id));
+      const activeUid = auth.currentUser?.uid;
+      if (activeAddOns.length === 0 && activeUid) {
+        const initialSynced = localStorage.getItem('canelia_initial_addons_synced');
+        if (!initialSynced) {
+          const localAddOns = loadAddOnsFromStorage();
+          bulkUploadAddOnsToCloud(localAddOns, activeUid).catch((err) => {
+            if (isQuotaExhaustedError(err)) {
+              setCloudSyncStatus('quota-exhausted');
+            } else {
+              console.error('Error bulk uploading initial add-ons to cloud:', err);
+            }
+          });
+          return;
+        }
+      }
+      localStorage.setItem('canelia_initial_addons_synced', 'true');
+      activeAddOns.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setAddOns(activeAddOns);
+      saveAddOnsFromStorage(activeAddOns);
+    });
+
     return () => {
       clearTimeout(cloudReadyFallbackTimer);
       unsubSales();
@@ -810,6 +845,7 @@ export default function App() {
       unsubSuppliers();
       unsubInvestments();
       unsubRecipes();
+      unsubAddOns();
     };
   }, []);
 
@@ -875,6 +911,7 @@ export default function App() {
     const payloadFingerprint = JSON.stringify({
       telegramConfig,
       catalog,
+      addOns,
       config,
       defaultTasa,
       sheetsWebhookUrl: sheetsConfig.webhookUrl || '',
@@ -887,10 +924,11 @@ export default function App() {
       }
       lastTelegramSyncFingerprintRef.current = payloadFingerprint;
 
-      // Sync catalog/rates/config to backend WITHOUT wiping existing Firestore botToken when localStorage is empty
+      // Sync catalog/addOns/rates/config to backend WITHOUT wiping existing Firestore botToken when localStorage is empty
       const backendStatus = await syncTelegramConfigToBackend({
         config: telegramConfig,
         catalog,
+        addOns,
         costConfig: config,
         defaultTasa,
         sheetsConfig: {
@@ -945,7 +983,9 @@ export default function App() {
               .catch((err) => console.warn('No se pudo sincronizar pedido de Telegram con Google Sheets:', err));
           }
         },
-        config
+        config,
+        addOns,
+        recipes
       );
     };
 
@@ -966,7 +1006,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onWake);
       window.removeEventListener('focus', onWake);
     };
-  }, [telegramConfig, catalog, defaultTasa, config, sheetsConfig, showRecentSaleToast]);
+  }, [telegramConfig, catalog, addOns, recipes, defaultTasa, config, sheetsConfig, showRecentSaleToast]);
 
   // Save to storage whenever sales change
   const updateSales = (newSales: Sale[]) => {
@@ -1070,6 +1110,48 @@ export default function App() {
         setCloudSyncStatus('quota-exhausted');
       } else {
         console.error('Error deleting recipe from cloud Firestore:', err);
+      }
+    });
+  };
+
+  // Handlers for AddOns Operations
+  const handleSaveAddOn = (addon: AddOn) => {
+    unmarkAddOnAsDeleted(addon.id);
+    const exists = addOns.some((a) => a.id === addon.id);
+    let updated: AddOn[];
+    if (exists) {
+      updated = addOns.map((a) => (a.id === addon.id ? addon : a));
+    } else {
+      updated = [addon, ...addOns];
+    }
+    setAddOns(updated);
+    saveAddOnsFromStorage(updated);
+
+    setCloudSyncStatus('syncing');
+    saveAddOnToCloud(addon, currentUser?.uid)
+      .then(() => setCloudSyncStatus('synced'))
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving add-on to cloud Firestore:', err);
+        }
+      });
+  };
+
+  const handleDeleteAddOn = (id: string) => {
+    markAddOnAsDeleted(id);
+    setAddOns((prev) => {
+      const updated = prev.filter((a) => a.id !== id);
+      saveAddOnsFromStorage(updated);
+      return updated;
+    });
+
+    deleteAddOnFromCloud(id).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting add-on from cloud Firestore:', err);
       }
     });
   };
@@ -1726,12 +1808,15 @@ export default function App() {
             <ProductsCatalogView
               catalog={catalog}
               recipes={recipes}
+              addOns={addOns}
               config={config}
               defaultTasa={defaultTasa}
               currencyMode={currencyMode}
               isLoading={cloudSyncStatus === 'syncing' && catalog.length === 0}
               onSaveCatalog={handleSaveCatalog}
               onAddRecipesToCatalog={handleAddRecipesToCatalog}
+              onSaveAddOn={handleSaveAddOn}
+              onDeleteAddOn={handleDeleteAddOn}
               producerName={producerName}
             />
           )}
@@ -1771,6 +1856,8 @@ export default function App() {
             initialSale={editingSale}
             config={config}
             catalog={catalog}
+            addOns={addOns}
+            recipes={recipes}
             defaultTasa={defaultTasa}
           />
         )}
@@ -1830,6 +1917,8 @@ export default function App() {
               saveTelegramConfig(newCfg);
             }}
             catalog={catalog}
+            addOns={addOns}
+            recipes={recipes}
             defaultTasa={defaultTasa}
             onOrderCreatedFromBot={async (newSale) => {
               const deletedIds = getDeletedSaleIds();
@@ -1906,6 +1995,8 @@ export default function App() {
       {/* Voice-to-Order Modal HUD (triggered from sidebar without floating over footer) */}
       <VoiceOrderButton
         catalog={catalog}
+        addOns={addOns}
+        recipes={recipes}
         defaultTasa={defaultTasa}
         onOrderParsed={handleVoiceOrderParsed}
         hideFab

@@ -1,5 +1,19 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { ExpenseItem, ProductCatalogItem, Recipe, Sale } from '../types.js';
+import {
+  AddOn,
+  CustomerDebt,
+  ExpenseItem,
+  ProductCatalogItem,
+  Recipe,
+  Sale,
+} from '../types.js';
+import { calculateAddOnDerivedCost } from './addOns.js';
+import {
+  compararPorProducto,
+  normalizarProducto,
+  resumenPorProveedor,
+  tendenciaPrecio,
+} from './purchaseAnalytics.js';
 import {
   analyzeExpenseUnitCost,
   computeCakePortionProjections,
@@ -8,6 +22,11 @@ import {
   recalculateAllRecipes,
 } from './recipeCostEngine.js';
 import { escapeTelegramHtml, getCaracasTodayDate } from './serverTelegramExpenses.js';
+import {
+  computeBusinessAnalysis,
+  computeBusinessDataQuery,
+} from './serverTelegramInsightsAdvisor.js';
+import type { AdvisorIntentResult } from './serverTelegramAdvisorIntents.js';
 
 interface AdvisorTurn {
   role: 'user' | 'assistant';
@@ -15,7 +34,16 @@ interface AdvisorTurn {
   ts: number;
 }
 
+export interface AdvisorFollowUpState {
+  lastIntent?: string;
+  lastReceta?: string;
+  lastProducto?: string;
+  lastAdicionales?: string[];
+  updatedAt: number;
+}
+
 const chatHistoryByChatId = new Map<string, AdvisorTurn[]>();
+const followUpStateByChatId = new Map<string, AdvisorFollowUpState>();
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
 
@@ -30,7 +58,7 @@ function getAI(): GoogleGenAI {
   });
 }
 
-function getRecentChatHistory(chatId: string): AdvisorTurn[] {
+export function getRecentChatHistory(chatId: string): AdvisorTurn[] {
   const now = Date.now();
   const existing = (chatHistoryByChatId.get(chatId) || []).filter(
     (t) => now - t.ts < HISTORY_TTL_MS
@@ -39,7 +67,33 @@ function getRecentChatHistory(chatId: string): AdvisorTurn[] {
   return existing;
 }
 
-function pushChatHistory(chatId: string, userText: string, assistantText: string): void {
+export function getChatFollowUpState(chatId: string): AdvisorFollowUpState | undefined {
+  const existing = followUpStateByChatId.get(chatId);
+  if (!existing) return undefined;
+  if (Date.now() - existing.updatedAt >= HISTORY_TTL_MS) {
+    followUpStateByChatId.delete(chatId);
+    return undefined;
+  }
+  return existing;
+}
+
+export function setChatFollowUpState(
+  chatId: string,
+  patch: Partial<Omit<AdvisorFollowUpState, 'updatedAt'>>
+): void {
+  const prev = getChatFollowUpState(chatId);
+  followUpStateByChatId.set(chatId, {
+    ...prev,
+    ...patch,
+    updatedAt: Date.now(),
+  });
+}
+
+export function hasRecentChatContext(chatId: string): boolean {
+  return getRecentChatHistory(chatId).length > 0 || Boolean(getChatFollowUpState(chatId));
+}
+
+export function pushChatHistory(chatId: string, userText: string, assistantText: string): void {
   const now = Date.now();
   const prev = getRecentChatHistory(chatId);
   const next = [
@@ -64,50 +118,256 @@ export function sanitizeTelegramHtmlResponse(raw: string): string {
     .replace(/(^|\s)\*([^*\n]+)\*(?=\s|$|[.,!?:;])/g, '$1<i>$2</i>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>');
 
-  // Protect allowed Telegram HTML tags before escaping stray angle brackets
   const tokens: string[] = [];
   text = text.replace(/<\/?(?:b|strong|i|em|code|s|u)>/gi, (match) => {
-    const normalized = match
-      .replace(/strong>/gi, 'b>')
-      .replace(/em>/gi, 'i>');
+    const normalized = match.replace(/strong>/gi, 'b>').replace(/em>/gi, 'i>');
     const placeholder = `__TG_TAG_${tokens.length}__`;
     tokens.push(normalized);
     return placeholder;
   });
 
-  text = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   tokens.forEach((tag, idx) => {
     text = text.replace(`__TG_TAG_${idx}__`, tag);
   });
 
-  // Telegram max message length is 4096 chars
   if (text.length > 3950) {
     text = `${text.slice(0, 3900)}…`;
   }
   return text.trim();
 }
 
+function normalizeFuzzyToken(token: string): string {
+  return normalizeText(token)
+    .replace(/([a-z])\1+/g, '$1')
+    .replace(/z/g, 's')
+    .replace(/(?:es|s)$/i, '');
+}
+
+function tokenizeAdvisorQuery(question: string): string[] {
+  const stopWords = new Set([
+    'dime', 'calcula', 'calculame', 'indicame', 'muestrame', 'pasame', 'dame', 'revisame',
+    'explicame', 'hazme', 'arma', 'armame', 'compara', 'comparar', 'comparame', 'comparacion',
+    'comparativa', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'de', 'del', 'al',
+    'a', 'en', 'por', 'para', 'con', 'sin', 'que', 'cual', 'cuales', 'como', 'cuanto', 'cuanta',
+    'cuantos', 'cuantas', 'costo', 'costos', 'precio', 'precios', 'margen', 'margenes', 'ganancia',
+    'valor', 'vale', 'cuesta', 'sale', 'salio', 'compre', 'compro', 'gaste', 'gasto', 'pague',
+    'pago', 'vendi', 'vendido', 'gastado', 'resumen', 'me', 'mi', 'mis', 'tu', 'tus', 'hoy',
+    'ayer', 'este', 'esta', 'estos', 'estas', 'mes', 'tasa', 'bcv', 'dolar', 'dolares',
+    'bolivares', 'bs', 'usd', 'mejor', 'mas', 'barato', 'barata', 'conviene', 'receta',
+    'recetas', 'ingrediente', 'ingredientes', 'insumo', 'insumos', 'gastos', 'compras',
+    'ventas', 'proveedores', 'proveedor', 'contra', 'porfa', 'favor', 'hola', 'si', 'pico',
+    'divido', 'corto', 'pedazo', 'pedazos', 'porcion', 'porciones', 'unidad', 'unidades',
+    'tengo', 'registrado', 'registrada', 'registrados', 'registradas', 'queda', 'quedan',
+    'vendo', 'cobro', 'cobrar', 'puedo', 'debo', 'hacer', 'lista', 'supermercado', 'mercado',
+    'llevo', 'lleva',
+  ]);
+  return normalizeText(question)
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w) && !/^\d+(?:g|gr|kg|ml|l|u)?$/.test(w));
+}
+
+function formatVeNum(n: number, decimals: number = 2): string {
+  return Number(n || 0).toLocaleString('es-VE', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function roundQuarterUSD(val: number): number {
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  return Number((Math.ceil(val * 4) / 4).toFixed(2));
+}
+
+function detectBatchMultiplier(question: string): number {
+  const normQ = normalizeText(question);
+  if (/\bdoble\b/.test(normQ)) return 2;
+  if (/\btriple\b/.test(normQ)) return 3;
+  const dozenMatch = normQ.match(/\b(\d+(?:[.,]\d+)?)\s*docenas?\b/);
+  if (dozenMatch?.[1]) {
+    return Math.max(1, parseFloat(dozenMatch[1].replace(',', '.')));
+  }
+  const match = normQ.match(
+    /\b(\d{1,2})\s*(?:tortas?|tartas?|ponques?|quesillos?|tandas?|lotes?|unidades?|cajas?|bandejas?)\b/
+  );
+  if (match?.[1]) {
+    const n = parseInt(match[1], 10);
+    if (n >= 1 && n <= 25) return n;
+  }
+  return 1;
+}
+
+function extractRequestedSliceCounts(question: string): number[] {
+  const normQ = normalizeText(question);
+  return Array.from(
+    new Set(
+      Array.from(
+        normQ.matchAll(
+          /\b(\d{1,2})\s*(?:pedazos?|porciones?)\b|\b(?:pico|divido|corto|parto)\s+(?:en\s+)?(\d{1,2})(?:\s*(?:o|y|,)\s*(?:en\s+)?(\d{1,2}))?/g
+        )
+      )
+        .flatMap((m) => [m[1], m[2], m[3]].filter(Boolean).map((n) => parseInt(n, 10)))
+        .filter((n) => n >= 2 && n <= 32)
+    )
+  );
+}
+
+function extractCustomPriceUSD(question: string, safeUsd: number): number {
+  const usdMatch =
+    question.match(/(?:a|en)\s*\$\s*(\d+(?:[.,]\d+)?)/i) ||
+    question.match(/(?:a|en)\s*(\d+(?:[.,]\d+)?)\s*(?:\$|usd|dolares?|dolar)\b/i);
+  if (usdMatch?.[1]) {
+    const val = parseFloat(usdMatch[1].replace(',', '.'));
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  }
+  const bsMatch = question.match(/(?:a|en)\s*(\d+(?:[.,]\d+)?)\s*(?:bs|bolivares)\b/i);
+  if (bsMatch?.[1] && safeUsd > 0) {
+    const bs = parseFloat(bsMatch[1].replace(',', '.'));
+    return Number.isFinite(bs) && bs > 0 ? Number((bs / safeUsd).toFixed(2)) : 0;
+  }
+  return 0;
+}
+
+function findBestRecipeByTextOrFollowUp(
+  recalculatedRecipes: Recipe[],
+  question: string,
+  followUpState?: AdvisorFollowUpState,
+  detectedReceta?: string
+): Recipe | undefined {
+  const candidates = [detectedReceta, question, followUpState?.lastReceta].filter(
+    (s): s is string => Boolean(s && s.trim())
+  );
+
+  for (const text of candidates) {
+    const tokens = tokenizeAdvisorQuery(text);
+    const fuzzyTokens = tokens.map(normalizeFuzzyToken);
+    if (tokens.length === 0) continue;
+
+    let best: { rec: Recipe; score: number } | undefined;
+    for (const rec of recalculatedRecipes) {
+      const words = normalizeText(rec.nombre).split(/\s+/).filter(Boolean);
+      let score = 0;
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        const fTok = fuzzyTokens[i];
+        const matched = words.some((w) => {
+          const fw = normalizeFuzzyToken(w);
+          return (
+            w === tok ||
+            (tok.length >= 4 && w.startsWith(tok)) ||
+            (fTok.length >= 4 && fw.startsWith(fTok))
+          );
+        });
+        if (matched) {
+          const isGeneric = /^(torta|tortas|tarta|tartas|ponque|grande|pequena)$/.test(tok);
+          score += isGeneric ? 1 : 3;
+        }
+      }
+      if (score > 0 && (!best || score > best.score)) {
+        best = { rec, score };
+      }
+    }
+    if (best && (best.score >= 3 || tokens.length === 1)) {
+      return best.rec;
+    }
+  }
+
+  return undefined;
+}
+
+function resolveMatchedAddOns(params: {
+  question: string;
+  activeAddOnsSummary: Array<{
+    id: string;
+    nombre: string;
+    costoPorcionBs: number;
+    costoPorcionUSD: number;
+    precioVentaBs: number;
+    precioVentaUSD: number;
+  }>;
+  followUpState?: AdvisorFollowUpState;
+  detectedAddOns?: string[];
+}) {
+  const { question, activeAddOnsSummary, followUpState, detectedAddOns = [] } = params;
+  const normQ = normalizeText(question);
+  const explicitlyWithoutAddons = /\b(sin\s+adicional|sin\s+toppings?|sin\s+extras?)\b/.test(normQ);
+  if (explicitlyWithoutAddons) return [];
+
+  const matched = new Map<string, (typeof activeAddOnsSummary)[number]>();
+  for (const addon of activeAddOnsSummary) {
+    const normA = normalizeText(addon.nombre);
+    if (!normA) continue;
+    const isExcluded = new RegExp(`\\bsin\\s+${normA}\\b`).test(normQ);
+    if (isExcluded) continue;
+
+    const mentionedInQ =
+      normQ.includes(normA) ||
+      detectedAddOns.some((d) => {
+        const nd = normalizeText(d);
+        return nd === normA || normA.includes(nd) || nd.includes(normA);
+      });
+
+    if (mentionedInQ) {
+      matched.set(addon.id, addon);
+    }
+  }
+
+  // Inherit active add-ons on short follow-ups when user doesn't mention any new add-on
+  const isShortFollowUp =
+    /^(?:y\s+|pero\s+|entonces\s+|si\s+)/.test(normQ) || normQ.split(/\s+/).length <= 7;
+  if (matched.size === 0 && isShortFollowUp && followUpState?.lastAdicionales?.length) {
+    for (const prevName of followUpState.lastAdicionales) {
+      const np = normalizeText(prevName);
+      if (new RegExp(`\\bsin\\s+${np}\\b`).test(normQ)) continue;
+      const addon = activeAddOnsSummary.find(
+        (a) => normalizeText(a.nombre) === np || normalizeText(a.nombre).includes(np)
+      );
+      if (addon) matched.set(addon.id, addon);
+    }
+  }
+
+  return Array.from(matched.values());
+}
+
 function buildAdvisorContextSnapshot(params: {
   recipes: Recipe[];
   expenses: ExpenseItem[];
   catalog: ProductCatalogItem[];
+  addOns?: AddOn[];
   sales: Sale[];
+  debts?: CustomerDebt[];
+  debtsSynced?: boolean;
   usdRate: number;
   eurRate: number;
   todayDate: string;
+  question?: string;
+  followUpState?: AdvisorFollowUpState;
+  detectedIntent?: AdvisorIntentResult;
 }) {
-  const { recipes, expenses, catalog, sales, usdRate, eurRate, todayDate } = params;
+  const {
+    recipes,
+    expenses,
+    catalog,
+    addOns = [],
+    sales,
+    debts = [],
+    debtsSynced = false,
+    usdRate,
+    eurRate,
+    todayDate,
+    question = '',
+    followUpState,
+    detectedIntent,
+  } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
   const safeEur = eurRate > 0 ? eurRate : 1016.3;
 
   const recalculatedRecipes = recalculateAllRecipes(recipes, expenses, safeEur);
 
   const recipesSummary = recalculatedRecipes.map((rec) => {
-    const tasaReceta = rec.tasaCambioAplicada && rec.tasaCambioAplicada > 0 ? rec.tasaCambioAplicada : safeEur;
+    const tasaReceta =
+      rec.tasaCambioAplicada && rec.tasaCambioAplicada > 0 ? rec.tasaCambioAplicada : safeEur;
     const servPct = rec.serviciosPorcentaje ?? 0;
     const moUSD = rec.manoObraUSD ?? 0;
     const mpUSD = rec.subtotalMateriaPrimaUSD ?? 0;
@@ -178,6 +438,7 @@ function buildAdvisorContextSnapshot(params: {
       nombre: rec.nombre,
       tipo: rec.tipo || 'general',
       rinde: `${porciones} ${porciones === 1 ? 'unidad entera' : 'porciones'}`,
+      porcionesBase: porciones,
       baseSinServiciosUSD,
       serviciosPorcentaje: servPct,
       manoObraUSD: moUSD,
@@ -204,34 +465,64 @@ function buildAdvisorContextSnapshot(params: {
     };
   });
 
-  // Cheapest unit reference per unique expense name (recent/active ingredients)
-  const ingredientMap = new Map<
-    string,
-    { nombre: string; precioRefUSD: number; unidadRef: string; ultimaCompra: string; proveedor: string }
-  >();
-  for (const exp of expenses) {
-    if (exp.tipo !== 'reabastecimiento') continue;
-    if (/\banime\b/.test(normalizeText(exp.nombre || ''))) continue;
-    const analysis = analyzeExpenseUnitCost(exp);
-    if (!analysis || analysis.unitReferenceCostUSD <= 0) continue;
-    const key = exp.nombre.trim().toLowerCase();
-    const prev = ingredientMap.get(key);
-    if (!prev || analysis.unitReferenceCostUSD < prev.precioRefUSD) {
-      ingredientMap.set(key, {
-        nombre: exp.nombre,
-        precioRefUSD: Number(analysis.unitReferenceCostUSD.toFixed(2)),
-        unidadRef: analysis.unitReferenceLabel,
-        ultimaCompra: exp.fecha,
-        proveedor: exp.proveedor || 'Sin proveedor',
-      });
-    }
-  }
+  // Closed supplier comparisons via purchaseAnalytics.ts (replaces ad-hoc comparisons)
+  const comparisonMap = compararPorProducto(expenses);
+  const comparativaProveedores = Array.from(comparisonMap.values())
+    .sort((a, b) => b.length - a.length || a[0].productoDisplay.localeCompare(b[0].productoDisplay))
+    .slice(0, 40)
+    .map((list) => {
+      const best = list[0];
+      const second = list[1];
+      const trendPct = tendenciaPrecio(expenses, best.productoDisplay, undefined, todayDate);
+      const ahorroVsSegundoBs = second ? Math.round(second.precioUnit - best.precioUnit) : 0;
+      const ahorroVsSegundoPct =
+        second && second.precioUnit > 0
+          ? Number((((second.precioUnit - best.precioUnit) / second.precioUnit) * 100).toFixed(1))
+          : 0;
+      return {
+        producto: best.productoDisplay,
+        unidad: best.unidad === 'litro' ? 'L' : best.unidad,
+        mejorProveedor: best.proveedor,
+        mejorPrecioUSD: Number(
+          (best.precioUnitUSD > 0 ? best.precioUnitUSD : best.precioUnit / safeUsd).toFixed(2)
+        ),
+        mejorPrecioBs: Math.round(best.precioUnit),
+        ahorroVsSegundoBs,
+        ahorroVsSegundoPct,
+        tendencia90DiasPct: trendPct,
+        proveedores: list.slice(0, 4).map((p) => ({
+          proveedor: p.proveedor,
+          precioUSD: Number(
+            (p.precioUnitUSD > 0 ? p.precioUnitUSD : p.precioUnit / safeUsd).toFixed(2)
+          ),
+          precioBs: Math.round(p.precioUnit),
+          ultimaFecha: p.ultimaFecha,
+          nCompras: p.nCompras,
+        })),
+      };
+    });
 
-  // Build complete recent/historical purchase log so comparisons can contrast ANY store, date & presentation
-  const historialComprasInsumos = expenses
+  const resumenProveedores = resumenPorProveedor(expenses)
+    .slice(0, 12)
+    .map((s) => ({
+      proveedor: s.proveedor,
+      gastoTotalUSD: Number(s.gastoTotalUSD.toFixed(2)),
+      gastoTotalBs: Math.round(s.gastoTotalBs),
+      nCompras: s.nCompras,
+      nProductos: s.nProductos,
+      productosMasBaratosEnOtroLado: s.alternativasMasBaratas.slice(0, 3).map((a) => ({
+        producto: a.productoDisplay,
+        miPrecioUSD: Number((a.miPrecioUnitUSD > 0 ? a.miPrecioUnitUSD : a.miPrecioUnitBs / safeUsd).toFixed(2)),
+        mejorProveedor: a.mejorProveedor,
+        mejorPrecioUSD: Number((a.mejorPrecioUnitUSD > 0 ? a.mejorPrecioUnitUSD : a.mejorPrecioUnitBs / safeUsd).toFixed(2)),
+        porcentajeMasBarato: Number(a.porcentajeMasBarato.toFixed(1)),
+      })),
+    }));
+
+  const historialComprasRecientes = expenses
     .filter((exp) => exp.tipo === 'reabastecimiento' && !/\banime\b/.test(normalizeText(exp.nombre || '')))
     .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
-    .slice(0, 100)
+    .slice(0, 40)
     .map((exp) => {
       const analysis = analyzeExpenseUnitCost(exp);
       return {
@@ -248,9 +539,273 @@ function buildAdvisorContextSnapshot(params: {
       };
     });
 
+  const activeAddOnsSummary = (addOns || [])
+    .filter((a) => a.activo && a.nombre.trim().length > 0)
+    .map((a) => {
+      const derived = calculateAddOnDerivedCost(a, recalculatedRecipes, catalog, safeEur);
+      const precioBs = a.precioVentaBs || 0;
+      const precioUSD = Number((precioBs / safeUsd).toFixed(2));
+      const costoBs = derived.isValid && derived.costoPorcionBs > 0 ? derived.costoPorcionBs : a.costoPorcionBs || 0;
+      const costoUSD = Number((costoBs / safeUsd).toFixed(2));
+      return {
+        id: a.id,
+        nombre: a.nombre,
+        fuente: a.fuente,
+        origen: derived.sourceName,
+        costoPorcionBs: Math.round(costoBs),
+        costoPorcionUSD: costoUSD,
+        precioVentaBs: Math.round(precioBs),
+        precioVentaUSD: precioUSD,
+      };
+    });
+
+  // Closed financial data + debtors + profitability summary
+  const businessData = computeBusinessDataQuery({
+    question,
+    sales,
+    expenses,
+    debts,
+    debtsSynced,
+    usdRate: safeUsd,
+    eurRate: safeEur,
+    todayDate,
+  });
+
+  const businessAnalysis = computeBusinessAnalysis({
+    question,
+    recipes,
+    expenses,
+    sales,
+    usdRate: safeUsd,
+    eurRate: safeEur,
+    todayDate,
+  });
+
+  // Pre-compute any dynamic simulation requested in the current question / follow-up
+  const matchedRecipe = findBestRecipeByTextOrFollowUp(
+    recalculatedRecipes,
+    question,
+    followUpState,
+    detectedIntent?.receta
+  );
+  const matchedAddOns = resolveMatchedAddOns({
+    question,
+    activeAddOnsSummary,
+    followUpState,
+    detectedAddOns: detectedIntent?.adicionales,
+  });
+  const batchMultiplier = detectBatchMultiplier(question);
+  const requestedSlices = extractRequestedSliceCounts(question);
+  const customPriceUSD = extractCustomPriceUSD(question, safeUsd);
+
+  let simulacionPreguntaActual: Record<string, any> | undefined;
+
+  if (matchedRecipe) {
+    const tasaReceta =
+      matchedRecipe.tasaCambioAplicada && matchedRecipe.tasaCambioAplicada > 0
+        ? matchedRecipe.tasaCambioAplicada
+        : safeEur;
+    const mpUSD = (matchedRecipe.subtotalMateriaPrimaUSD ?? 0) * batchMultiplier;
+    const empUSD = (matchedRecipe.costoEmpaqueUSD ?? 0) * batchMultiplier;
+    const moUSD = (matchedRecipe.manoObraUSD ?? 0) * batchMultiplier;
+    const servPct = matchedRecipe.serviciosPorcentaje ?? 0;
+    const baseCostTotalUSD = Number(((matchedRecipe.costoTotalProduccionUSD || 0) * batchMultiplier).toFixed(2));
+    const basePrecioCatalogoUSD = Number(((matchedRecipe.precioVentaUSD || 0) * batchMultiplier).toFixed(2));
+
+    const addOnsCostUSD = Number(
+      matchedAddOns.reduce((sum, a) => sum + a.costoPorcionUSD * batchMultiplier, 0).toFixed(2)
+    );
+    const addOnsCostBs = Math.round(
+      matchedAddOns.reduce((sum, a) => sum + a.costoPorcionBs * batchMultiplier, 0)
+    );
+    const addOnsPriceUSD = Number(
+      matchedAddOns.reduce((sum, a) => sum + a.precioVentaUSD * batchMultiplier, 0).toFixed(2)
+    );
+    const addOnsPriceBs = Math.round(
+      matchedAddOns.reduce((sum, a) => sum + a.precioVentaBs * batchMultiplier, 0)
+    );
+
+    const costoCombinadoUSD = Number((baseCostTotalUSD + addOnsCostUSD).toFixed(2));
+    const costoCombinadoBs = Math.round(costoCombinadoUSD * safeUsd);
+    const precioCatalogoCombinadoUSD =
+      basePrecioCatalogoUSD > 0 ? Number((basePrecioCatalogoUSD + addOnsPriceUSD).toFixed(2)) : 0;
+    const precioCatalogoCombinadoBs = Math.round(precioCatalogoCombinadoUSD * safeUsd);
+    const gananciaCombinadaUSD =
+      precioCatalogoCombinadoUSD > 0
+        ? Number((precioCatalogoCombinadoUSD - costoCombinadoUSD).toFixed(2))
+        : 0;
+    const margenCombinadoPct =
+      precioCatalogoCombinadoUSD > 0
+        ? Number(((gananciaCombinadaUSD / precioCatalogoCombinadoUSD) * 100).toFixed(1))
+        : 0;
+
+    // Pre-compute custom slice scenarios & price scenarios using recipeCostEngine
+    const dynamicSliceProjections: Array<Record<string, any>> = [];
+    const slicesToSimulate = Array.from(
+      new Set([...requestedSlices, ...(requestedSlices.length === 0 ? [6, 10, 12] : [])])
+    );
+
+    for (const slices of slicesToSimulate) {
+      const scenarioConfigs = [];
+      if (customPriceUSD > 0) {
+        scenarioConfigs.push({
+          id: `custom-${slices}`,
+          label: `A $${formatVeNum(customPriceUSD)} c/u (${slices} pedazos)`,
+          unidadesVenta: slices,
+          precioUnitarioUSD: customPriceUSD,
+          esBase: true,
+        });
+      }
+      if (precioCatalogoCombinadoUSD > 0) {
+        scenarioConfigs.push({
+          id: `cat-${slices}`,
+          label: `Precio catálogo dividido en ${slices}`,
+          unidadesVenta: slices,
+          precioUnitarioUSD: Number((precioCatalogoCombinadoUSD / slices).toFixed(2)),
+        });
+      }
+      // Also precompute 50% and 60% clean quarter-dollar target slice prices
+      const costPerSliceBase = costoCombinadoUSD / slices;
+      for (const targetMargin of [0.5, 0.6]) {
+        const rawUnit = costPerSliceBase / (1 - targetMargin);
+        const cleanUnit = roundQuarterUSD(rawUnit);
+        if (cleanUnit > 0) {
+          scenarioConfigs.push({
+            id: `m${Math.round(targetMargin * 100)}-${slices}`,
+            label: `Sugerido margen ~${Math.round(targetMargin * 100)}% (${slices} pedazos)`,
+            unidadesVenta: slices,
+            precioUnitarioUSD: cleanUnit,
+          });
+        }
+      }
+
+      if (scenarioConfigs.length > 0) {
+        const rows = computePriceScenarioProjections({
+          scenarios: scenarioConfigs,
+          subtotalMateriaPrimaUSD: mpUSD + addOnsCostUSD,
+          costoEmpaqueUSD: empUSD,
+          serviciosPorcentaje: servPct,
+          manoObraUSD: moUSD,
+          precioVentaActualUSD: precioCatalogoCombinadoUSD,
+          tasaCambio: tasaReceta,
+        }).map((r) => ({
+          pedazos: r.unidadesVenta,
+          opcion: r.label,
+          precioPedazoUSD: r.precioUnitarioUSD,
+          precioPedazoBs: Math.round(r.precioUnitarioUSD * safeUsd),
+          ingresoTotalUSD: r.precioTotalVentaUSD,
+          ingresoTotalBs: Math.round(r.precioTotalVentaUSD * safeUsd),
+          costoPedazoUSD: r.costoPorUnidadUSD,
+          costoTotalTandaUSD: r.costoTotalUSD,
+          gananciaPorPedazoUSD: r.gananciaPorUnidadUSD,
+          gananciaTotalUSD: r.gananciaUSD,
+          margenRealPct: r.margenPct,
+        }));
+        dynamicSliceProjections.push(...rows);
+      }
+    }
+
+    // Whole/batch custom price simulation if customPriceUSD > 0 and no slices requested
+    let customWholePriceProjection: Record<string, any> | undefined;
+    if (customPriceUSD > 0 && requestedSlices.length === 0) {
+      const units = matchedRecipe.rendimientoPorciones > 1 ? matchedRecipe.rendimientoPorciones : batchMultiplier;
+      const rows = computePriceScenarioProjections({
+        scenarios: [
+          {
+            id: 'custom-whole',
+            label: `Precio consultado $${formatVeNum(customPriceUSD)}`,
+            unidadesVenta: units,
+            precioUnitarioUSD: customPriceUSD,
+            esBase: true,
+          },
+        ],
+        subtotalMateriaPrimaUSD: mpUSD + addOnsCostUSD,
+        costoEmpaqueUSD: empUSD,
+        serviciosPorcentaje: servPct,
+        manoObraUSD: moUSD,
+        precioVentaActualUSD: precioCatalogoCombinadoUSD,
+        tasaCambio: tasaReceta,
+      });
+      if (rows[0]) {
+        const r = rows[0];
+        customWholePriceProjection = {
+          unidades: r.unidadesVenta,
+          precioUnitarioUSD: r.precioUnitarioUSD,
+          precioUnitarioBs: Math.round(r.precioUnitarioUSD * safeUsd),
+          ingresoTotalUSD: r.precioTotalVentaUSD,
+          ingresoTotalBs: Math.round(r.precioTotalVentaUSD * safeUsd),
+          costoFinalUSD: r.costoTotalUSD,
+          gananciaNetaUSD: r.gananciaUSD,
+          margenRealPct: r.margenPct,
+        };
+      }
+    }
+
+    // Shopping list pre-computation if user asks for ingredients/supermarket list
+    const wantsShoppingList =
+      /\b(lista|supermercado|mercado|comprar|que\s+llevo|ingredientes\s+para)\b/.test(
+        normalizeText(question)
+      );
+    let listaComprasSugerida: Record<string, any> | undefined;
+    if (wantsShoppingList) {
+      const items = (matchedRecipe.ingredientes || []).map((ing) => {
+        const scaledQty = Number(((ing.cantidadConsumo || 0) * batchMultiplier).toFixed(2));
+        const pKey = normalizarProducto(ing.nombreInsumo || '');
+        const comps = comparisonMap.get(pKey);
+        const bestSupplier = comps?.[0];
+        const estCostUSD = Number(((ing.costoTotalUSD || 0) * batchMultiplier).toFixed(2));
+        return {
+          insumo: ing.nombreInsumo,
+          cantidadNecesaria: scaledQty,
+          unidad: ing.unidadConsumo,
+          costoEstimadoUSD: estCostUSD,
+          costoEstimadoBs: Math.round(estCostUSD * safeUsd),
+          mejorProveedorConocido: bestSupplier?.proveedor,
+          mejorPrecioRef: bestSupplier
+            ? `$${formatVeNum(bestSupplier.precioUnitUSD > 0 ? bestSupplier.precioUnitUSD : bestSupplier.precioUnit / safeUsd)}/${bestSupplier.unidad === 'litro' ? 'L' : bestSupplier.unidad}`
+            : undefined,
+        };
+      });
+      const totalEstUSD = Number(
+        items.reduce((acc, it) => acc + it.costoEstimadoUSD, 0).toFixed(2)
+      );
+      listaComprasSugerida = {
+        receta: matchedRecipe.nombre,
+        tandas: batchMultiplier,
+        items,
+        totalEstimadoInsumosUSD: totalEstUSD,
+        totalEstimadoInsumosBs: Math.round(totalEstUSD * safeUsd),
+      };
+    }
+
+    simulacionPreguntaActual = {
+      receta: matchedRecipe.nombre,
+      tandasMultiplicador: batchMultiplier,
+      adicionalesIncluidos: matchedAddOns.map((a) => ({
+        nombre: a.nombre,
+        costoTotalUSD: Number((a.costoPorcionUSD * batchMultiplier).toFixed(2)),
+        costoTotalBs: a.costoPorcionBs * batchMultiplier,
+        precioVentaTotalUSD: Number((a.precioVentaUSD * batchMultiplier).toFixed(2)),
+        precioVentaTotalBs: a.precioVentaBs * batchMultiplier,
+      })),
+      costoRecetaBaseUSD: baseCostTotalUSD,
+      costoRecetaBaseBs: Math.round(baseCostTotalUSD * safeUsd),
+      costoAdicionalesUSD: addOnsCostUSD,
+      costoAdicionalesBs: addOnsCostBs,
+      costoTotalCombinadoUSD: costoCombinadoUSD,
+      costoTotalCombinadoBs: costoCombinadoBs,
+      precioCatalogoCombinadoUSD,
+      precioCatalogoCombinadoBs,
+      gananciaCatalogoCombinadaUSD: gananciaCombinadaUSD,
+      gananciaCatalogoCombinadaBs: Math.round(gananciaCombinadaUSD * safeUsd),
+      margenCatalogoCombinadoPct: margenCombinadoPct,
+      simulacionPrecioConsultado: customWholePriceProjection,
+      proyeccionesPorPedazos: dynamicSliceProjections.length > 0 ? dynamicSliceProjections : undefined,
+      listaComprasSugerida,
+    };
+  }
+
   const currentMonthPrefix = todayDate.slice(0, 7);
-  const monthSales = sales.filter((s) => String(s.fecha || '').startsWith(currentMonthPrefix));
-  const monthExpenses = expenses.filter((e) => String(e.fecha || '').startsWith(currentMonthPrefix));
 
   return {
     fechaHoy: todayDate,
@@ -258,27 +813,36 @@ function buildAdvisorContextSnapshot(params: {
       dolarBCV_Bs: safeUsd,
       euroBCV_Bs: safeEur,
       notaConversion:
-        'Para traducir precios de venta en $ a bolívares BCV usa dolarBCV_Bs salvo que pidan explícitamente Euro BCV.',
+        'Usa dolarBCV_Bs salvo que el emprendedor pida explícitamente Euro BCV.',
     },
+    simulacionPreguntaActual,
     recetas: recipesSummary,
     catalogoProductos: catalog.slice(0, 30).map((c) => ({
       nombre: c.nombre,
       precioUSD: c.precioSugeridoUSD,
       precioBsUSD_BCV: Math.round((c.precioSugeridoUSD || 0) * safeUsd),
     })),
-    insumosMenorPrecio: Array.from(ingredientMap.values()).slice(0, 50),
-    historialComprasInsumos,
-    resumenMesActual: {
-      mes: currentMonthPrefix,
-      cantidadVentas: monthSales.length,
-      totalVentasUSD: Number(
-        monthSales.reduce((acc, s) => acc + (s.totalVentaUSD || 0), 0).toFixed(2)
-      ),
-      totalVentasBs: Math.round(monthSales.reduce((acc, s) => acc + (s.totalVenta || 0), 0)),
-      cantidadGastos: monthExpenses.length,
-      totalGastosUSD: Number(
-        monthExpenses.reduce((acc, e) => acc + (e.costoUSD || 0), 0).toFixed(2)
-      ),
+    adicionalesActivos: activeAddOnsSummary,
+    comparativaProveedores,
+    resumenProveedores,
+    historialComprasRecientes,
+    resumenFinanciero: {
+      mesActual: currentMonthPrefix,
+      ventasHoy: businessData.ventasHoy,
+      ventasAyer: businessData.ventasAyer,
+      ventasSemana: businessData.ventasSemana,
+      ventasMes: businessData.ventasMes,
+      topProductosMes: businessData.topProductosMes.slice(0, 5),
+      gastosMes: businessData.gastosMes,
+      deudores: businessData.deudores,
+    },
+    rentabilidadNegocio: {
+      rankingRentabilidadTop5: businessAnalysis.rankingRentabilidad.slice(0, 5),
+      menosRentable: businessAnalysis.menosRentable,
+      promedioMargenRecetasPct: businessAnalysis.promedioMargenRecetasPct,
+      dondeSeFueElDinero: businessAnalysis.dondeSeFueElDinero,
+      tendencias5InsumosClave: businessAnalysis.tendencias5InsumosClave,
+      alertas: businessAnalysis.alertas,
     },
   };
 }
@@ -289,9 +853,13 @@ export interface TelegramQueryInput {
   recipes: Recipe[];
   expenses: ExpenseItem[];
   catalog: ProductCatalogItem[];
+  addOns?: AddOn[];
   sales: Sale[];
+  debts?: CustomerDebt[];
+  debtsSynced?: boolean;
   usdRate: number;
   eurRate: number;
+  detectedIntent?: AdvisorIntentResult;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -316,26 +884,66 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
  * and recipe/portion-cut cost calculations.
  */
 export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput): string | null {
-  const { chatId, question, expenses, recipes, catalog, sales, usdRate, eurRate } = params;
+  const {
+    chatId,
+    question,
+    expenses,
+    recipes,
+    catalog,
+    addOns = [],
+    sales,
+    debts = [],
+    debtsSynced = false,
+    usdRate,
+    eurRate,
+    detectedIntent,
+  } = params;
   const normQ = normalizeText(question);
   if (!normQ) return null;
 
-  // Always let AI handle shopping lists, open-ended advice, or short follow-ups that rely on conversation history
+  if (
+    detectedIntent &&
+    (detectedIntent.intencion === 'nueva_receta' ||
+      detectedIntent.intencion === 'conviene_esta_compra' ||
+      detectedIntent.intencion === 'analisis_negocio' ||
+      detectedIntent.intencion === 'ayuda' ||
+      detectedIntent.intencion === 'otro' ||
+      (detectedIntent.intencion === 'presupuesto_pedido' &&
+        ((detectedIntent.ingredientes && detectedIntent.ingredientes.length > 0) ||
+          (detectedIntent.adicionales && detectedIntent.adicionales.length > 0))))
+  ) {
+    return null;
+  }
+
+  // Let Gemini draft answers for shopping lists, strategy advice, add-on combinations, or conversational follow-ups
+  const activeAddonMentioned = addOns.some(
+    (a) => a.activo && a.nombre.trim() && normQ.includes(normalizeText(a.nombre))
+  );
   const needsAiReasoning =
-    /\b(lista\s+de|supermercado|que\s+lleva|sugiereme|recomiendame|idea|ideas|estrategia|porque|por\s+que|como\s+hago|preparo|hornear|bazar|ganar\s+mas|mejorar)\b/.test(normQ) ||
+    activeAddonMentioned ||
+    /\b(lista\s+de|supermercado|que\s+lleva|sugiereme|recomiendame|idea|ideas|estrategia|porque|por\s+que|como\s+hago|preparo|hornear|bazar|ganar\s+mas|mejorar|subir\s+margen)\b/.test(
+      normQ
+    ) ||
     /^(?:y\s+|pero\s+|entonces\s+)/.test(normQ);
 
   if (needsAiReasoning) return null;
 
   const todayDate = getCaracasTodayDate();
+  const followUpState = getChatFollowUpState(chatId);
   const snapshot = buildAdvisorContextSnapshot({
     recipes,
     expenses,
     catalog,
+    addOns,
     sales,
+    debts,
+    debtsSynced,
     usdRate,
     eurRate,
     todayDate,
+    question,
+    followUpState,
+    detectedIntent,
   });
 
   const directHtml = buildLocalAdvisorFallbackReply({
@@ -343,6 +951,7 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
     expenses,
     recipes,
     snapshot,
+    followUpState,
     isDirectFastPath: true,
   });
 
@@ -352,16 +961,36 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
 }
 
 export async function answerTelegramQueryWithGemini(params: TelegramQueryInput): Promise<string> {
-  const { chatId, question, recipes, expenses, catalog, sales, usdRate, eurRate } = params;
+  const {
+    chatId,
+    question,
+    recipes,
+    expenses,
+    catalog,
+    addOns = [],
+    sales,
+    debts = [],
+    debtsSynced = false,
+    usdRate,
+    eurRate,
+    detectedIntent,
+  } = params;
   const todayDate = getCaracasTodayDate();
+  const followUpState = getChatFollowUpState(chatId);
   const snapshot = buildAdvisorContextSnapshot({
     recipes,
     expenses,
     catalog,
+    addOns,
     sales,
+    debts,
+    debtsSynced,
     usdRate,
     eurRate,
     todayDate,
+    question,
+    followUpState,
+    detectedIntent,
   });
 
   const directFastReply = tryAnswerTelegramQueryDirectlyFromDb(params);
@@ -370,44 +999,70 @@ export async function answerTelegramQueryWithGemini(params: TelegramQueryInput):
   }
 
   const history = getRecentChatHistory(chatId);
+  const followUpLine = followUpState
+    ? `Contexto activo del chat: ${[
+        followUpState.lastIntent ? `tema=${followUpState.lastIntent}` : '',
+        followUpState.lastReceta ? `receta=${followUpState.lastReceta}` : '',
+        followUpState.lastProducto ? `insumo=${followUpState.lastProducto}` : '',
+        followUpState.lastAdicionales?.length
+          ? `adicionales=${followUpState.lastAdicionales.join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}\n`
+    : '';
   const historyBlock =
-    history.length > 0
-      ? `\nHistorial reciente de esta conversación en Telegram:\n${history
-          .map((h) => `${h.role === 'user' ? 'Usuaria' : 'Canelia Bot'}: ${h.text}`)
-          .join('\n')}\n`
+    history.length > 0 || followUpLine
+      ? `\n${followUpLine}${
+          history.length > 0
+            ? `Historial reciente en Telegram:\n${history
+                .map((h) => `${h.role === 'user' ? 'Dueño' : 'Asesor'}: ${h.text}`)
+                .join('\n')}\n`
+            : ''
+        }`
       : '';
 
-  const systemInstruction = `Eres el asistente financiero y de costos de "Canelia" (pastelería y repostería artesanal en Venezuela) dentro de Telegram.
-Respondes preguntas de la dueña directamente en su teléfono usando EXCLUSIVAMENTE los datos reales de Canelia proporcionados abajo.
+  const bcvFormatted = snapshot.tasasOficialesBCV.dolarBCV_Bs.toLocaleString('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
-Reglas clave:
-1. PRECISION NUMÉRICA: Usa los números exactos del JSON de recetas/costos.
-   - Si pregunta por un corte específico de torta (ej. 4, 6, 8, 12 o 16 pedazos) o por un precio personalizado $P:
-     - Usa "divisionPorPedazos" u "opcionesPrecio" si ya está calculado.
-     - Si pide un número de pedazos distinto (ej. 10 o 12 pedazos) o un precio $P distinto:
-       * Costo por pedazo = costoTotalProduccionUSD / N (o si serviciosPorcentaje > 0 y evalúas un nuevo ingreso total T = P*N, costoFinal = baseSinServiciosUSD + T*(serviciosPorcentaje/100)).
-       * Ganancia neta = Ingreso - CostoFinal; Margen (%) = (Ganancia / Ingreso) * 100.
-   - Cuando sugieras opciones de precio para un pedazo o producto, da 2 o 3 opciones claras con buena ganancia (ej. Oferta / Base / Individual), indicando USD, Bolívares a Dólar BCV (redondeado limpio) y % de margen.
-2. MONEDA: Muestra precios en dólares ($) y en bolívares a tasa Dólar BCV (${snapshot.tasasOficialesBCV.dolarBCV_Bs.toLocaleString('es-VE', { minimumFractionDigits: 2 })} Bs/$), a menos que la usuaria pida explícitamente Euro BCV.
-3. FORMATO TELEGRAM HTML ESTRICTO:
-   - Usa SOLO etiquetas HTML simples válidas en Telegram: <b>negrita</b>, <i>cursiva</i>, <code>código</code>.
-   - NUNCA uses Markdown (**negrita**, ### títulos, ni tablas con |). Usa viñetas con "•" y saltos de línea limpios.
-   - Sé directa, práctica y breve (ideal para leer rápido en el celular durante un bazar o compra).
-4. Si la usuaria pregunta por un producto o ingrediente que no está en sus recetas/gastos todavía, dilo con honestidad sin inventar datos.
-5. Si te pide guardar una compra o un pedido, indícale brevemente que puede enviar la foto de la factura o escribir/dictar el gasto o pedido (ej: "Gasté 1500 Bs en 2 harinas en Proveedor A").
-6. LISTAS DE COMPRAS / SUPERMERCADO: Si te piden lista de ingredientes para una o varias recetas o para comparar precios en el supermercado, agrupa los ingredientes clave de esas recetas, muestra las cantidades que usa y tu precio de referencia actual (en $ y Bs BCV) para que pueda comparar al momento.
-7. COMPARATIVAS DE PRECIOS (/comparar o keyword "compara/comparativa"):
-   - Normaliza SIEMPRE al mismo peso o unidad antes de comparar ($/kg, $/100g, $/L, $/unidad o $/huevo), aclarando el empaque (ej. harina 900g vs 1kg, nueces 100g vs 130g, ciruelas 200g vs 500g).
-   - Convierte montos en Bolívares usando Dólar BCV (dolarBCV_Bs) salvo que indiquen otra tasa.
-   - Compara contra TODAS las compras reales relevantes en "historialComprasInsumos" (citando proveedor, fecha y precio anterior) y contra el costo activo de las "recetas".
-   - Indica claramente el ganador, la diferencia exacta ($/Bs y %), si reemplaza al costo más barato actual del recetario y cuánto ahorra por unidad/kg y en las recetas afectadas.
-8. EMPAQUE EN ENTREGA DE PRODUCTOS: Canelia entrega sus tortas únicamente en Domo Alta Visión (o el empaque propio de cada receta); NUNCA agregues base de anime al calcular costos de entrega o empaque.`;
+  const systemInstruction = `Eres el ASESOR ADMINISTRATIVO INTERNO de "Canelia" (pastelería artesanal venezolana) dentro de Telegram.
+Quien te escribe es el propio dueño/emprendedor de Canelia revisando la administración de su negocio (uso privado).
 
-  const prompt = `${historyBlock}
-Datos actuales reales de Canelia (${todayDate}):
+PERSONALIDAD Y TONO:
+- Consultor de confianza venezolano: directo, franco, criollo y práctico. Habla de TÚ a TÚ ("te conviene", "estás dejando margen corto ahí", "ese proveedor te salió más caro").
+- CERO lenguaje de marketing ni atención al cliente: JAMÁS digas "estimado cliente", "con gusto le atendemos", "nuestros deliciosos productos".
+- Puedes mostrar TODA la data interna (costos reales, márgenes, ganancias, proveedores, deudores) sin restricciones.
+
+ARQUITECTURA OBLIGATORIA (CERO CÁLCULOS DEL MODELO):
+- Tú SOLO interpretas el mensaje del dueño y redactas la respuesta usando los números YA CERRADOS en el bloque JSON.
+- PROHIBIDO calcular, sumar, restar, multiplicar, dividir, estimar ni inventar cifras por tu cuenta.
+- Usa directamente los bloques precalculados:
+  • "simulacionPreguntaActual" (si viene presente: ya trae cortes por pedazos, precio consultado, receta + adicionales combinados, tandas y lista de compras).
+  • "recetas" (costos exactos del motor, "divisionPorPedazos" y "opcionesPrecio").
+  • "comparativaProveedores" y "resumenProveedores" (precios unitarios normalizados, ahorros y tendencia 90 días).
+  • "resumenFinanciero" (ventas hoy/ayer/semana/mes, gastos del mes, top productos y deudores reales).
+  • "rentabilidadNegocio" (ranking de rentabilidad, adónde se fue el dinero, tendencia de insumos clave y alertas).
+- Si falta un dato (un insumo sin compras registradas, un tamaño/corte no simulado, deudores sin sincronizar), dilo con claridad y franqueza; nunca rellenes ni estimes cifras faltantes.
+
+FORMATO Y REGLAS PRÁCTICAS:
+1. CONCISIÓN (MÁX 6 LÍNEAS): Ve al grano en máximo 6 líneas claras (solo puedes pasar de 6 líneas si te piden explícitamente una lista detallada de ingredientes/compras o desglose línea por línea).
+2. TELEGRAM HTML ESTRICTO: Usa SOLO <b>, <i>, <code> y viñetas "•". NUNCA uses Markdown (**negrita**, ### títulos, ni tablas con |).
+3. MONEDA: Muestra dólares ($) y bolívares a Dólar BCV (${bcvFormatted} Bs/$) ya presentes en el JSON, salvo que el dueño pida explícitamente Euro BCV.
+4. ADICIONALES ACTIVOS: Solo existen los listados en "adicionalesActivos" [${snapshot.adicionalesActivos.map((a) => a.nombre).join(', ') || 'ninguno'}]. Nunca inventes otros.
+5. EMPAQUE: Canelia entrega en Domo Alta Visión (o el empaque propio de cada receta); nunca menciones ni agregues base de anime.
+6. REGISTROS: Si el dueño pide anotar un gasto o pedido pero cayó aquí como consulta, dile en 1 línea que envíe la foto de la factura o lo escriba/dicte directo (ej. "Gasté 1500 Bs en harina en Saturno").`;
+
+  const intentContext = params.detectedIntent
+    ? `\nIntención clasificada: ${JSON.stringify(params.detectedIntent)}\n`
+    : '';
+
+  const prompt = `${historyBlock}${intentContext}
+Bloque numérico cerrado de Canelia (${todayDate}) — ÚNICA FUENTE DE VERDAD:
 ${JSON.stringify(snapshot)}
 
-Pregunta actual de la usuaria en Telegram:
+Consulta del dueño en Telegram:
 "${question.trim()}"`;
 
   const isFatalAuthError = (err: any): boolean => {
@@ -425,11 +1080,9 @@ Pregunta actual de la usuaria en Telegram:
   let response: any;
   let lastErr: any;
 
-  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 0 },
-    { model: 'gemini-3.5-flash-lite', useThinking: false, delayMs: 300 },
-    { model: 'gemini-4-hydrogen', useThinking: false, delayMs: 900 },
-    { model: 'gemini-3.5-flash-lite', useThinking: false, delayMs: 1600 },
+  const attempts: Array<{ model: string; useThinking: boolean; timeoutMs: number; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', useThinking: true, timeoutMs: 5500, delayMs: 0 },
+    { model: 'gemini-3.5-flash-lite', useThinking: false, timeoutMs: 3200, delayMs: 150 },
   ];
 
   for (const attempt of attempts) {
@@ -448,7 +1101,7 @@ Pregunta actual de la usuaria en Telegram:
               : {}),
           },
         }),
-        9500,
+        attempt.timeoutMs,
         attempt.model
       );
       if ((response?.text || '').trim()) break;
@@ -471,6 +1124,7 @@ Pregunta actual de la usuaria en Telegram:
       expenses,
       recipes,
       snapshot,
+      followUpState,
       isDirectFastPath: false,
     });
     if (localFallback) {
@@ -483,41 +1137,6 @@ Pregunta actual de la usuaria en Telegram:
   const sanitized = sanitizeTelegramHtmlResponse(rawAnswer);
   pushChatHistory(chatId, question, sanitized);
   return sanitized;
-}
-
-function normalizeFuzzyToken(token: string): string {
-  return normalizeText(token)
-    .replace(/([a-z])\1+/g, '$1')
-    .replace(/z/g, 's')
-    .replace(/(?:es|s)$/i, '');
-}
-
-function tokenizeAdvisorQuery(question: string): string[] {
-  const stopWords = new Set([
-    'dime', 'calcula', 'calculame', 'indicame', 'muestrame', 'pasame', 'dame', 'revisame',
-    'explicame', 'hazme', 'arma', 'armame', 'compara', 'comparar', 'comparame', 'comparacion',
-    'comparativa', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'de', 'del', 'al',
-    'a', 'en', 'por', 'para', 'con', 'sin', 'que', 'cual', 'cuales', 'como', 'cuanto', 'cuanta',
-    'cuantos', 'cuantas', 'costo', 'costos', 'precio', 'precios', 'margen', 'margenes', 'ganancia',
-    'valor', 'vale', 'cuesta', 'sale', 'salio', 'compre', 'compro', 'gaste', 'gasto', 'pague',
-    'pago', 'vendi', 'vendido', 'gastado', 'resumen', 'me', 'mi', 'mis', 'tu', 'tus', 'hoy',
-    'ayer', 'este', 'esta', 'estos', 'estas', 'mes', 'tasa', 'bcv', 'dolar', 'dolares',
-    'bolivares', 'bs', 'usd', 'mejor', 'mas', 'barato', 'barata', 'conviene', 'receta',
-    'recetas', 'ingrediente', 'ingredientes', 'insumo', 'insumos', 'gastos', 'compras',
-    'ventas', 'proveedores', 'proveedor', 'contra', 'porfa', 'favor', 'hola', 'si', 'pico',
-    'divido', 'corto', 'pedazo', 'pedazos', 'porcion', 'porciones', 'unidad', 'unidades',
-    'tengo', 'registrado', 'registrada', 'registrados', 'registradas',
-  ]);
-  return normalizeText(question)
-    .split(/\s+/)
-    .filter((w) => w.length >= 3 && !stopWords.has(w) && !/^\d+(?:g|gr|kg|ml|l|u)?$/.test(w));
-}
-
-function formatVeNum(n: number, decimals: number = 2): string {
-  return Number(n || 0).toLocaleString('es-VE', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
 }
 
 interface ParsedCompareCandidate {
@@ -537,6 +1156,8 @@ interface ParsedCompareCandidate {
 function detectKnownStoreHint(rawText: string): string | undefined {
   const n = normalizeText(rawText);
   if (/\bsaturno\b/.test(n)) return 'Saturno';
+  if (/\bmaraplus\b/.test(n)) return 'Maraplus';
+  if (/\bfamilia\b/.test(n)) return 'Familia';
   if (/\b(?:de\s*candido|decandido)\b/.test(n)) return 'De Candido';
   if (/\bcanta\s*claro\b/.test(n)) return 'Canta Claro';
   if (/\bmundo\s*dulce\b/.test(n)) return 'Mundo Dulce';
@@ -552,14 +1173,10 @@ function parseComparisonCandidate(
   usdRate: number,
   fallbackNameTokens?: string[]
 ): ParsedCompareCandidate | null {
-  const cleanSeg = segment
-    .replace(/(\d),(\d)/g, '$1.$2')
-    .trim();
+  const cleanSeg = segment.replace(/(\d),(\d)/g, '$1.$2').trim();
   if (!cleanSeg || cleanSeg.length < 4) return null;
 
-  // Detect price + currency (no trailing \b on literal $ because $ is non-word!)
-  const bsMatch =
-    cleanSeg.match(/(\d+(?:\.\d+)?)\s*(?:bs|bolivares|bsf)\b/i);
+  const bsMatch = cleanSeg.match(/(\d+(?:\.\d+)?)\s*(?:bs|bolivares|bsf)\b/i);
   const usdMatch =
     cleanSeg.match(/\$\s*(\d+(?:\.\d+)?)/) ||
     cleanSeg.match(/(\d+(?:\.\d+)?)\s*(?:\$|(?:usd|dolares?|dolar)\b)/i);
@@ -583,7 +1200,6 @@ function parseComparisonCandidate(
       textWithoutPrice = cleanSeg.replace(usdMatch[0], ' ');
     }
   } else {
-    // Trailing bare number if clearly price-like at end (e.g. "azucar konfit 1kg 1.26")
     const trailingNum = cleanSeg.match(/\b(\d+(?:\.\d+)?)\s*$/);
     if (trailingNum && trailingNum[1]) {
       const val = parseFloat(trailingNum[1]);
@@ -660,7 +1276,6 @@ function parseComparisonCandidate(
     presentationHint = `${amountInBaseUnit} u`;
     textClean = textClean.replace(uM[0], ' ');
   } else if (/\bharina\b/.test(lower)) {
-    // Standard Venezuelan harina pack is 900g unless specified otherwise
     baseUnit = 'g';
     refUnit = 'kg';
     amountInBaseUnit = 900;
@@ -679,7 +1294,7 @@ function parseComparisonCandidate(
   const ignoreWords = new Set([
     'compara', 'comparar', 'comparame', 'comparacion', 'comparativa', 'precios', 'precio',
     'contra', 'con', 'mis', 'gastos', 'insumos', 'recetas', 'en', 'de', 'del', 'la', 'el',
-    'los', 'las', 'un', 'una', 'unos', 'unas', 'por', 'para', 'saturno',
+    'los', 'las', 'un', 'una', 'unos', 'unas', 'por', 'para', 'saturno', 'maraplus', 'familia',
     'candido', 'decandido', 'canta', 'claro', 'olano', 'clary', 'bcv', 'dolar', 'dolares',
     'farmatodo', 'makro', 'mundo', 'dulce', 'este', 'esta', 'estos', 'estas',
   ]);
@@ -725,10 +1340,12 @@ function tryDirectComparisonFallback(params: {
     return null;
   }
 
-  // Split safely without breaking decimal commas (e.g. "0,97"), keeping separator type
   const protectedText = question
     .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/^(?:compara(?:r|me)?\s+(?:estos\s+precios\s+contra\s+mis\s+gastos\s+registrados(?:\s*,?\s*proveedores(?:\s+y\s+recetas)?)?\s*:?\s*)?)/i, '');
+    .replace(
+      /^(?:compara(?:r|me)?\s+(?:estos\s+precios\s+contra\s+mis\s+gastos\s+registrados(?:\s*,?\s*proveedores(?:\s+y\s+recetas)?)?\s*:?\s*)?)/i,
+      ''
+    );
 
   const parts = protectedText.split(/(\n+|,|;|\bvs\.?\b|\bversus\b|\bcontra\b)/i);
   const candidates: ParsedCompareCandidate[] = [];
@@ -757,7 +1374,11 @@ function tryDirectComparisonFallback(params: {
     const fuzzyCand = searchTokens.map(normalizeFuzzyToken);
     const wantsAnime = searchTokens.some((t) => t.includes('anime'));
     return expenses
-      .filter((e) => e.tipo === 'reabastecimiento' && (wantsAnime || !/\banime\b/.test(normalizeText(e.nombre || ''))))
+      .filter(
+        (e) =>
+          e.tipo === 'reabastecimiento' &&
+          (wantsAnime || !/\banime\b/.test(normalizeText(e.nombre || '')))
+      )
       .map((exp) => {
         const expWords = normalizeText(exp.nombre).split(/\s+/).filter(Boolean);
         let hits = 0;
@@ -767,7 +1388,11 @@ function tryDirectComparisonFallback(params: {
           if (
             expWords.some((w) => {
               const fw = normalizeFuzzyToken(w);
-              return w === t || (t.length >= 4 && w.startsWith(t)) || (ft.length >= 4 && fw.startsWith(ft));
+              return (
+                w === t ||
+                (t.length >= 4 && w.startsWith(t)) ||
+                (ft.length >= 4 && fw.startsWith(ft))
+              );
             })
           ) {
             hits++;
@@ -782,7 +1407,6 @@ function tryDirectComparisonFallback(params: {
       });
   };
 
-  // Mode A: Ingredient comparison without new inline prices (e.g. "/comparar nueces" or "compara piña")
   if (candidates.length === 0) {
     const queryTokens = tokenizeAdvisorQuery(question);
     if (queryTokens.length === 0) return null;
@@ -791,9 +1415,9 @@ function tryDirectComparisonFallback(params: {
     if (dbMatches.length === 0) return null;
 
     const topHits = dbMatches[0].hits;
-    const focused = dbMatches.filter((m) => m.hits === topHits).slice(0, 6);
+    const focused = dbMatches.filter((m) => m.hits === topHits).slice(0, 4);
     const lines: string[] = [
-      `⚖️ <b>Comparativa en tus compras registradas (${escapeTelegramHtml(queryTokens.join(' ').toUpperCase())})</b> <i>(BCV: ${formatVeNum(safeUsd)} Bs/$)</i>:`,
+      `⚖️ <b>Comparativa (${escapeTelegramHtml(queryTokens.join(' ').toUpperCase())})</b> · BCV ${formatVeNum(safeUsd)} Bs/$:`,
     ];
 
     focused.forEach((m, idx) => {
@@ -802,23 +1426,28 @@ function tryDirectComparisonFallback(params: {
       const badge = idx === 0 ? '🏆 ' : '• ';
       const prov = m.exp.proveedor ? ` • ${escapeTelegramHtml(m.exp.proveedor)}` : '';
       lines.push(
-        `${badge}<b>$${formatVeNum(a.unitReferenceCostUSD)}/${escapeTelegramHtml(a.unitReferenceLabel)}</b> (${formatVeNum(bsUnit, 0)} Bs) — ${escapeTelegramHtml(m.exp.nombre)} (${escapeTelegramHtml(m.exp.fecha)}${prov})`
+        `${badge}<b>$${formatVeNum(a.unitReferenceCostUSD)}/${escapeTelegramHtml(a.unitReferenceLabel)}</b> (${formatVeNum(bsUnit, 0)} Bs)${prov} (${escapeTelegramHtml(m.exp.fecha)})`
       );
     });
 
-    if (focused.length >= 2 && focused[0].analysis!.unitReferenceLabel === focused[1].analysis!.unitReferenceLabel) {
+    if (
+      focused.length >= 2 &&
+      focused[0].analysis!.unitReferenceLabel === focused[1].analysis!.unitReferenceLabel
+    ) {
       const best = focused[0].analysis!.unitReferenceCostUSD;
       const second = focused[1].analysis!.unitReferenceCostUSD;
       const pct = second > 0 ? ((second - best) / second) * 100 : 0;
       lines.push(
-        `\n✅ La mejor opción registrada ahorra <b>${pct.toFixed(1)}%</b> ($${formatVeNum(second - best)}/${focused[0].analysis!.unitReferenceLabel}).`
+        `✅ Te conviene la primera: ahorras <b>${pct.toFixed(1)}%</b> ($${formatVeNum(second - best)}/${focused[0].analysis!.unitReferenceLabel}).`
       );
     }
 
-    return lines.join('\n').trim();
+    return lines.slice(0, 6).join('\n').trim();
   }
 
-  const lines: string[] = [`⚖️ <b>Comparativa directa vs. tus gastos registrados</b> <i>(BCV: ${formatVeNum(safeUsd)} Bs/$)</i>:`];
+  const lines: string[] = [
+    `⚖️ <b>Comparativa directa vs. tus gastos</b> <i>(BCV: ${formatVeNum(safeUsd)} Bs/$)</i>:`,
+  ];
 
   for (const cand of candidates.slice(0, 8)) {
     const matches = findExpenseMatches(cand.nameTokens);
@@ -832,12 +1461,14 @@ function tryDirectComparisonFallback(params: {
     const bestMatch = sameUnitMatches[0] || matches[0];
 
     if (!bestMatch || !bestMatch.analysis) {
-      lines.push(`   <i>No hay compra registrada en la misma unidad para comparar exacto.</i>`);
+      lines.push(`   <i>No tengo compra en la misma unidad para comparar exacto.</i>`);
       continue;
     }
 
     const refCost = bestMatch.analysis.unitReferenceCostUSD;
-    const provLabel = bestMatch.exp.proveedor ? ` (${escapeTelegramHtml(bestMatch.exp.proveedor)}, ${escapeTelegramHtml(bestMatch.exp.fecha)})` : ` (${escapeTelegramHtml(bestMatch.exp.fecha)})`;
+    const provLabel = bestMatch.exp.proveedor
+      ? ` (${escapeTelegramHtml(bestMatch.exp.proveedor)}, ${escapeTelegramHtml(bestMatch.exp.fecha)})`
+      : ` (${escapeTelegramHtml(bestMatch.exp.fecha)})`;
 
     if (bestMatch.analysis.unitReferenceLabel === cand.refUnit) {
       const diff = cand.unitRefUSD - refCost;
@@ -847,21 +1478,25 @@ function tryDirectComparisonFallback(params: {
         Math.abs(diff) < 0.01
           ? `🟰 Empate frente a`
           : diff < 0
-          ? `✅ <b>-${pct.toFixed(1)}% más barato</b> (-$${formatVeNum(Math.abs(diff))}/${cand.refUnit} • -${formatVeNum(diffBs, 0)} Bs) vs.`
-          : `⚠️ <b>+${pct.toFixed(1)}% más caro</b> (+$${formatVeNum(diff)}/${cand.refUnit} • +${formatVeNum(diffBs, 0)} Bs) vs.`;
+          ? `✅ <b>-${pct.toFixed(1)}% más barato</b> (-$${formatVeNum(Math.abs(diff))}/${cand.refUnit} · -${formatVeNum(diffBs, 0)} Bs) vs.`
+          : `⚠️ <b>+${pct.toFixed(1)}% más caro</b> (+$${formatVeNum(diff)}/${cand.refUnit} · +${formatVeNum(diffBs, 0)} Bs) vs.`;
 
       lines.push(
         `   ${verdict} <b>${escapeTelegramHtml(bestMatch.exp.nombre)}</b>${provLabel}: <b>$${formatVeNum(refCost)}/${bestMatch.analysis.unitReferenceLabel}</b>`
       );
 
-      // Show recipe impact if new option beats DB cheapest
       if (diff < -0.02 && snapshotRecipes.length > 0) {
         const fuzzyCand = cand.nameTokens.map(normalizeFuzzyToken);
         const affected = snapshotRecipes.filter((rec) =>
           (rec.ingredientes || []).some((ing) => {
             const ingWords = normalizeText(ing.nombre).split(/\s+/).filter(Boolean);
             return cand.nameTokens.some((t, idx) =>
-              ingWords.some((w) => w === t || (t.length >= 4 && w.startsWith(t)) || (fuzzyCand[idx].length >= 4 && normalizeFuzzyToken(w).startsWith(fuzzyCand[idx])))
+              ingWords.some(
+                (w) =>
+                  w === t ||
+                  (t.length >= 4 && w.startsWith(t)) ||
+                  (fuzzyCand[idx].length >= 4 && normalizeFuzzyToken(w).startsWith(fuzzyCand[idx]))
+              )
             );
           })
         );
@@ -878,7 +1513,6 @@ function tryDirectComparisonFallback(params: {
     }
   }
 
-  // Head-to-head winner when comparing 2+ options of the same item & unit
   if (candidates.length >= 2) {
     const first = candidates[0];
     const sameGroup = candidates.filter(
@@ -894,7 +1528,7 @@ function tryDirectComparisonFallback(params: {
         const winTag = `${win.presentationHint}${win.storeHint ? ` (${win.storeHint})` : ''}`;
         const loseTag = `${lose.presentationHint}${lose.storeHint ? ` (${lose.storeHint})` : ''}`;
         lines.push(
-          `\n🏆 <b>Ganador entre opciones:</b> ${escapeTelegramHtml(winTag)} a <b>$${formatVeNum(win.unitRefUSD)}/${win.refUnit}</b> — ahorra <b>${pct.toFixed(1)}%</b> ($${formatVeNum(diff)}/${win.refUnit}) frente a ${escapeTelegramHtml(loseTag)}.`
+          `\n🏆 <b>Ganador:</b> ${escapeTelegramHtml(winTag)} a <b>$${formatVeNum(win.unitRefUSD)}/${win.refUnit}</b> — ahorras <b>${pct.toFixed(1)}%</b> ($${formatVeNum(diff)}/${win.refUnit}) frente a ${escapeTelegramHtml(loseTag)}.`
         );
       }
     }
@@ -908,16 +1542,17 @@ function buildLocalAdvisorFallbackReply(params: {
   expenses: ExpenseItem[];
   recipes: Recipe[];
   snapshot: ReturnType<typeof buildAdvisorContextSnapshot>;
+  followUpState?: AdvisorFollowUpState;
   isDirectFastPath?: boolean;
 }): string | null {
-  const { question, expenses, snapshot, isDirectFastPath = false } = params;
+  const { question, expenses, snapshot, followUpState, isDirectFastPath = false } = params;
   const normQ = normalizeText(question);
   const safeUsd = snapshot.tasasOficialesBCV.dolarBCV_Bs;
   const safeEur = snapshot.tasasOficialesBCV.euroBCV_Bs;
   const tokens = tokenizeAdvisorQuery(question);
   const fuzzyTokens = tokens.map(normalizeFuzzyToken).filter((t) => t.length >= 3);
 
-  // 0. Deterministic comparison engine (handles /comparar & "compara ... vs ..." directly from DB)
+  // 0. Deterministic comparison engine
   const compHtml = tryDirectComparisonFallback({
     question,
     expenses,
@@ -925,14 +1560,44 @@ function buildLocalAdvisorFallbackReply(params: {
     safeUsd,
   });
   if (compHtml) {
-    return `${compHtml}\n\n<i>⚡ Comparación directa desde tus datos Canelia.</i>`;
+    return compHtml;
+  }
+
+  // 0b. Pre-computed simulation fallback (useful if Gemini times out on follow-up slice/addon questions)
+  if (!isDirectFastPath && snapshot.simulacionPreguntaActual) {
+    const sim = snapshot.simulacionPreguntaActual;
+    const lines: string[] = [
+      `🎂 <b>${escapeTelegramHtml(sim.receta)}</b>${sim.tandasMultiplicador > 1 ? ` (x${sim.tandasMultiplicador})` : ''}:`,
+      `• Costo base: <b>$${formatVeNum(sim.costoRecetaBaseUSD)}</b> (<code>${formatVeNum(sim.costoRecetaBaseBs, 0)} Bs</code>)`,
+    ];
+    if (sim.adicionalesIncluidos?.length > 0) {
+      const adNames = sim.adicionalesIncluidos.map((a: any) => a.nombre).join(', ');
+      lines.push(
+        `• Con ${escapeTelegramHtml(adNames)}: costo total <b>$${formatVeNum(sim.costoTotalCombinadoUSD)}</b> · sugerido <b>$${formatVeNum(sim.precioCatalogoCombinadoUSD)}</b> (${formatVeNum(sim.precioCatalogoCombinadoBs, 0)} Bs, margen ${sim.margenCatalogoCombinadoPct}%)`
+      );
+    } else if (sim.precioCatalogoCombinadoUSD > 0) {
+      lines.push(
+        `• Catálogo: <b>$${formatVeNum(sim.precioCatalogoCombinadoUSD)}</b> (<code>${formatVeNum(sim.precioCatalogoCombinadoBs, 0)} Bs</code>) · ganancia $${formatVeNum(sim.gananciaCatalogoCombinadaUSD)} (${sim.margenCatalogoCombinadoPct}%)`
+      );
+    }
+    if (sim.simulacionPrecioConsultado) {
+      const p = sim.simulacionPrecioConsultado;
+      lines.push(
+        `• A <b>$${formatVeNum(p.precioUnitarioUSD)}</b> c/u: ingreso $${formatVeNum(p.ingresoTotalUSD)} · ganancia <b>$${formatVeNum(p.gananciaNetaUSD)}</b> (${p.margenRealPct}%)`
+      );
+    }
+    if (Array.isArray(sim.proyeccionesPorPedazos) && sim.proyeccionesPorPedazos.length > 0) {
+      for (const row of sim.proyeccionesPorPedazos.slice(0, 3)) {
+        lines.push(
+          `• ${escapeTelegramHtml(row.opcion)}: <b>$${formatVeNum(row.precioPedazoUSD)}</b> c/u (${formatVeNum(row.precioPedazoBs, 0)} Bs · margen ${row.margenRealPct}%)`
+        );
+      }
+    }
+    return lines.slice(0, 6).join('\n');
   }
 
   // 1. Exchange rate query
-  if (
-    tokens.length === 0 &&
-    /\b(tasa|bcv|dolar|euro)\b/.test(normQ)
-  ) {
+  if (tokens.length === 0 && /\b(tasa|bcv|dolar|euro)\b/.test(normQ)) {
     return (
       `💱 <b>Tasas oficiales BCV (${escapeTelegramHtml(snapshot.fechaHoy)}):</b>\n` +
       `• <b>Dólar BCV:</b> <code>${formatVeNum(safeUsd)} Bs/$</code>\n` +
@@ -941,21 +1606,21 @@ function buildLocalAdvisorFallbackReply(params: {
   }
 
   // 2. Monthly sales / expenses summary
-  if (
-    tokens.length === 0 &&
-    /\b(vendi|vendido|ventas|gastado|gastos|resumen|mes)\b/.test(normQ)
-  ) {
-    const m = snapshot.resumenMesActual;
+  if (tokens.length === 0 && /\b(vendi|vendido|ventas|gastado|gastos|resumen|mes)\b/.test(normQ)) {
+    const m = snapshot.resumenFinanciero.ventasMes;
+    const g = snapshot.resumenFinanciero.gastosMes;
     return (
-      `📊 <b>Resumen de ${escapeTelegramHtml(m.mes)}:</b>\n` +
-      `• <b>Ventas (${m.cantidadVentas}):</b> $${formatVeNum(m.totalVentasUSD)} (<code>${formatVeNum(m.totalVentasBs, 0)} Bs</code>)\n` +
-      `• <b>Gastos (${m.cantidadGastos}):</b> $${formatVeNum(m.totalGastosUSD)}`
+      `📊 <b>Resumen de ${escapeTelegramHtml(snapshot.resumenFinanciero.mesActual)}:</b>\n` +
+      `• <b>Ventas (${m.pedidos}):</b> $${formatVeNum(m.totalUSD)} (<code>${formatVeNum(m.totalBs, 0)} Bs</code>)\n` +
+      `• <b>Gastos (${g.cantidadCompras}):</b> $${formatVeNum(g.totalUSD)}`
     );
   }
 
-  if (fuzzyTokens.length === 0) return null;
+  if (fuzzyTokens.length === 0 && !followUpState?.lastReceta) return null;
 
-  const genericFoodWords = new Set(['torta', 'tortas', 'tarta', 'tartas', 'pie', 'pay', 'grande', 'pequena', 'bolsa', 'bandeja']);
+  const genericFoodWords = new Set([
+    'torta', 'tortas', 'tarta', 'tartas', 'pie', 'pay', 'grande', 'pequena', 'bolsa', 'bandeja',
+  ]);
   const specificTokens = tokens.filter((t) => !genericFoodWords.has(t));
 
   const tokenMatchesWords = (words: string[], rawTok: string, fuzzyTok: string): boolean => {
@@ -985,30 +1650,33 @@ function buildLocalAdvisorFallbackReply(params: {
   // 3. Match expenses
   const expenseSearchTokens = specificTokens.length > 0 ? specificTokens : tokens;
   const expenseFuzzyTokens = expenseSearchTokens.map(normalizeFuzzyToken);
-  const matchedExpenses = expenses
-    .map((exp) => {
-      const words = normalizeText(`${exp.nombre} ${exp.proveedor || ''} ${exp.pesoOContenido || ''}`)
-        .split(/\s+/)
-        .filter(Boolean);
-      let score = 0;
-      for (let i = 0; i < expenseSearchTokens.length; i++) {
-        if (tokenMatchesWords(words, expenseSearchTokens[i], expenseFuzzyTokens[i])) {
-          score += 3;
-        }
-      }
-      return {
-        exp,
-        score,
-        analysis: analyzeExpenseUnitCost(exp),
-      };
-    })
-    .filter((m) => m.score > 0)
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return String(b.exp.fecha || '').localeCompare(String(a.exp.fecha || ''));
-    });
+  const matchedExpenses =
+    expenseSearchTokens.length > 0
+      ? expenses
+          .map((exp) => {
+            const words = normalizeText(`${exp.nombre} ${exp.proveedor || ''} ${exp.pesoOContenido || ''}`)
+              .split(/\s+/)
+              .filter(Boolean);
+            let score = 0;
+            for (let i = 0; i < expenseSearchTokens.length; i++) {
+              if (tokenMatchesWords(words, expenseSearchTokens[i], expenseFuzzyTokens[i])) {
+                score += 3;
+              }
+            }
+            return {
+              exp,
+              score,
+              analysis: analyzeExpenseUnitCost(exp),
+            };
+          })
+          .filter((m) => m.score > 0)
+          .sort((a, b) => {
+            if (b.score !== a.score) return b.score - a.score;
+            return String(b.exp.fecha || '').localeCompare(String(a.exp.fecha || ''));
+          })
+      : [];
 
-  // 4. Match recipes
+  // 4. Match recipes (falls back to followUpState.lastReceta if no direct name token matched)
   const matchedRecipes = snapshot.recetas
     .map((rec) => {
       const nameScore = scoreText(rec.nombre);
@@ -1027,117 +1695,89 @@ function buildLocalAdvisorFallbackReply(params: {
   }
 
   const maxRecipeScore = matchedRecipes.length > 0 ? matchedRecipes[0].nameScore : 0;
-  const directRecipeMatches = maxRecipeScore > 0
-    ? matchedRecipes.filter((m) => m.nameScore === maxRecipeScore)
-    : [];
+  const directRecipeMatches =
+    maxRecipeScore > 0 ? matchedRecipes.filter((m) => m.nameScore === maxRecipeScore) : [];
   const isSpecificRecipeQuery =
     directRecipeMatches.length > 0 &&
-    tokens.some((t) => genericFoodWords.has(t) || /\b(roles|borek|galletas|quesillo|marmoleada|leches)\b/.test(t));
+    tokens.some(
+      (t) => genericFoodWords.has(t) || /\b(roles|borek|galletas|quesillo|marmoleada|leches)\b/.test(t)
+    );
 
-  // If on fast-path, only answer directly if we clearly matched expenses OR a specific recipe query
   if (isDirectFastPath && matchedExpenses.length === 0 && !isSpecificRecipeQuery) {
     return null;
   }
 
-  // Extract requested portion slice counts like "pico en 8 o en 16", "10 pedazos"
-  const requestedSliceCounts = Array.from(
-    new Set(
-      Array.from(normQ.matchAll(/\b(\d{1,2})\s*(?:pedazos?|porciones?)\b|\b(?:pico|divido|corto|parto)\s+(?:en\s+)?(\d{1,2})(?:\s*(?:o|y|,)\s*(?:en\s+)?(\d{1,2}))?/g))
-        .flatMap((m) => [m[1], m[2], m[3]].filter(Boolean).map((n) => parseInt(n, 10)))
-        .filter((n) => n >= 2 && n <= 32)
-    )
-  );
-
-  // Extract custom selling price like "a $1.25" or "a 2 dolares"
-  const customPriceMatch =
-    question.match(/(?:a|en)\s*\$\s*(\d+(?:[.,]\d+)?)/i) ||
-    question.match(/(?:a|en)\s*(\d+(?:[.,]\d+)?)\s*(?:\$|usd|dolares?|dolar)\b/i);
-  const customPriceUSD = customPriceMatch?.[1]
-    ? parseFloat(customPriceMatch[1].replace(',', '.'))
-    : 0;
-
+  const requestedSliceCounts = extractRequestedSliceCounts(question);
+  const customPriceUSD = extractCustomPriceUSD(question, safeUsd);
   const lines: string[] = [];
 
   if (matchedExpenses.length > 0 && !isSpecificRecipeQuery) {
-    lines.push(`🧾 <b>Compras registradas encontradas:</b>`);
+    lines.push(`🧾 <b>Compras registradas:</b>`);
     const topExpScore = matchedExpenses[0].score;
     const topExpenses = matchedExpenses
       .filter((m) => m.score === topExpScore || matchedExpenses.length <= 3)
-      .slice(0, 5);
+      .slice(0, 4);
     for (const { exp, analysis } of topExpenses) {
       const usdStr = `$${formatVeNum(exp.costoUSD)}`;
       const bsStr = `${formatVeNum(exp.costoBs, 0)} Bs`;
-      const baseQty = `${exp.cantidad} ${exp.unidad}`;
-      const qtyStr =
-        exp.pesoOContenido && normalizeText(exp.pesoOContenido) !== normalizeText(baseQty)
-          ? `${baseQty} (${exp.pesoOContenido})`
-          : baseQty;
-      const provStr = exp.proveedor ? ` • ${escapeTelegramHtml(exp.proveedor)}` : '';
-      let unitLine = '';
-      if (analysis && analysis.unitReferenceCostUSD > 0) {
-        const refBs = Math.round(analysis.unitReferenceCostUSD * safeUsd);
-        unitLine = `\n   ↳ Costo unitario: <b>$${formatVeNum(analysis.unitReferenceCostUSD)}/${escapeTelegramHtml(analysis.unitReferenceLabel)}</b> (~${formatVeNum(refBs, 0)} Bs BCV)`;
-      }
+      const provStr = exp.proveedor ? ` · ${escapeTelegramHtml(exp.proveedor)}` : '';
+      const unitTag =
+        analysis && analysis.unitReferenceCostUSD > 0
+          ? ` → <b>$${formatVeNum(analysis.unitReferenceCostUSD)}/${escapeTelegramHtml(analysis.unitReferenceLabel)}</b> (${formatVeNum(Math.round(analysis.unitReferenceCostUSD * safeUsd), 0)} Bs)`
+          : '';
       lines.push(
-        `• <b>${escapeTelegramHtml(exp.nombre)}</b> (${escapeTelegramHtml(exp.fecha)}${provStr})\n` +
-          `   Pagado: <b>${usdStr}</b> (${bsStr}) por ${escapeTelegramHtml(qtyStr)}${unitLine}`
+        `• <b>${escapeTelegramHtml(exp.nombre)}</b> (${escapeTelegramHtml(exp.fecha)}${provStr}): <b>${usdStr}</b> (${bsStr})${unitTag}`
       );
     }
   }
 
-  const ingredientRecipeMatches = matchedRecipes.filter((m) => m.nameScore === 0 && m.matchedIngredients.length > 0);
+  const ingredientRecipeMatches = matchedRecipes.filter(
+    (m) => m.nameScore === 0 && m.matchedIngredients.length > 0
+  );
 
   if (directRecipeMatches.length > 0) {
-    if (lines.length > 0) lines.push('');
-    lines.push(`🎂 <b>${directRecipeMatches.length === 1 ? 'Receta' : 'Recetas'} encontrada${directRecipeMatches.length === 1 ? '' : 's'}:</b>`);
-    for (const { rec } of directRecipeMatches.slice(0, 3)) {
+    for (const { rec } of directRecipeMatches.slice(0, 2)) {
       lines.push(
-        `• <b>${escapeTelegramHtml(rec.nombre)}</b> (${escapeTelegramHtml(rec.rinde)})\n` +
-          `   Costo producción: <b>$${formatVeNum(rec.costoTotalProduccionUSD)}</b> (${formatVeNum(rec.costoTotalBsUSD_BCV, 0)} Bs BCV)\n` +
-          `   Por porción: <b>$${formatVeNum(rec.costoPorPorcionUSD)}</b> • Venta catálogo: <b>$${formatVeNum(rec.precioVentaCatalogoUSD)}</b> (Margen ${rec.margenActualPct}%)`
+        `🎂 <b>${escapeTelegramHtml(rec.nombre)}</b> (${escapeTelegramHtml(rec.rinde)}): costo <b>$${formatVeNum(rec.costoTotalProduccionUSD)}</b> (${formatVeNum(rec.costoTotalBsUSD_BCV, 0)} Bs) · venta <b>$${formatVeNum(rec.precioVentaCatalogoUSD)}</b> (margen ${rec.margenActualPct}%)`
       );
 
       if (customPriceUSD > 0) {
-        const units = rec.rinde.includes('unidad') ? 1 : (parseInt(rec.rinde, 10) || 1);
+        const units = rec.porcionesBase > 1 ? rec.porcionesBase : 1;
         const totalIngreso = customPriceUSD * units;
         const ganancia = totalIngreso - rec.costoTotalProduccionUSD;
         const margen = totalIngreso > 0 ? (ganancia / totalIngreso) * 100 : 0;
         const unitBs = Math.round(customPriceUSD * safeUsd);
         lines.push(
-          `   💡 A <b>$${formatVeNum(customPriceUSD)}</b> c/u (${formatVeNum(unitBs, 0)} Bs BCV): ingreso <b>$${formatVeNum(totalIngreso)}</b> • ganancia <b>$${formatVeNum(ganancia)}</b> (<b>${margen.toFixed(1)}%</b>)`
+          `• A <b>$${formatVeNum(customPriceUSD)}</b> c/u (${formatVeNum(unitBs, 0)} Bs): ingreso $${formatVeNum(totalIngreso)} · ganancia <b>$${formatVeNum(ganancia)}</b> (${margen.toFixed(1)}%)`
         );
       }
 
       if (requestedSliceCounts.length > 0) {
-        for (const n of requestedSliceCounts) {
+        for (const n of requestedSliceCounts.slice(0, 2)) {
           const preset = rec.divisionPorPedazos?.find((d) => d.pedazos === n);
           if (preset) {
             lines.push(
-              `   🍰 En <b>${n} pedazos</b>: costo <b>$${formatVeNum(preset.costoPedazoUSD)}</b> • sugerido <b>$${formatVeNum(preset.precioPedazoUSD)}</b> (${formatVeNum(preset.precioPedazoBsUSD_BCV, 0)} Bs BCV, margen ${preset.margenPct}%)`
+              `• En <b>${n} pedazos</b>: costo $${formatVeNum(preset.costoPedazoUSD)} · sug. <b>$${formatVeNum(preset.precioPedazoUSD)}</b> (${formatVeNum(preset.precioPedazoBsUSD_BCV, 0)} Bs, margen ${preset.margenPct}%)`
             );
-          } else {
-            const costoSlice = rec.costoTotalProduccionUSD / n;
-            const p50 = Math.ceil((costoSlice / 0.5) * 4) / 4; // clean $0.25 step ~50% margin
-            const p60 = Math.ceil((costoSlice / 0.4) * 4) / 4; // clean $0.25 step ~60% margin
-            lines.push(
-              `   🍰 En <b>${n} pedazos</b>: costo <b>$${formatVeNum(costoSlice)}</b> • opciones: <b>$${formatVeNum(p50)}</b> (${formatVeNum(p50 * safeUsd, 0)} Bs) o <b>$${formatVeNum(p60)}</b> (${formatVeNum(p60 * safeUsd, 0)} Bs)`
+          } else if (snapshot.simulacionPreguntaActual?.proyeccionesPorPedazos) {
+            const simRow = snapshot.simulacionPreguntaActual.proyeccionesPorPedazos.find(
+              (r: any) => r.pedazos === n && String(r.opcion || '').includes('50%')
             );
+            if (simRow) {
+              lines.push(
+                `• En <b>${n} pedazos</b>: costo $${formatVeNum(simRow.costoPedazoUSD)} · sug. <b>$${formatVeNum(simRow.precioPedazoUSD)}</b> (${formatVeNum(simRow.precioPedazoBs, 0)} Bs, margen ${simRow.margenRealPct}%)`
+              );
+            }
           }
         }
       } else if (rec.divisionPorPedazos && rec.divisionPorPedazos.length > 0) {
         const cuts = rec.divisionPorPedazos
-          .map((d) => `${d.pedazos} pedazos: costo $${formatVeNum(d.costoPedazoUSD)} / sug. $${formatVeNum(d.precioPedazoUSD)}`)
+          .map((d) => `${d.pedazos}p: $${formatVeNum(d.precioPedazoUSD)}`)
           .join(' · ');
-        lines.push(`   Porciones: <i>${escapeTelegramHtml(cuts)}</i>`);
-      } else if (rec.opcionesPrecio && rec.opcionesPrecio.length > 0) {
-        const opts = rec.opcionesPrecio
-          .map((o) => `${o.opcion} (${formatVeNum(o.precioUnitarioBsUSD_BCV, 0)} Bs, margen ${o.margenPct}%)`)
-          .join(' · ');
-        lines.push(`   Opciones: <i>${escapeTelegramHtml(opts)}</i>`);
+        lines.push(`• Cortes sugeridos: <i>${escapeTelegramHtml(cuts)}</i>`);
       }
     }
   } else if (ingredientRecipeMatches.length > 0) {
-    if (lines.length > 0) lines.push('');
     lines.push(`🥣 <b>Uso en tus recetas:</b>`);
     for (const { rec, matchedIngredients } of ingredientRecipeMatches.slice(0, 4)) {
       const ingDesc = matchedIngredients
@@ -1149,9 +1789,6 @@ function buildLocalAdvisorFallbackReply(params: {
 
   if (lines.length === 0) return null;
 
-  lines.push('');
-  lines.push(`<i>⚡ Respuesta directa desde tus datos Canelia (Dólar BCV: ${formatVeNum(safeUsd)} Bs/$).</i>`);
-
-  const output = lines.join('\n').trim();
+  const output = lines.slice(0, 6).join('\n').trim();
   return output.length > 3950 ? `${output.slice(0, 3900)}…` : output;
 }

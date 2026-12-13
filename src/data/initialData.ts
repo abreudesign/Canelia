@@ -120,6 +120,14 @@ export const DEFAULT_CATALOG: ProductCatalogItem[] = [
       gananciaLimpia: 0.503,
     },
   },
+  {
+    id: 'prod-insumo-nevado',
+    nombre: 'NEVADO PARA TORTA (Insumo 1 kg)',
+    precioSugeridoUSD: 2,
+    descripcion: 'Insumo de nevado / lustre tradicional por kg',
+    categoria: 'Insumos',
+    tipo: 'otro',
+  },
 ];
 
 export const INITIAL_SALES: Sale[] = [
@@ -2537,7 +2545,7 @@ export const INITIAL_RECIPES: Recipe[] = [
 export const INITIAL_ADDONS: AddOn[] = [
   {
     id: 'addon-1',
-    nombre: 'Crema Pastelera con Fresas',
+    nombre: 'Crema Pastelera',
     fuente: 'receta',
     refId: 'prep-crema-pastelera-fresas',
     costoPorcionBs: Math.round(4.84 * 1021.45),
@@ -2547,10 +2555,12 @@ export const INITIAL_ADDONS: AddOn[] = [
   },
   {
     id: 'addon-2',
-    nombre: 'Nevado para Torta',
-    fuente: 'receta',
-    refId: 'prep-nevado',
-    costoPorcionBs: Math.round(0.71 * 1021.45),
+    nombre: 'Nevado',
+    fuente: 'insumo',
+    refId: 'prod-insumo-nevado',
+    cantidadInsumo: 0.35,
+    unidadInsumo: 'kg',
+    costoPorcionBs: Math.round(2.00 * 0.35 * 1021.45),
     precioVentaBs: Math.round(1.50 * 1021.45),
     activo: true,
     createdAt: Date.now(),

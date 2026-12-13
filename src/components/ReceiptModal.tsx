@@ -105,10 +105,19 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     msg += `🍰 *DETALLE DEL PEDIDO:*\n`;
 
     itemsToDisplay.forEach((it) => {
-      const itemSubUSD = it.precioUnitarioUSD * it.cantidad;
-      const itemSubBs = it.precioUnitarioBs ? it.precioUnitarioBs * it.cantidad : itemSubUSD * saleRate;
-      msg += `• *${it.cantidad}x* ${it.nombre}\n`;
-      msg += `   ↳ $${itemSubUSD.toFixed(2)} USD (${formatBs(itemSubBs)})\n`;
+      const qty = it.cantidad || 1;
+      const itemBaseUSD = (it.precioUnitarioUSD || 0) * qty;
+      const itemBaseBs = it.precioUnitarioBs ? it.precioUnitarioBs * qty : itemBaseUSD * saleRate;
+      msg += `• *${qty}x* ${it.nombre}\n`;
+      msg += `   ↳ $${itemBaseUSD.toFixed(2)} USD (${formatBs(itemBaseBs)})\n`;
+
+      if ('addOns' in it && it.addOns && it.addOns.length > 0) {
+        it.addOns.forEach((addon) => {
+          const addonBs = (addon.precioBs || 0) * qty;
+          const addonUSD = saleRate > 0 ? addonBs / saleRate : 0;
+          msg += `   + ${qty > 1 ? `${qty}x ` : ''}${addon.nombre}: $${addonUSD.toFixed(2)} USD (${formatBs(addonBs)})\n`;
+        });
+      }
     });
 
     if (sale.delivery && deliveryBs > 0) {
@@ -390,23 +399,51 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
 
                 {itemsToDisplay.map((it, idx) => {
-                  const itemSubUSD = (it.precioUnitarioUSD || 0) * (it.cantidad || 1);
-                  const itemSubBs = it.subtotalBs || (itemSubUSD * saleRate);
+                  const qty = it.cantidad || 1;
+                  const itemAddOns = 'addOns' in it && Array.isArray(it.addOns) ? it.addOns : [];
+                  const itemBaseUSD = (it.precioUnitarioUSD || 0) * qty;
+                  const itemBaseBs = it.precioUnitarioBs
+                    ? it.precioUnitarioBs * qty
+                    : itemBaseUSD * saleRate;
 
                   return (
                     <div key={it.id || idx} className="space-y-0.5">
                       <div className="flex items-baseline justify-between gap-1">
                         <span className="font-bold text-stone-900 leading-snug break-words">
-                          {it.cantidad}x {it.nombre}
+                          {qty}x {it.nombre}
                         </span>
                         <span className="shrink-0 font-extrabold text-stone-900 ml-1">
-                          ${itemSubUSD.toFixed(2)}
+                          ${itemBaseUSD.toFixed(2)}
                         </span>
                       </div>
                       <div className="flex justify-between text-[11px] text-stone-700 font-medium pl-3">
-                        <span>(${it.precioUnitarioUSD.toFixed(2)} c/u)</span>
-                        <span>{formatBs(itemSubBs)}</span>
+                        <span>(${(it.precioUnitarioUSD || 0).toFixed(2)} c/u)</span>
+                        <span>{formatBs(itemBaseBs)}</span>
                       </div>
+
+                      {itemAddOns.length > 0 && (
+                        <div className="pl-3 pt-0.5 space-y-0.5 border-l-2 border-stone-300 ml-1">
+                          {itemAddOns.map((addon, aIdx) => {
+                            const addonBs = (addon.precioBs || 0) * qty;
+                            const addonUSD = saleRate > 0 ? addonBs / saleRate : 0;
+                            return (
+                              <div key={addon.id || aIdx} className="text-[10px] text-stone-700">
+                                <div className="flex items-baseline justify-between gap-1 font-semibold">
+                                  <span className="break-words">
+                                    + {qty > 1 ? `${qty}x ` : ''}{addon.nombre}
+                                  </span>
+                                  <span className="shrink-0 text-stone-900 font-bold">
+                                    +${addonUSD.toFixed(2)}
+                                  </span>
+                                </div>
+                                <div className="flex justify-end text-[10px] text-stone-600">
+                                  <span>{formatBs(addonBs)}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

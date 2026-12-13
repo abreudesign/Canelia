@@ -12,8 +12,23 @@ export function escapeTelegramHtml(text: string): string {
  * Builds a friendly receipt confirmation in HTML for Telegram
  */
 export function formatTelegramConfirmation(sale: Sale, tasaCalculada?: boolean): string {
+  const rate = sale.tasaCambio > 0 ? sale.tasaCambio : 865;
   const itemsText = (sale.items && sale.items.length > 0)
-    ? sale.items.map((it) => `• <b>${it.cantidad || 1}x ${escapeTelegramHtml(it.nombre)}</b> ($${(it.precioUnitarioUSD * (it.cantidad || 1)).toFixed(2)} USD)`).join('\n')
+    ? sale.items.map((it) => {
+        const qty = it.cantidad || 1;
+        const baseUSD = (it.precioUnitarioUSD || 0) * qty;
+        const mainLine = `• <b>${qty}x ${escapeTelegramHtml(it.nombre)}</b> ($${baseUSD.toFixed(2)} USD)`;
+        if (it.addOns && it.addOns.length > 0) {
+          const addOnLines = it.addOns.map((addon) => {
+            const addonBs = (addon.precioBs || 0) * qty;
+            const addonUSD = rate > 0 ? addonBs / rate : 0;
+            const addonBsStr = addonBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return `   ↳ + ${qty > 1 ? `${qty}x ` : ''}<i>${escapeTelegramHtml(addon.nombre)}</i>: <b>$${addonUSD.toFixed(2)} USD</b> (${addonBsStr} Bs.)`;
+          });
+          return `${mainLine}\n${addOnLines.join('\n')}`;
+        }
+        return mainLine;
+      }).join('\n')
     : `• <b>${escapeTelegramHtml(sale.nombreProducto)}</b>`;
 
   const totalUSD = (sale.totalVentaUSD || 0).toFixed(2);

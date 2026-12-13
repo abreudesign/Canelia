@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, MicOff, Sparkles, X, Check, Volume2, AlertCircle, ShoppingBag } from 'lucide-react';
-import { ProductCatalogItem, Sale } from '../types';
+import { AddOn, ProductCatalogItem, Recipe, Sale } from '../types';
 import { parseVoiceOrder, voiceOrderToDraftSale, ParsedVoiceSale } from '../utils/voiceParser';
 import { formatUSD, formatBs } from '../utils/calculations';
 import { motion } from 'motion/react';
@@ -43,6 +43,8 @@ declare global {
 
 interface VoiceOrderButtonProps {
   catalog: ProductCatalogItem[];
+  addOns?: AddOn[];
+  recipes?: Recipe[];
   defaultTasa: number;
   onOrderParsed: (draftSale: Sale) => void;
   hideFab?: boolean;
@@ -50,6 +52,8 @@ interface VoiceOrderButtonProps {
 
 export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   catalog,
+  addOns = [],
+  recipes = [],
   defaultTasa,
   onOrderParsed,
   hideFab = false,
@@ -115,12 +119,12 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
   // Update parsed preview whenever transcript changes
   useEffect(() => {
     if (transcript.trim().length > 3) {
-      const parsed = parseVoiceOrder(transcript, catalog, defaultTasa);
+      const parsed = parseVoiceOrder(transcript, catalog, defaultTasa, addOns, recipes);
       setParsedPreview(parsed);
     } else {
       setParsedPreview(null);
     }
-  }, [transcript, catalog, defaultTasa]);
+  }, [transcript, catalog, addOns, recipes, defaultTasa]);
 
   // Handle finalize and send draft to modal
   const handleConfirmDraft = useCallback(() => {
@@ -135,14 +139,14 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
       onOrderParsed(draftSale);
     } else if (transcript.trim().length > 0) {
       // Fallback draft even if only client was heard
-      const fallbackParsed = parseVoiceOrder(transcript, catalog, defaultTasa);
+      const fallbackParsed = parseVoiceOrder(transcript, catalog, defaultTasa, addOns, recipes);
       const draftSale = voiceOrderToDraftSale(fallbackParsed, catalog, defaultTasa);
       onOrderParsed(draftSale);
     }
 
     setTranscript('');
     setParsedPreview(null);
-  }, [parsedPreview, transcript, defaultTasa, catalog, onOrderParsed]);
+  }, [parsedPreview, transcript, defaultTasa, catalog, addOns, recipes, onOrderParsed]);
 
   // Start voice recognition
   const startListening = () => {
@@ -427,13 +431,31 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
 
                     <div className="col-span-2 pt-1 border-t border-white/5">
                       <span className="text-[10px] text-slate-400 block font-medium">Productos:</span>
-                      <div className="space-y-1 mt-0.5">
-                        {parsedPreview.items.map((it, idx) => (
-                          <div key={idx} className="flex items-center justify-between font-bold text-white text-xs">
-                            <span>{it.cantidad}x {it.nombre}</span>
-                            <span className="text-amber-400">${it.precioUnitarioUSD * it.cantidad}</span>
-                          </div>
-                        ))}
+                      <div className="space-y-1.5 mt-0.5">
+                        {parsedPreview.items.map((it, idx) => {
+                          const rate = parsedPreview.tasaCambio || defaultTasa || 865;
+                          return (
+                            <div key={idx} className="space-y-0.5">
+                              <div className="flex items-center justify-between font-bold text-white text-xs">
+                                <span>{it.cantidad}x {it.nombre}</span>
+                                <span className="text-amber-400">${(it.precioUnitarioUSD * it.cantidad).toFixed(2)}</span>
+                              </div>
+                              {it.addOns && it.addOns.length > 0 && (
+                                <div className="pl-3 space-y-0.5 border-l border-purple-500/40">
+                                  {it.addOns.map((a) => {
+                                    const addonUSD = rate > 0 ? ((a.precioBs || 0) * it.cantidad) / rate : 0;
+                                    return (
+                                      <div key={a.id} className="flex items-center justify-between text-[11px] text-purple-200 font-medium">
+                                        <span>+ {a.nombre}</span>
+                                        <span>+${addonUSD.toFixed(2)} ({((a.precioBs || 0) * it.cantidad).toLocaleString('es-VE')} Bs)</span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 

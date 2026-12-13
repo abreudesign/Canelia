@@ -12,8 +12,13 @@ import {
   CheckCircle2,
   Tag,
   ChefHat,
+  Sparkles,
+  Lock,
+  TrendingUp,
+  ToggleLeft,
+  ToggleRight,
 } from 'lucide-react';
-import { CostDistributionConfig, ProductCatalogItem, Recipe } from '../types';
+import { AddOn, CostDistributionConfig, ProductCatalogItem, Recipe } from '../types';
 import { DEFAULT_CATALOG } from '../data/initialData';
 import { formatBs, formatUSD } from '../utils/calculations';
 import { formatProducerLabel, markCatalogProductAsDeleted } from '../utils/storage';
@@ -24,16 +29,20 @@ import { ProductSymbolIcon } from './ProductSymbolIcon';
 import { CatalogSkeleton } from './LoadingSkeletons';
 import { RecipeToCatalogEntry, RecipeToCatalogModal } from './RecipeToCatalogModal';
 import { findLinkedCatalogProduct, findLinkedRecipeForCatalogItem } from '../utils/recipeToCatalog';
+import { calculateAddOnDerivedCost, calculateAddOnMargin } from '../utils/addOns';
 
 interface ProductsCatalogViewProps {
   catalog: ProductCatalogItem[];
   recipes?: Recipe[];
+  addOns?: AddOn[];
   config: CostDistributionConfig;
   defaultTasa: number;
   currencyMode: 'Bs' | 'USD' | 'both';
   isLoading?: boolean;
   onSaveCatalog: (catalog: ProductCatalogItem[]) => void;
   onAddRecipesToCatalog?: (entries: RecipeToCatalogEntry[]) => void;
+  onSaveAddOn?: (addon: AddOn) => void;
+  onDeleteAddOn?: (id: string) => void;
   producerName?: string;
 }
 
@@ -42,15 +51,19 @@ type TypeFilter = 'all' | 'grande' | 'pequena' | 'porcion';
 export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   catalog,
   recipes = [],
+  addOns = [],
   config,
   defaultTasa,
   currencyMode,
   isLoading = false,
   onSaveCatalog,
   onAddRecipesToCatalog,
+  onSaveAddOn,
+  onDeleteAddOn,
   producerName = '',
 }) => {
   const producerLabel = formatProducerLabel(producerName);
+  const [catalogSubTab, setCatalogSubTab] = useState<'productos' | 'adicionales'>('productos');
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [isCreating, setIsCreating] = useState(false);
@@ -84,6 +97,29 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   const [productToDelete, setProductToDelete] = useState<ProductCatalogItem | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isRecipeImportOpen, setIsRecipeImportOpen] = useState(false);
+
+  // AddOn management state
+  const [isCreatingAddOn, setIsCreatingAddOn] = useState(false);
+  const [editingAddOnId, setEditingAddOnId] = useState<string | null>(null);
+  const [addonName, setAddonName] = useState('');
+  const [addonFuente, setAddonFuente] = useState<'receta' | 'insumo'>('receta');
+  const [addonRefId, setAddonRefId] = useState('');
+  const [addonCantidadInsumo, setAddonCantidadInsumo] = useState<number>(0.35);
+  const [addonUnidadInsumo, setAddonUnidadInsumo] = useState<string>('kg');
+  const [addonPrecioUSD, setAddonPrecioUSD] = useState<number>(1.5);
+  const [addonActivo, setAddonActivo] = useState<boolean>(true);
+  const [addonError, setAddonError] = useState<string | null>(null);
+
+  // AddOn deletion modal state
+  const [addonToDelete, setAddonToDelete] = useState<AddOn | null>(null);
+  const deleteAddOnA11y = useModalAccessibility({
+    isOpen: Boolean(addonToDelete),
+    onClose: () => setAddonToDelete(null),
+  });
+
+  // Filter & Search state for add-ons
+  const [addonSearchTerm, setAddonSearchTerm] = useState('');
+  const [addonFuenteFilter, setAddonFuenteFilter] = useState<'all' | 'receta' | 'insumo' | 'activo'>('all');
 
   const pendingRecipesCount = useMemo(() => {
     return recipes.filter((r) => !findLinkedCatalogProduct(r, catalog)).length;
@@ -291,83 +327,319 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
     setIsResetModalOpen(false);
   };
 
+  // AddOn cost, margin & list derivation
+  const formDerivedCost = useMemo(() => {
+    return calculateAddOnDerivedCost(
+      {
+        fuente: addonFuente,
+        refId: addonRefId,
+        cantidadInsumo: addonCantidadInsumo > 0 ? addonCantidadInsumo : 1,
+        costoPorcionBs: 0,
+      },
+      recipes,
+      catalog,
+      defaultTasa
+    );
+  }, [addonFuente, addonRefId, addonCantidadInsumo, recipes, catalog, defaultTasa]);
+
+  const formPrecioBs = Math.round(addonPrecioUSD * defaultTasa);
+  const formMargin = useMemo(() => {
+    return calculateAddOnMargin(formDerivedCost.costoPorcionBs, formPrecioBs);
+  }, [formDerivedCost.costoPorcionBs, formPrecioBs]);
+
+  const filteredAddOns = useMemo(() => {
+    const q = addonSearchTerm.trim().toLowerCase();
+    return addOns.filter((addon) => {
+      if (addonFuenteFilter === 'receta' && addon.fuente !== 'receta') return false;
+      if (addonFuenteFilter === 'insumo' && addon.fuente !== 'insumo') return false;
+      if (addonFuenteFilter === 'activo' && !addon.activo) return false;
+      if (!q) return true;
+      const matchesName = addon.nombre.toLowerCase().includes(q);
+      const derived = calculateAddOnDerivedCost(addon, recipes, catalog, defaultTasa);
+      const matchesSource = derived.sourceName.toLowerCase().includes(q);
+      return matchesName || matchesSource;
+    });
+  }, [addOns, addonSearchTerm, addonFuenteFilter, recipes, catalog, defaultTasa]);
+
+  const openCreateAddOnForm = () => {
+    const defaultRef = addonFuente === 'receta'
+      ? (recipes[0]?.id || '')
+      : (catalog[0]?.id || '');
+    setAddonName('');
+    setAddonFuente('receta');
+    setAddonRefId(defaultRef);
+    setAddonCantidadInsumo(0.35);
+    setAddonUnidadInsumo('kg');
+    setAddonPrecioUSD(1.5);
+    setAddonActivo(true);
+    setAddonError(null);
+    setEditingAddOnId(null);
+    setIsCreatingAddOn(true);
+  };
+
+  const openEditAddOnForm = (addon: AddOn) => {
+    setAddonName(addon.nombre);
+    setAddonFuente(addon.fuente);
+    setAddonRefId(addon.refId);
+    setAddonCantidadInsumo(addon.cantidadInsumo ?? (addon.fuente === 'insumo' ? 0.35 : 1));
+    setAddonUnidadInsumo(addon.unidadInsumo ?? (addon.fuente === 'insumo' ? 'kg' : 'porción'));
+    const safeUSD = addon.precioVentaBs > 0 ? Number((addon.precioVentaBs / defaultTasa).toFixed(2)) : 1.5;
+    setAddonPrecioUSD(safeUSD);
+    setAddonActivo(addon.activo);
+    setAddonError(null);
+    setEditingAddOnId(addon.id);
+    setIsCreatingAddOn(true);
+  };
+
+  const handleToggleAddOnActive = (addon: AddOn) => {
+    if (onSaveAddOn) {
+      onSaveAddOn({
+        ...addon,
+        activo: !addon.activo,
+        updatedAt: Date.now(),
+      });
+    }
+  };
+
+  const handleSaveAddOnSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!addonName.trim()) {
+      setAddonError('Ingresa el nombre del adicional (ej. Crema pastelera extra)');
+      return;
+    }
+    if (!addonRefId) {
+      setAddonError(`Debes seleccionar ${addonFuente === 'receta' ? 'una receta' : 'un insumo'}`);
+      return;
+    }
+    if (addonPrecioUSD <= 0) {
+      setAddonError('El precio de venta debe ser mayor a 0');
+      return;
+    }
+
+    const derived = calculateAddOnDerivedCost(
+      {
+        fuente: addonFuente,
+        refId: addonRefId,
+        cantidadInsumo: addonCantidadInsumo,
+        costoPorcionBs: 0,
+      },
+      recipes,
+      catalog,
+      defaultTasa
+    );
+
+    const savedAddOn: AddOn = {
+      id: editingAddOnId || `addon-${Date.now()}`,
+      nombre: addonName.trim(),
+      fuente: addonFuente,
+      refId: addonRefId,
+      costoPorcionBs: derived.costoPorcionBs,
+      precioVentaBs: Math.round(addonPrecioUSD * defaultTasa),
+      activo: addonActivo,
+      cantidadInsumo: addonFuente === 'insumo' ? addonCantidadInsumo : undefined,
+      unidadInsumo: addonFuente === 'insumo' ? addonUnidadInsumo : undefined,
+      updatedAt: Date.now(),
+      createdAt: editingAddOnId ? undefined : Date.now(),
+    };
+
+    if (onSaveAddOn) {
+      onSaveAddOn(savedAddOn);
+    }
+    setIsCreatingAddOn(false);
+    setEditingAddOnId(null);
+  };
+
+  const handleConfirmDeleteAddOn = () => {
+    if (!addonToDelete) return;
+    if (onDeleteAddOn) {
+      onDeleteAddOn(addonToDelete.id);
+    }
+    if (editingAddOnId === addonToDelete.id) {
+      setIsCreatingAddOn(false);
+      setEditingAddOnId(null);
+    }
+    setAddonToDelete(null);
+  };
+
   if (isLoading) {
     return <CatalogSkeleton />;
   }
 
   return (
     <div className="space-y-6">
+      {/* Sub-tab Switcher: Productos vs Adicionales */}
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-[#242938] pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            setCatalogSubTab('productos');
+            setIsCreatingAddOn(false);
+            setEditingAddOnId(null);
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            catalogSubTab === 'productos'
+              ? 'bg-amber-500 text-slate-950 shadow-xs'
+              : 'bg-white dark:bg-[#151821] text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-[#292f42] hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4" />
+          <span>Productos del Catálogo</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+            catalogSubTab === 'productos'
+              ? 'bg-slate-950/20 text-slate-950'
+              : 'bg-slate-100 dark:bg-[#202534] text-slate-600 dark:text-slate-300'
+          }`}>
+            {catalog.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setCatalogSubTab('adicionales');
+            setIsCreating(false);
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            catalogSubTab === 'adicionales'
+              ? 'bg-purple-500 text-white shadow-xs'
+              : 'bg-white dark:bg-[#151821] text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-[#292f42] hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Adicionales / Agregados</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+            catalogSubTab === 'adicionales'
+              ? 'bg-white/20 text-white'
+              : 'bg-slate-100 dark:bg-[#202534] text-slate-600 dark:text-slate-300'
+          }`}>
+            {addOns.length}
+          </span>
+        </button>
+      </div>
+
       {/* Header Banner */}
       <div className="bg-white dark:bg-[#151821] rounded-2xl p-5 border border-slate-200 dark:border-[#292f42] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40 shrink-0">
-            <ShoppingBag className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                Catálogo y Productos
-              </h1>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-                {catalog.length} {catalog.length === 1 ? 'producto' : 'productos'}
-              </span>
+        {catalogSubTab === 'productos' ? (
+          <>
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/40 shrink-0">
+                <ShoppingBag className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                    Catálogo y Productos
+                  </h1>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                    {catalog.length} {catalog.length === 1 ? 'producto' : 'productos'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Administra los precios sugeridos, tamaños y márgenes personalizados de tus tortas y porciones
+                </p>
+              </div>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Administra los precios sugeridos, tamaños y márgenes personalizados de tus tortas y porciones
-            </p>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {onAddRecipesToCatalog && recipes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsRecipeImportOpen(true)}
-              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-[#2d3448] hover:border-amber-500/60"
-              title="Adaptar recetas del Recetario con precio fijo y márgenes al Catálogo"
-            >
-              <ChefHat className="w-3.5 h-3.5 text-amber-400" />
-              <span>Importar de Recetario</span>
-              {pendingRecipesCount > 0 && (
-                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  {pendingRecipesCount}
-                </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {onAddRecipesToCatalog && recipes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsRecipeImportOpen(true)}
+                  className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-[#2d3448] hover:border-amber-500/60"
+                  title="Adaptar recetas del Recetario con precio fijo y márgenes al Catálogo"
+                >
+                  <ChefHat className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Importar de Recetario</span>
+                  {pendingRecipesCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      {pendingRecipesCount}
+                    </span>
+                  )}
+                </button>
               )}
-            </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setIsResetModalOpen(true)}
-            className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl"
-            title="Restablecer catálogo inicial predeterminado"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Restablecer</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setIsResetModalOpen(true)}
+                className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl"
+                title="Restablecer catálogo inicial predeterminado"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restablecer</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => (isCreating ? setIsCreating(false) : openCreateForm())}
-            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-xl"
-          >
-            {isCreating ? (
-              <>
-                <X className="w-4 h-4 stroke-[2.5]" />
-                <span>Cerrar Formulario</span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Nuevo Producto</span>
-              </>
-            )}
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => (isCreating ? setIsCreating(false) : openCreateForm())}
+                className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-xl"
+              >
+                {isCreating ? (
+                  <>
+                    <X className="w-4 h-4 stroke-[2.5]" />
+                    <span>Cerrar Formulario</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>Nuevo Producto</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-400 border border-purple-200 dark:border-purple-800/40 shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                    Adicionales y Agregados
+                  </h1>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800/50">
+                    {addOns.length} {addOns.length === 1 ? 'adicional' : 'adicionales'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Agregados para sumar a los pedidos (crema pastelera, nevado, toppings). El costo se deriva de su receta o insumo.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isCreatingAddOn || editingAddOnId) {
+                    setIsCreatingAddOn(false);
+                    setEditingAddOnId(null);
+                  } else {
+                    openCreateAddOnForm();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-purple-500 hover:bg-purple-400 text-white transition-all shadow-xs cursor-pointer"
+              >
+                {isCreatingAddOn || editingAddOnId ? (
+                  <>
+                    <X className="w-4 h-4 stroke-[2.5]" />
+                    <span>Cerrar Formulario</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 stroke-[2.5]" />
+                    <span>Nuevo Adicional</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Add New Product Panel */}
-      {isCreating && (
+      {catalogSubTab === 'productos' && isCreating && (
         <div className="bg-white dark:bg-[#151821] rounded-2xl p-5 border border-amber-300 dark:border-amber-700/60 shadow-md space-y-4 animate-in fade-in slide-in-from-top-2 duration-150">
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#242938] pb-3">
             <div className="flex items-center gap-2">
@@ -690,9 +962,12 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
         </div>
       )}
 
-      {/* Search & Type Filter Bar */}
-      <div className="bg-white dark:bg-[#151821] rounded-2xl p-4 border border-slate-200 dark:border-[#292f42] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
+      {/* Catalog Products Main Section */}
+      {catalogSubTab === 'productos' && (
+        <>
+          {/* Search & Type Filter Bar */}
+          <div className="bg-white dark:bg-[#151821] rounded-2xl p-4 border border-slate-200 dark:border-[#292f42] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -1190,6 +1465,647 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+        </>
+      )}
+
+      {/* Add / Edit AddOn Panel */}
+      {catalogSubTab === 'adicionales' && (isCreatingAddOn || editingAddOnId) && (
+        <form
+          onSubmit={handleSaveAddOnSubmit}
+          className="bg-white dark:bg-[#151821] rounded-2xl p-5 border border-purple-300 dark:border-purple-700/60 shadow-md space-y-4 animate-in fade-in slide-in-from-top-2 duration-150"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#242938] pb-3">
+            <div className="flex items-center gap-2">
+              <span className="p-1.5 rounded-lg bg-purple-500/15 text-purple-600 dark:text-purple-400">
+                {editingAddOnId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4 stroke-[2.5]" />}
+              </span>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {editingAddOnId ? 'Editar Adicional' : 'Añadir Nuevo Adicional / Agregado'}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsCreatingAddOn(false);
+                setEditingAddOnId(null);
+              }}
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
+              aria-label="Cerrar formulario"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Nombre */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              Nombre del Adicional:
+            </label>
+            <input
+              type="text"
+              placeholder="Ej: Crema Pastelera Extra, Nevado, Topping de Fresas..."
+              value={addonName}
+              onChange={(e) => setAddonName(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-hidden focus:border-purple-500"
+            />
+          </div>
+
+          {/* Selector de Fuente */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-2">
+              Fuente de Costo (¿De dónde se deriva el costo?):
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddonFuente('receta');
+                  if (!recipes.some((r) => r.id === addonRefId)) {
+                    setAddonRefId(recipes[0]?.id || '');
+                  }
+                }}
+                className={`p-3 rounded-xl border flex items-center gap-3 transition-all cursor-pointer text-left ${
+                  addonFuente === 'receta'
+                    ? 'bg-purple-100/90 border-purple-500 text-purple-950 font-bold shadow-xs ring-2 ring-purple-500/20 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-600'
+                    : 'bg-slate-50 dark:bg-[#1c202c] border-slate-200 dark:border-[#292f42] text-slate-600 dark:text-slate-300 hover:border-purple-300'
+                }`}
+              >
+                <div className="p-2 rounded-lg bg-purple-500 text-white shrink-0">
+                  <ChefHat className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-xs font-bold block">Receta del Recetario</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Deriva de costo por porción de una receta (ej. Crema pastelera)
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAddonFuente('insumo');
+                  if (!catalog.some((c) => c.id === addonRefId)) {
+                    setAddonRefId(catalog[0]?.id || '');
+                  }
+                }}
+                className={`p-3 rounded-xl border flex items-center gap-3 transition-all cursor-pointer text-left ${
+                  addonFuente === 'insumo'
+                    ? 'bg-cyan-100/90 border-cyan-500 text-cyan-950 font-bold shadow-xs ring-2 ring-cyan-500/20 dark:bg-cyan-950/60 dark:text-cyan-200 dark:border-cyan-600'
+                    : 'bg-slate-50 dark:bg-[#1c202c] border-slate-200 dark:border-[#292f42] text-slate-600 dark:text-slate-300 hover:border-cyan-300'
+                }`}
+              >
+                <div className="p-2 rounded-lg bg-cyan-500 text-slate-950 shrink-0">
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-xs font-bold block">Insumo del Catálogo</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Deriva de precio unitario × cantidad usada (ej. Nevado)
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Reference Selector & Insumo Inputs */}
+          {addonFuente === 'receta' ? (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Selecciona la Receta Base:
+              </label>
+              {recipes.length === 0 ? (
+                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300">
+                  No hay recetas registradas en el recetario. Crea una receta primero o selecciona un insumo.
+                </div>
+              ) : (
+                <select
+                  value={addonRefId}
+                  onChange={(e) => setAddonRefId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-hidden focus:border-purple-500 cursor-pointer"
+                >
+                  <option value="">-- Elige una receta --</option>
+                  {recipes.map((r) => {
+                    const costUSD = r.costoPorPorcionUSD || (r.costoTotalProduccionUSD / (r.rendimientoPorciones || 1));
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {r.nombre} • Rinde {r.rendimientoPorciones || 1} porc. (${costUSD.toFixed(2)} USD / {formatBs(r.costoPorPorcionBs || Math.round(costUSD * defaultTasa))})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  Selecciona el Insumo del Catálogo:
+                </label>
+                <select
+                  value={addonRefId}
+                  onChange={(e) => setAddonRefId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-hidden focus:border-cyan-500 cursor-pointer"
+                >
+                  <option value="">-- Elige un insumo --</option>
+                  {catalog.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre} • ${c.precioSugeridoUSD.toFixed(2)} USD ({formatBs(Math.round(c.precioSugeridoUSD * defaultTasa))})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Cantidad Usada por Porción:
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Ej: 0.35"
+                    value={addonCantidadInsumo}
+                    onChange={(e) => setAddonCantidadInsumo(parseFloat(e.target.value) || 0)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-hidden focus:border-cyan-500"
+                  />
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 block">
+                    Ej: 0.35 para 350g de nevado por torta
+                  </span>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Unidad de Medida:
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="kg, g, ml, unidad..."
+                    value={addonUnidadInsumo}
+                    onChange={(e) => setAddonUnidadInsumo(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-hidden focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Costo Derivado (READ ONLY - NUNCA SE ESCRIBE A MANO) */}
+          <div className="p-4 rounded-xl bg-slate-100 dark:bg-[#0f121a] border border-slate-200 dark:border-[#292f42] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-amber-500/15 text-amber-500 dark:text-amber-400 shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Costo por Porción Derivado:
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                    Automático
+                  </span>
+                </div>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {formDerivedCost.sourceName} ({formDerivedCost.sourceDetail}) • Se actualiza si cambian costos base
+                </span>
+              </div>
+            </div>
+            <div className="text-right sm:shrink-0">
+              <div className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
+                {formatUSD(formDerivedCost.costoPorcionUSD)} USD
+              </div>
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {formatBs(formDerivedCost.costoPorcionBs)}
+              </div>
+            </div>
+          </div>
+
+          {/* Precio de Venta */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Precio de Venta ($ USD):
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">$</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={addonPrecioUSD}
+                  onChange={(e) => setAddonPrecioUSD(parseFloat(e.target.value) || 0)}
+                  className="w-full pl-7 pr-3 py-2 bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-hidden focus:border-purple-500"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Equivalente en Bolívares (a tasa {defaultTasa}):
+              </label>
+              <div className="px-3 py-2 bg-slate-100 dark:bg-[#1c202c] border border-slate-200 dark:border-[#292f42] rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300">
+                {formatBs(formPrecioBs)}
+              </div>
+            </div>
+          </div>
+
+          {/* Margen Calculado en Vivo */}
+          <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+            formMargin.gananciaBs >= 0
+              ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/40 text-emerald-900 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/40 text-rose-900 dark:text-rose-200'
+          }`}>
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0">
+                <TrendingUp className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-xs font-bold block">
+                  Margen y Ganancia en Vivo (Precio - Costo):
+                </span>
+                <span className="text-[11px]">
+                  Ganancia: +{formatUSD(addonPrecioUSD - formDerivedCost.costoPorcionUSD)} USD ({formatBs(formMargin.gananciaBs)})
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold">Margen:</span>
+              <span className={`px-2.5 py-1 rounded-lg text-xs font-extrabold ${
+                formMargin.margenPct >= 30
+                  ? 'bg-emerald-500 text-slate-950'
+                  : formMargin.margenPct >= 10
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-rose-500 text-white'
+              }`}>
+                {formMargin.margenPct}%
+              </span>
+            </div>
+          </div>
+
+          {/* Activo switch */}
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setAddonActivo(!addonActivo)}
+              className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              {addonActivo ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <div className="w-4 h-4 rounded-full border border-slate-400" />
+              )}
+              <span>Adicional activo para ventas y pedidos</span>
+            </button>
+          </div>
+
+          {addonError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{addonError}</span>
+            </div>
+          )}
+
+          {/* Form Actions */}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-[#242938]">
+            <button
+              type="button"
+              onClick={() => {
+                setIsCreatingAddOn(false);
+                setEditingAddOnId(null);
+              }}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-purple-500 hover:bg-purple-400 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer transition-colors"
+            >
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>{editingAddOnId ? 'Guardar Cambios' : 'Crear Adicional'}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Adicionales Sub-view: Search bar & Compact Table */}
+      {catalogSubTab === 'adicionales' && (
+        <div className="space-y-4">
+          {/* Search & Filter Bar */}
+          <div className="bg-white dark:bg-[#151821] rounded-2xl p-4 border border-slate-200 dark:border-[#292f42] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Buscar adicional por nombre o insumo/receta..."
+                value={addonSearchTerm}
+                onChange={(e) => setAddonSearchTerm(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-[#0f121a] border border-slate-200 dark:border-[#353d54] rounded-xl text-slate-900 dark:text-white focus:outline-hidden focus:border-purple-500"
+              />
+            </div>
+
+            <div className="inline-flex flex-wrap bg-slate-100 dark:bg-[#1c202c] p-1 rounded-xl border border-slate-200 dark:border-[#292f42] text-xs gap-1">
+              <button
+                type="button"
+                onClick={() => setAddonFuenteFilter('all')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  addonFuenteFilter === 'all'
+                    ? 'bg-white dark:bg-[#2a3042] font-bold text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Todos ({addOns.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddonFuenteFilter('receta')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  addonFuenteFilter === 'receta'
+                    ? 'bg-white dark:bg-[#2a3042] font-bold text-purple-600 dark:text-purple-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Recetas ({addOns.filter((a) => a.fuente === 'receta').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddonFuenteFilter('insumo')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  addonFuenteFilter === 'insumo'
+                    ? 'bg-white dark:bg-[#2a3042] font-bold text-cyan-600 dark:text-cyan-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Insumos ({addOns.filter((a) => a.fuente === 'insumo').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddonFuenteFilter('activo')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  addonFuenteFilter === 'activo'
+                    ? 'bg-white dark:bg-[#2a3042] font-bold text-emerald-600 dark:text-emerald-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Activos ({addOns.filter((a) => a.activo).length})
+              </button>
+            </div>
+          </div>
+
+          {/* Compact Table */}
+          {filteredAddOns.length === 0 ? (
+            <div className="bg-white dark:bg-[#151821] rounded-2xl p-12 border border-slate-200 dark:border-[#292f42] text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-purple-500/10 text-purple-400 mx-auto flex items-center justify-center">
+                <Sparkles className="w-6 h-6" />
+              </div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                No se encontraron adicionales
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                {addonSearchTerm || addonFuenteFilter !== 'all'
+                  ? 'Prueba cambiando los filtros de búsqueda.'
+                  : 'Crea tu primer adicional (ej. Crema Pastelera o Nevado) para agregarlo a pedidos y ventas.'}
+              </p>
+              {addOns.length === 0 && (
+                <button
+                  type="button"
+                  onClick={openCreateAddOnForm}
+                  className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-xl"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Crear Primer Adicional</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-[#151821] rounded-2xl border border-slate-200 dark:border-[#292f42] shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-[#242938] bg-slate-50 dark:bg-[#11141c] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider text-[10px]">
+                      <th className="py-3 px-4">Nombre</th>
+                      <th className="py-3 px-4">Fuente Base</th>
+                      <th className="py-3 px-4 text-right">Costo / Porción</th>
+                      <th className="py-3 px-4 text-right">Precio de Venta</th>
+                      <th className="py-3 px-4 text-center">Margen %</th>
+                      <th className="py-3 px-4 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-[#202535]">
+                    {filteredAddOns.map((addon) => {
+                      const derived = calculateAddOnDerivedCost(addon, recipes, catalog, defaultTasa);
+                      const margin = calculateAddOnMargin(derived.costoPorcionBs, addon.precioVentaBs);
+                      const precioUSD = addon.precioVentaBs > 0 ? addon.precioVentaBs / defaultTasa : 0;
+                      const gananciaUSD = precioUSD - derived.costoPorcionUSD;
+
+                      return (
+                        <tr
+                          key={addon.id}
+                          className={`hover:bg-slate-50/70 dark:hover:bg-[#1a1e2a] transition-colors ${
+                            !addon.activo ? 'opacity-60 bg-slate-50/30 dark:bg-black/20' : ''
+                          }`}
+                        >
+                          {/* Nombre */}
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-slate-900 dark:text-white">
+                                {addon.nombre}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
+                                  addon.activo
+                                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                    : 'bg-slate-500/15 text-slate-400 border border-slate-500/30'
+                                }`}
+                              >
+                                {addon.activo ? 'Activo' : 'Inactivo'}
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Fuente */}
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                  addon.fuente === 'receta'
+                                    ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
+                                    : 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30'
+                                }`}
+                              >
+                                {addon.fuente === 'receta' ? (
+                                  <>
+                                    <ChefHat className="w-3 h-3" />
+                                    Receta
+                                  </>
+                                ) : (
+                                  <>
+                                    <Tag className="w-3 h-3" />
+                                    Insumo
+                                  </>
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                                  {derived.sourceName}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  {addon.fuente === 'insumo' && addon.cantidadInsumo
+                                    ? `${addon.cantidadInsumo} ${addon.unidadInsumo || 'unid'}`
+                                    : derived.sourceDetail}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Costo (Derivado en vivo) */}
+                          <td className="py-3 px-4 text-right">
+                            <div className="font-bold text-amber-600 dark:text-amber-400">
+                              {formatUSD(derived.costoPorcionUSD)} USD
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {formatBs(derived.costoPorcionBs)}
+                            </div>
+                            <span className="text-[9px] text-amber-500/70 block">
+                              Derivado en vivo
+                            </span>
+                          </td>
+
+                          {/* Precio */}
+                          <td className="py-3 px-4 text-right">
+                            <div className="font-bold text-slate-900 dark:text-white">
+                              {formatUSD(precioUSD)} USD
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {formatBs(addon.precioVentaBs)}
+                            </div>
+                          </td>
+
+                          {/* Margen % */}
+                          <td className="py-3 px-4 text-center">
+                            <div className="inline-flex flex-col items-center">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                                  margin.margenPct >= 30
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                    : margin.margenPct >= 10
+                                    ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                    : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                }`}
+                              >
+                                {margin.margenPct}%
+                              </span>
+                              <span className="text-[10px] text-emerald-400 font-semibold mt-0.5">
+                                +{formatUSD(gananciaUSD)}
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Acciones */}
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAddOnActive(addon)}
+                                className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#252b3d] rounded-lg transition-colors cursor-pointer"
+                                title={addon.activo ? 'Desactivar adicional' : 'Activar adicional'}
+                              >
+                                {addon.activo ? (
+                                  <ToggleRight className="w-4 h-4 text-emerald-400" />
+                                ) : (
+                                  <ToggleLeft className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditAddOnForm(addon)}
+                                className="p-1.5 text-slate-400 hover:text-purple-400 hover:bg-purple-500/10 rounded-lg transition-colors cursor-pointer"
+                                title="Editar adicional"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAddonToDelete(addon)}
+                                className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                                title="Eliminar adicional"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Delete AddOn Confirmation Modal */}
+      {addonToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <motion.div
+            {...deleteAddOnA11y.dialogProps}
+            {...modalPanelMotionProps}
+            className="bg-white dark:bg-[#151821] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-[#292f42] focus:outline-hidden"
+          >
+            <div className="flex items-start justify-between gap-3 text-rose-600 dark:text-rose-400 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/50">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id={deleteAddOnA11y.titleId} className="text-base font-bold text-slate-900 dark:text-white">
+                    ¿Eliminar adicional?
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Esta acción quitará el adicional de las opciones de venta
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddonToDelete(null)}
+                aria-label="Cerrar"
+                className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-[#252b3d] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="my-4 p-3.5 bg-slate-50 dark:bg-[#1c202c] rounded-xl border border-slate-200 dark:border-[#2d3448] text-xs space-y-1">
+              <div className="font-bold text-slate-900 dark:text-white">{addonToDelete.nombre}</div>
+              <div className="text-purple-600 dark:text-purple-400 font-semibold">
+                Fuente: {addonToDelete.fuente === 'receta' ? 'Sub-receta' : 'Insumo directo'}
+              </div>
+              <div className="text-slate-500 dark:text-slate-400">
+                Precio de Venta: {formatBs(addonToDelete.precioVentaBs)} ({formatUSD(addonToDelete.precioVentaBs / defaultTasa)} USD)
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAddonToDelete(null)}
+                className="btn-ghost px-4 py-2 text-xs font-semibold rounded-xl"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteAddOn}
+                className="btn-danger px-4 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Eliminar Adicional
+              </button>
+            </div>
+          </motion.div>
         </div>
       )}
 

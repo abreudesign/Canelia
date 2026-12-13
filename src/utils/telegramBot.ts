@@ -1,4 +1,4 @@
-import { CostDistributionConfig, ProductCatalogItem, Sale } from '../types';
+import { AddOn, CostDistributionConfig, ProductCatalogItem, Recipe, Sale } from '../types';
 import { parseVoiceOrder, voiceOrderToDraftSale } from './voiceParser';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
 import { formatTelegramConfirmation } from './telegramFormatting';
@@ -150,6 +150,7 @@ export async function syncTelegramConfigToBackend(payload: {
   config: TelegramBotConfig;
   explicitDisconnect?: boolean;
   catalog?: ProductCatalogItem[];
+  addOns?: AddOn[];
   costConfig?: CostDistributionConfig;
   defaultTasa?: number;
   sheetsConfig?: { webhookUrl?: string; autoSync?: boolean };
@@ -249,7 +250,9 @@ export function startTelegramPolling(
   catalog: ProductCatalogItem[],
   defaultTasa: number,
   onOrderProcessed: (sale: Sale, rawText: string) => Promise<void>,
-  costConfig: CostDistributionConfig = DEFAULT_COST_CONFIG
+  costConfig: CostDistributionConfig = DEFAULT_COST_CONFIG,
+  addOns: AddOn[] = [],
+  recipes: Recipe[] = []
 ): () => void {
   let isRunning = true;
   let isFetching = false;
@@ -392,8 +395,8 @@ export function startTelegramPolling(
           }
 
           if (orderText.trim().length > 3) {
-            // 1. Parse order text with intelligent name extraction & catalog matcher
-            const parsed = parseVoiceOrder(orderText, catalog, defaultTasa);
+            // 1. Parse order text with intelligent name extraction, catalog & active add-ons matcher
+            const parsed = parseVoiceOrder(orderText, catalog, defaultTasa, addOns, recipes);
             
             // 2. Convert to Draft Sale with linked catalog item, client, and cost percentages
             const draftSale = voiceOrderToDraftSale(

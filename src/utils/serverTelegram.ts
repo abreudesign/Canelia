@@ -8,28 +8,42 @@ import {
   doc,
   getDoc,
   setDoc,
+  deleteDoc,
   getDocs,
   collection,
   runTransaction,
   Firestore,
 } from 'firebase/firestore';
 import {
+  AddOn,
   CostDistributionConfig,
+  CustomerDebt,
   ExpenseItem,
   ProductCatalogItem,
   Recipe,
   Sale,
+  SaleItemAddOn,
   Supplier,
   TelegramExpenseDraft,
 } from '../types.js';
 import {
   DEFAULT_CATALOG,
   DEFAULT_COST_CONFIG,
+  INITIAL_ADDONS,
   INITIAL_EXPENSES,
   INITIAL_RECIPES,
   INITIAL_SUPPLIERS,
 } from '../data/initialData.js';
-import { parseVoiceOrder, voiceOrderToDraftSale } from './voiceParser.js';
+import { calculateAddOnDerivedCost } from './addOns.js';
+import {
+  findCatalogItem,
+  matchActiveAddOnsInText,
+  normalizeText,
+  ParsedVoiceLine,
+  ParsedVoiceSale,
+  parseVoiceOrder,
+  voiceOrderToDraftSale,
+} from './voiceParser.js';
 import { formatTelegramConfirmation } from './telegramFormatting.js';
 import { getAllUniqueRecipeIngredients, POPULAR_BAKERY_INGREDIENTS } from './recipeCostEngine.js';
 import {
@@ -41,6 +55,7 @@ import {
   downloadTelegramImageAsBase64,
   escapeTelegramHtml,
   extractExpensesWithGemini,
+  extractSaleOrderWithGemini,
   fetchBcvUsdRateForDateServer,
   formatTelegramExpenseConfirmationHtml,
   formatTelegramExpenseDraftHtml,
@@ -53,8 +68,42 @@ import {
 } from './serverTelegramExpenses.js';
 import {
   answerTelegramQueryWithGemini,
+  getChatFollowUpState,
+  getRecentChatHistory,
+  hasRecentChatContext,
+  pushChatHistory,
+  setChatFollowUpState,
   tryAnswerTelegramQueryDirectlyFromDb,
 } from './serverTelegramAdvisor.js';
+import {
+  AdvisorIntentResult,
+  buildAdvisorClarificationMessage,
+  buildAdvisorInternalHelpHtml,
+  buildAdvisorOtherMessage,
+  detectAdvisorIntentWithGemini,
+} from './serverTelegramAdvisorIntents.js';
+import {
+  computeOrderBudgetFromFirebase,
+  formatOrderBudgetWithGeminiOrFallback,
+} from './serverTelegramBudget.js';
+import {
+  buildNewDraftRecipeFromTelegram,
+  computeRecipeCostBreakdown,
+  formatNewRecipeDraftWithGeminiOrFallback,
+  formatRecipeCostWithGeminiOrFallback,
+} from './serverTelegramRecipesAdvisor.js';
+import {
+  analyzeSupplierPriceComparison,
+  evaluateSupermarketOffer,
+  formatSupplierComparisonHtml,
+  formatSupermarketVerdictHtml,
+} from './serverTelegramPurchasesAdvisor.js';
+import {
+  computeBusinessAnalysis,
+  computeBusinessDataQuery,
+  formatBusinessAnalysisWithGeminiOrFallback,
+  formatBusinessDataQueryHtml,
+} from './serverTelegramInsightsAdvisor.js';
 
 export interface ServerTelegramState {
   botToken: string;
@@ -75,12 +124,20 @@ export interface ServerTelegramState {
   lastError?: string | null;
 }
 
-const VENEZUELAN_TRANSCRIBE_PROMPT = `Transcribe este audio con máxima exactitud en español venezolano.
+function buildVenezuelanTranscribePrompt(addOns: AddOn[] = []): string {
+  const activeNames = addOns
+    .filter((a) => a.activo && a.nombre && a.nombre.trim().length > 0)
+    .map((a) => a.nombre.trim());
+  const addOnsHint = activeNames.length > 0
+    ? `\nAdicionales activos del catálogo que pueden mencionarse en pedidos: ${activeNames.join(', ')}.`
+    : '';
+  return `Transcribe este audio con máxima exactitud en español venezolano.
 El audio es una nota de voz para una pastelería y repostería artesanal llamada Canelia. Puede ser un pedido de venta O un registro de gasto/compra de insumos.
-Si es un pedido: el usuario dicta el producto (ej: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo, galletas craqueladas, roles de canela), el cliente y el monto en Bolívares o dólares.
+Si es un pedido: el usuario dicta el producto (ej: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo, galletas craqueladas, roles de canela), opcionalmente adicionales/toppings, el cliente y el monto en Bolívares o dólares.${addOnsHint}
 Si es un gasto o compra: el usuario dicta insumos, cantidades, pesos/presentaciones (ej: harina 900g, 30 huevos, leche 1L, azúcar, mantequilla, bolsas), proveedor/comercio (ej: Proveedor A, Distribuidora Ejemplo), método de pago (ej: pago móvil) y el monto en Bolívares o dólares.
 Conserva fielmente las cifras numéricas, unidades, marcas, palabras monetarias y nombres propios tal como fueron pronunciados.
 Devuelve exclusivamente el texto transcrito sin comillas, sin encabezados y sin explicaciones adicionales.`;
+}
 
 let serverDb: Firestore | null = null;
 let hasLoadedFirestoreState = false;
@@ -235,6 +292,8 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
   let transcript = '';
   let lastTranscriptionErr: any = null;
 
+  const transcribePrompt = buildVenezuelanTranscribePrompt(cachedAddOns);
+
   try {
     const ai = getTranscribeAI();
     const response = await ai.models.generateContent({
@@ -248,7 +307,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
             },
           },
           {
-            text: VENEZUELAN_TRANSCRIBE_PROMPT,
+            text: transcribePrompt,
           },
         ],
       },
@@ -280,7 +339,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
                 },
               },
               {
-                text: VENEZUELAN_TRANSCRIBE_PROMPT,
+                text: transcribePrompt,
               },
             ],
           },
@@ -320,6 +379,7 @@ const state: ServerTelegramState = {
 };
 
 let cachedCatalog: ProductCatalogItem[] = [...DEFAULT_CATALOG];
+let cachedAddOns: AddOn[] = [...INITIAL_ADDONS];
 let cachedCostConfig: CostDistributionConfig = { ...DEFAULT_COST_CONFIG };
 let recentProcessedSales: Sale[] = [];
 const processedUpdateIds = new Set<number>();
@@ -504,10 +564,11 @@ async function loadStateFromFirestore(): Promise<void> {
   if (!db) return;
 
   try {
-    const [botSnap, cfgSnap, prodSnap] = await Promise.all([
+    const [botSnap, cfgSnap, prodSnap, addOnsSnap] = await Promise.all([
       getDoc(doc(db, 'settings', 'telegramBot')),
       getDoc(doc(db, 'settings', 'costConfig')),
       getDocs(collection(db, 'products')),
+      getDocs(collection(db, 'addons')),
     ]);
 
     if (botSnap.exists()) {
@@ -545,6 +606,16 @@ async function loadStateFromFirestore(): Promise<void> {
       });
       if (items.length > 0) {
         cachedCatalog = items;
+      }
+    }
+
+    if (!addOnsSnap.empty) {
+      const addonList: AddOn[] = [];
+      addOnsSnap.forEach((docSnap) => {
+        addonList.push({ ...(docSnap.data() as AddOn), id: docSnap.id });
+      });
+      if (addonList.length > 0) {
+        cachedAddOns = addonList;
       }
     }
   } catch (err: any) {
@@ -692,6 +763,23 @@ async function loadSalesFromFirestore(): Promise<Sale[]> {
   }
 }
 
+async function loadDebtsFromFirestore(): Promise<{ debts: CustomerDebt[]; synced: boolean }> {
+  const db = getServerDb();
+  if (!db) return { debts: [], synced: false };
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'customerDebts'));
+    if (!snap.exists()) {
+      return { debts: [], synced: false };
+    }
+    const data = snap.data() as { items?: CustomerDebt[] };
+    const list = Array.isArray(data?.items) ? data.items : [];
+    return { debts: list, synced: true };
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Error loading customerDebts:', err?.message || err);
+    return { debts: [], synced: false };
+  }
+}
+
 async function saveExpenseDraftToFirestore(draft: TelegramExpenseDraft): Promise<boolean> {
   const db = getServerDb();
   if (!db) return false;
@@ -796,13 +884,39 @@ async function persistConfirmedExpensesAndRecipes(
   }
 }
 
+async function saveDraftRecipeToFirestore(recipe: Recipe): Promise<boolean> {
+  const db = getServerDb();
+  if (!db) return false;
+  try {
+    await setDoc(doc(db, 'recipes', recipe.id), sanitizeForFirestore(recipe), { merge: true });
+    return true;
+  } catch (err: any) {
+    console.error('[ServerTelegram] Error saving draft recipe:', recipe.id, err?.message || err);
+    return false;
+  }
+}
+
+async function deleteDraftRecipeFromFirestore(recipeId: string): Promise<boolean> {
+  if (!recipeId || !recipeId.startsWith('rec-tg-')) return false;
+  const db = getServerDb();
+  if (!db) return false;
+  try {
+    await deleteDoc(doc(db, 'recipes', recipeId));
+    return true;
+  } catch (err: any) {
+    console.error('[ServerTelegram] Error deleting draft recipe:', recipeId, err?.message || err);
+    return false;
+  }
+}
+
 async function refreshCatalogAndCostConfigFromFirestore(): Promise<void> {
   const db = getServerDb();
   if (!db) return;
   try {
-    const [cfgSnap, prodSnap] = await Promise.all([
+    const [cfgSnap, prodSnap, addOnsSnap] = await Promise.all([
       getDoc(doc(db, 'settings', 'costConfig')),
       getDocs(collection(db, 'products')),
+      getDocs(collection(db, 'addons')),
     ]);
     if (cfgSnap.exists()) {
       cachedCostConfig = { ...DEFAULT_COST_CONFIG, ...(cfgSnap.data() as CostDistributionConfig) };
@@ -814,6 +928,15 @@ async function refreshCatalogAndCostConfigFromFirestore(): Promise<void> {
       });
       if (items.length > 0) {
         cachedCatalog = items;
+      }
+    }
+    if (!addOnsSnap.empty) {
+      const addonList: AddOn[] = [];
+      addOnsSnap.forEach((docSnap) => {
+        addonList.push({ ...(docSnap.data() as AddOn), id: docSnap.id });
+      });
+      if (addonList.length > 0) {
+        cachedAddOns = addonList;
       }
     }
   } catch (err: any) {
@@ -830,11 +953,154 @@ async function registerSaleFromTelegramText(params: {
   replaceMessageId?: number;
 }): Promise<Sale> {
   const { orderText, updateId, chatId, fromUser, token, replaceMessageId } = params;
-  const [currentTasa] = await Promise.all([
+  const [currentTasa, , { recipes }] = await Promise.all([
     fetchLiveTasa(),
     refreshCatalogAndCostConfigFromFirestore(),
+    loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: false }),
   ]);
-  const parsed = parseVoiceOrder(orderText, cachedCatalog, currentTasa);
+
+  const activeAddOns = cachedAddOns.filter((a) => a.activo && a.nombre && a.nombre.trim().length > 0);
+  const fallbackParsed = parseVoiceOrder(orderText, cachedCatalog, currentTasa, activeAddOns, recipes);
+  const effectiveTasa = fallbackParsed.tasaCambio && fallbackParsed.tasaCambio > 0 ? fallbackParsed.tasaCambio : currentTasa;
+
+  let parsed: ParsedVoiceSale = fallbackParsed;
+
+  try {
+    const aiOrder = await extractSaleOrderWithGemini({
+      orderText,
+      catalog: cachedCatalog,
+      activeAddOns,
+      defaultTasa: effectiveTasa,
+    });
+
+    if (aiOrder && aiOrder.lineas.length > 0) {
+      const aiProductLines = aiOrder.lineas.filter((l) => !l.adicional);
+      const aiAddOnLines = aiOrder.lineas.filter((l) => l.adicional);
+
+      // Resolve active add-ons from AI lines + deterministic matcher dynamically
+      const addOnById = new Map<string, SaleItemAddOn>();
+      const pushResolvedAddon = (addon: AddOn) => {
+        if (addOnById.has(addon.id)) return;
+        const derived = calculateAddOnDerivedCost(addon, recipes, cachedCatalog, effectiveTasa);
+        const costoBs = derived.isValid && derived.costoPorcionBs > 0 ? derived.costoPorcionBs : addon.costoPorcionBs || 0;
+        addOnById.set(addon.id, {
+          id: addon.id,
+          nombre: addon.nombre,
+          costoBs,
+          precioBs: addon.precioVentaBs || 0,
+        });
+      };
+
+      for (const l of aiAddOnLines) {
+        const normLineName = normalizeText(l.nombre);
+        const found = activeAddOns.find(
+          (a) => (l.addOnId && a.id === l.addOnId) || normalizeText(a.nombre) === normLineName
+        );
+        if (found) pushResolvedAddon(found);
+      }
+      for (const det of matchActiveAddOnsInText(orderText, activeAddOns, recipes, cachedCatalog, effectiveTasa)) {
+        const found = activeAddOns.find((a) => a.id === det.id);
+        if (found) pushResolvedAddon(found);
+      }
+
+      const resolvedAddOns = Array.from(addOnById.values());
+      const addOnsPerUnitBs = resolvedAddOns.reduce((s, a) => s + (a.precioBs || 0), 0);
+
+      if (aiProductLines.length > 0) {
+        const explicitTotalBs = aiOrder.totalBs || fallbackParsed.totalBs;
+        const explicitTotalUSD = aiOrder.totalUSD;
+        const hasDictatedTotal = Boolean(explicitTotalBs && explicitTotalBs > 0) || Boolean(explicitTotalUSD && explicitTotalUSD > 0);
+
+        const mappedProducts: ParsedVoiceSale['items'] = aiProductLines.map((pl, idx) => {
+          const matchedCat =
+            (pl.catalogId ? cachedCatalog.find((c) => c.id === pl.catalogId) : undefined) ||
+            findCatalogItem(pl.nombre, cachedCatalog);
+          const qty = pl.cantidad > 0 ? pl.cantidad : 1;
+          const itemAddOns = idx === 0 && resolvedAddOns.length > 0 ? resolvedAddOns : undefined;
+
+          let unitUSD = matchedCat?.precioSugeridoUSD || pl.precioUnitarioUSD || 14;
+          let unitBs = Math.round(unitUSD * effectiveTasa);
+
+          if (hasDictatedTotal && aiProductLines.length === 1) {
+            const totalOrderBs = explicitTotalBs !== undefined
+              ? explicitTotalBs
+              : Math.round((explicitTotalUSD || 0) * effectiveTasa);
+            unitBs = Math.max(0, Math.round(totalOrderBs / qty) - addOnsPerUnitBs);
+            unitUSD = effectiveTasa > 0 ? Number((unitBs / effectiveTasa).toFixed(2)) : unitUSD;
+          } else if (!matchedCat && pl.precioUnitarioBs && pl.precioUnitarioBs > 0) {
+            unitBs = Math.round(pl.precioUnitarioBs);
+            unitUSD = effectiveTasa > 0 ? Number((unitBs / effectiveTasa).toFixed(2)) : unitUSD;
+          }
+
+          return {
+            catalogId: matchedCat?.id || pl.catalogId,
+            nombre: matchedCat?.nombre || pl.nombre,
+            tipo: matchedCat?.tipo || 'grande',
+            cantidad: qty,
+            precioUnitarioUSD: unitUSD,
+            precioUnitarioBs: unitBs,
+            addOns: itemAddOns,
+          };
+        });
+
+        const totalComputedBs = mappedProducts.reduce((acc, it) => {
+          const itemAddonBs = (it.addOns || []).reduce((s, a) => s + (a.precioBs || 0), 0);
+          return acc + (it.precioUnitarioBs + itemAddonBs) * it.cantidad;
+        }, 0);
+
+        const finalTotalBs = hasDictatedTotal
+          ? (explicitTotalBs || Math.round((explicitTotalUSD || 0) * effectiveTasa))
+          : totalComputedBs;
+        const finalTotalUSD = explicitTotalUSD !== undefined
+          ? explicitTotalUSD
+          : (effectiveTasa > 0 ? Number((finalTotalBs / effectiveTasa).toFixed(2)) : Number((finalTotalBs / currentTasa).toFixed(2)));
+
+        const baseQty = mappedProducts[0]?.cantidad || 1;
+        const mergedLineas: ParsedVoiceLine[] = [
+          ...mappedProducts.map((it) => ({
+            catalogId: it.catalogId,
+            nombre: it.nombre,
+            cantidad: it.cantidad,
+            precioUnitarioUSD: it.precioUnitarioUSD,
+            precioUnitarioBs: it.precioUnitarioBs,
+            adicional: false,
+          })),
+          ...resolvedAddOns.map((a) => ({
+            addOnId: a.id,
+            nombre: a.nombre,
+            cantidad: baseQty,
+            precioUnitarioUSD: effectiveTasa > 0 ? Number((a.precioBs / effectiveTasa).toFixed(2)) : 0,
+            precioUnitarioBs: a.precioBs,
+            adicional: true,
+          })),
+        ];
+
+        // Guard against Gemini mistaking an add-on name for cliente
+        const normClient = normalizeText(aiOrder.cliente || '');
+        const clientIsAddon = Boolean(
+          normClient && resolvedAddOns.some((a) => normalizeText(a.nombre) === normClient)
+        );
+
+        parsed = {
+          cliente: clientIsAddon ? fallbackParsed.cliente : (aiOrder.cliente || fallbackParsed.cliente),
+          items: mappedProducts,
+          lineas: mergedLineas,
+          totalUSD: finalTotalUSD,
+          totalBs: finalTotalBs,
+          tasaCambio: effectiveTasa,
+          tasaCalculada: fallbackParsed.tasaCalculada,
+          delivery: aiOrder.delivery || fallbackParsed.delivery,
+          deliveryCosto: 0,
+          metodoPago: aiOrder.metodoPago || fallbackParsed.metodoPago,
+          descripcion: aiOrder.descripcion || fallbackParsed.descripcion,
+          rawTranscript: orderText,
+        };
+      }
+    }
+  } catch (aiErr: any) {
+    console.warn('[ServerTelegram] Order extraction fallback to parser:', aiErr?.message || aiErr);
+  }
+
   const draftSale = voiceOrderToDraftSale(
     parsed,
     cachedCatalog,
@@ -966,47 +1232,384 @@ async function processQueryAndReplyOnTelegram(params: {
   token: string;
   chatId: number | string;
   question: string;
+  fromUser?: string;
   statusMessageId?: number;
   isComparisonCommand?: boolean;
+  preDetectedIntent?: AdvisorIntentResult;
+  imageBase64?: string;
+  mimeType?: string;
 }): Promise<void> {
-  const { token, chatId, question, statusMessageId, isComparisonCommand = false } = params;
+  const {
+    token,
+    chatId,
+    question,
+    fromUser,
+    statusMessageId,
+    isComparisonCommand = false,
+    preDetectedIntent,
+    imageBase64,
+    mimeType,
+  } = params;
   let activeMessageId = statusMessageId;
 
-  try {
-    if (!activeMessageId) {
-      sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+  const deliverReply = async (
+    html: string,
+    replyMarkup?: TelegramInlineKeyboardMarkup
+  ): Promise<number | undefined> => {
+    if (activeMessageId) {
+      const edited = await editServerTelegramMessage(
+        token,
+        chatId,
+        activeMessageId,
+        html,
+        replyMarkup ?? { inline_keyboard: [] }
+      );
+      if (edited) return activeMessageId;
     }
+    const sent = await sendServerTelegramMessage(token, chatId, html, replyMarkup);
+    return sent.messageId;
+  };
 
+  // Keep Telegram 'typing' indicator alive while advisor works (cleared in finally)
+  sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+  const typingInterval = setInterval(() => {
+    sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+  }, 4500);
+
+  try {
     const [{ expenses, recipes }, sales, rates] = await Promise.all([
       loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: false }),
       loadSalesFromFirestore(),
       fetchBcvRatesTodayServer(),
     ]);
 
+    const chatKey = String(chatId);
+    const detectedIntent =
+      preDetectedIntent ||
+      (await detectAdvisorIntentWithGemini({
+        message: question,
+        recipes,
+        addOns: cachedAddOns,
+        catalog: cachedCatalog,
+        recentHistory: getRecentChatHistory(chatKey),
+        followUpState: getChatFollowUpState(chatKey),
+      }));
+
+    if (detectedIntent.confianza === 'baja') {
+      const clarMsg = buildAdvisorClarificationMessage(detectedIntent);
+      await deliverReply(clarMsg);
+      pushChatHistory(String(chatId), question, clarMsg);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    if (detectedIntent.intencion === 'ayuda') {
+      const helpHtml = buildAdvisorInternalHelpHtml(chatId, fromUser || 'emprendedor');
+      await deliverReply(helpHtml);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    if (detectedIntent.intencion === 'otro') {
+      const otherMsg = buildAdvisorOtherMessage();
+      await deliverReply(otherMsg);
+      pushChatHistory(String(chatId), question, otherMsg);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B2 — Handler estrella: presupuesto_pedido (con cálculos cerrados en código + botón Guardar como cotización)
+    if (detectedIntent.intencion === 'presupuesto_pedido') {
+      if (!activeMessageId) {
+        const placeholder = await sendServerTelegramMessage(
+          token,
+          chatId,
+          '🧾 <i>Calculando presupuesto con tus precios reales de insumos, recetas y adicionales...</i>'
+        );
+        activeMessageId = placeholder.messageId;
+      }
+
+      const budget = computeOrderBudgetFromFirebase({
+        question,
+        intent: detectedIntent,
+        recipes,
+        expenses,
+        catalog: cachedCatalog,
+        addOns: cachedAddOns,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+      });
+
+      const answerHtml = await formatOrderBudgetWithGeminiOrFallback(budget, question);
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, {
+        lastIntent: 'presupuesto_pedido',
+        lastReceta: budget.recetaBaseNombre || detectedIntent.receta,
+        lastAdicionales: budget.adicionales.map((a) => a.nombre),
+      });
+
+      if (budget.modo !== 'receta_no_encontrada') {
+        const quoteId = `cot_${generateShortDraftId()}`;
+        const recommendedOpt =
+          budget.opcionesPrecioSugerido.find((o) => o.margenObjetivoPct === 50) ||
+          budget.opcionesPrecioSugerido[0];
+
+        const kb: TelegramInlineKeyboardMarkup = {
+          inline_keyboard: [
+            [
+              { text: '💾 Guardar como cotización', callback_data: `cs:${quoteId}` },
+              { text: '❌ Descartar', callback_data: `cx:${quoteId}` },
+            ],
+          ],
+        };
+
+        const deliveredMsgId = await deliverReply(answerHtml, kb);
+        const quoteDraft: TelegramExpenseDraft = {
+          id: quoteId,
+          draftKind: 'quotation',
+          chatId: String(chatId),
+          messageId: deliveredMsgId,
+          fromUser: fromUser || 'Emprendedor',
+          rawInputType: 'text',
+          rawText: question,
+          fecha: getCaracasTodayDate(),
+          tasaDolar: rates.usd,
+          tasaFuente: 'BCV Dólar',
+          proveedor: budget.recetaBaseNombre || 'Pedido personalizado',
+          metodoPago: 'por_definir',
+          items: [],
+          quotation: {
+            titulo: budget.titulo,
+            modo: budget.modo,
+            costoTotalUSD: budget.resumenTotales.costoTotalCalculadoUSD,
+            costoTotalBs: budget.resumenTotales.costoTotalCalculadoBs,
+            precioSugeridoUSD:
+              budget.resumenTotales.precioCatalogoConAdicionalesUSD ??
+              recommendedOpt?.precioTotalUSD ??
+              0,
+            precioSugeridoBs:
+              budget.resumenTotales.precioCatalogoConAdicionalesBs ??
+              recommendedOpt?.precioTotalBs ??
+              0,
+            margenSugeridoPct:
+              budget.resumenTotales.margenCatalogoPct ??
+              recommendedOpt?.margenRealPct ??
+              0,
+            adicionalesNombres: budget.adicionales.map((a) => a.nombre),
+            faltantes: budget.faltantes,
+            resumenHtml: answerHtml,
+          },
+          estado: 'pendiente',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await saveExpenseDraftToFirestore(quoteDraft);
+      } else {
+        await deliverReply(answerHtml);
+      }
+
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B3 — Handler 1: costo_receta
+    if (detectedIntent.intencion === 'costo_receta') {
+      if (!activeMessageId) {
+        const placeholder = await sendServerTelegramMessage(
+          token,
+          chatId,
+          '🎂 <i>Calculando el escandallo real de tu receta...</i>'
+        );
+        activeMessageId = placeholder.messageId;
+      }
+
+      const costRes = computeRecipeCostBreakdown({
+        question,
+        intent: detectedIntent,
+        recipes,
+        expenses,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+      });
+
+      const answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, {
+        lastIntent: 'costo_receta',
+        lastReceta: costRes.recetaNombre || detectedIntent.receta,
+      });
+      await deliverReply(answerHtml);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B3 — Handler 2: nueva_receta (guarda borrador en Firestore + desglose de costos)
+    if (detectedIntent.intencion === 'nueva_receta') {
+      if (!activeMessageId) {
+        const placeholder = await sendServerTelegramMessage(
+          token,
+          chatId,
+          '📝 <i>Armando el borrador de receta y buscando tus costos reales...</i>'
+        );
+        activeMessageId = placeholder.messageId;
+      }
+
+      const built = buildNewDraftRecipeFromTelegram({
+        question,
+        intent: detectedIntent,
+        recipes,
+        expenses,
+        addOns: cachedAddOns,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+        draftRecipeId: `rec-tg-${generateShortDraftId()}`,
+      });
+
+      if (!built.valido || !built.draftRecipe) {
+        const clarHtml =
+          built.preguntaAclaracion ||
+          '🤔 Dime el nombre de la receta y sus ingredientes para armarte el borrador.';
+        await deliverReply(clarHtml);
+        pushChatHistory(String(chatId), question, clarHtml);
+        state.lastProcessedAt = Date.now();
+        state.lastError = null;
+        return;
+      }
+
+      await saveDraftRecipeToFirestore(built.draftRecipe);
+      const answerHtml = await formatNewRecipeDraftWithGeminiOrFallback(built, question);
+      pushChatHistory(String(chatId), question, answerHtml);
+      await deliverReply(answerHtml, {
+        inline_keyboard: [
+          [{ text: '🗑️ Borrar borrador', callback_data: `rd:${built.draftRecipe.id}` }],
+        ],
+      });
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B4 — Handler 1: comparar_precios (usa purchaseAnalytics.ts; si trae precios inline en texto, deja pasar a tryDirectComparisonFallback)
+    if (detectedIntent.intencion === 'comparar_precios') {
+      const hasInlineOfferPrices =
+        /\$\s*\d+|\d+(?:[.,]\d+)?\s*(?:\$|usd|dolares?|dolar|bs|bolivares)\b/i.test(question);
+      if (!hasInlineOfferPrices) {
+        const comp = analyzeSupplierPriceComparison({
+          question,
+          intent: detectedIntent,
+          expenses,
+          usdRate: rates.usd,
+        });
+        const answerHtml = formatSupplierComparisonHtml(comp);
+        pushChatHistory(chatKey, question, answerHtml);
+        setChatFollowUpState(chatKey, {
+          lastIntent: 'comparar_precios',
+          lastProducto: comp.productoConsultado || detectedIntent.producto,
+        });
+        await deliverReply(answerHtml);
+        state.lastProcessedAt = Date.now();
+        state.lastError = null;
+        return;
+      }
+    }
+
+    // TAREA B4 — Handler 2: conviene_esta_compra (veredicto rápido <5s en súper por texto o foto)
+    if (detectedIntent.intencion === 'conviene_esta_compra') {
+      const evalRes = await evaluateSupermarketOffer({
+        question,
+        intent: detectedIntent,
+        expenses,
+        recipes,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+        imageBase64,
+        mimeType,
+      });
+      const answerHtml = formatSupermarketVerdictHtml(evalRes);
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, {
+        lastIntent: 'conviene_esta_compra',
+        lastProducto: evalRes.producto || detectedIntent.producto,
+      });
+      await deliverReply(answerHtml);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B5 — Handler 1: consultar_dato (ventas hoy/semana, deudores, gastos por categoría, top productos; máx 6 líneas)
+    if (detectedIntent.intencion === 'consultar_dato') {
+      const { debts, synced } = await loadDebtsFromFirestore();
+      const dataSummary = computeBusinessDataQuery({
+        question,
+        sales,
+        expenses,
+        debts,
+        debtsSynced: synced,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+      });
+      const answerHtml = formatBusinessDataQueryHtml(dataSummary);
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, { lastIntent: 'consultar_dato' });
+      await deliverReply(answerHtml);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B5 — Handler 2: analisis_negocio (ranking rentabilidad real, top 3 gastos, tendencia 5 insumos, alertas)
+    if (detectedIntent.intencion === 'analisis_negocio') {
+      if (!activeMessageId) {
+        const placeholder = await sendServerTelegramMessage(
+          token,
+          chatId,
+          '📊 <i>Analizando rentabilidad real, gastos del mes y tendencia de insumos...</i>'
+        );
+        activeMessageId = placeholder.messageId;
+      }
+      const analysis = computeBusinessAnalysis({
+        question,
+        recipes,
+        expenses,
+        sales,
+        usdRate: rates.usd,
+        eurRate: rates.eur,
+      });
+      const answerHtml = await formatBusinessAnalysisWithGeminiOrFallback(analysis, question);
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, { lastIntent: 'analisis_negocio' });
+      await deliverReply(answerHtml);
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    const { debts, synced: debtsSynced } = await loadDebtsFromFirestore();
     const queryPayload = {
       chatId: String(chatId),
       question,
       recipes,
       expenses,
       catalog: cachedCatalog,
+      addOns: cachedAddOns,
       sales,
+      debts,
+      debtsSynced,
       usdRate: rates.usd,
       eurRate: rates.eur,
+      detectedIntent,
     };
 
     // Fast-path direct DB answer without waking Gemini or creating a temporary placeholder
     const directDbAnswer = tryAnswerTelegramQueryDirectlyFromDb(queryPayload);
     if (directDbAnswer) {
-      if (activeMessageId) {
-        const edited = await editServerTelegramMessage(token, chatId, activeMessageId, directDbAnswer, {
-          inline_keyboard: [],
-        });
-        if (!edited) {
-          await sendServerTelegramMessage(token, chatId, directDbAnswer);
-        }
-      } else {
-        await sendServerTelegramMessage(token, chatId, directDbAnswer);
-      }
+      await deliverReply(directDbAnswer);
       state.lastProcessedAt = Date.now();
       state.lastError = null;
       return;
@@ -1017,38 +1620,40 @@ async function processQueryAndReplyOnTelegram(params: {
       const placeholder = await sendServerTelegramMessage(
         token,
         chatId,
-        isComparisonCommand
+        isComparisonCommand || detectedIntent.intencion === 'comparar_precios'
           ? '⚖️ <i>Comparando precios contra tu historial de gastos, proveedores y recetas...</i>'
           : '💬 <i>Consultando tus costos, recetas y tasa BCV...</i>'
       );
       activeMessageId = placeholder.messageId;
     }
 
-    const answerHtml = await answerTelegramQueryWithGemini(queryPayload);
-
-    if (activeMessageId) {
-      const edited = await editServerTelegramMessage(token, chatId, activeMessageId, answerHtml, {
-        inline_keyboard: [],
-      });
-      if (!edited) {
-        await sendServerTelegramMessage(token, chatId, answerHtml);
-      }
-    } else {
-      await sendServerTelegramMessage(token, chatId, answerHtml);
-    }
+    const answerHtml = await Promise.race<string>([
+      answerTelegramQueryWithGemini(queryPayload),
+      new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error('advisor-8s-timeout')), 8500)
+      ),
+    ]);
+    await deliverReply(answerHtml);
+    setChatFollowUpState(chatKey, {
+      lastIntent: detectedIntent.intencion,
+      lastReceta: detectedIntent.receta,
+      lastProducto: detectedIntent.producto,
+      lastAdicionales: detectedIntent.adicionales,
+    });
 
     state.lastProcessedAt = Date.now();
     state.lastError = null;
   } catch (err: any) {
     const rawMsg = String(err?.message || err || '');
     console.error('[ServerTelegram] Query advisor error:', rawMsg);
-    const friendlyReason = formatFriendlyGeminiError(err);
-    const errMsg = `⏳ No pude responder esa consulta en este momento por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
+    const errMsg = '⚡ Se me cruzó el cable, intenta de nuevo.';
     if (activeMessageId) {
       await editServerTelegramMessage(token, chatId, activeMessageId, errMsg, { inline_keyboard: [] });
     } else {
       await sendServerTelegramMessage(token, chatId, errMsg);
     }
+  } finally {
+    clearInterval(typingInterval);
   }
 }
 
@@ -1074,6 +1679,28 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
 
   if (!draftId) {
     await answerTelegramCallbackQuery(token, callbackId, 'Acción no reconocida.');
+    return;
+  }
+
+  // Handle draft recipe deletion from Telegram (B3)
+  if (action === 'rd') {
+    const deleted = await deleteDraftRecipeFromFirestore(draftId);
+    await answerTelegramCallbackQuery(
+      token,
+      callbackId,
+      deleted ? '🗑️ Borrador eliminado del Recetario' : 'Este borrador ya no existe'
+    );
+    if (chatId && messageId) {
+      const prevText = cb.message?.text
+        ? escapeTelegramHtml(cb.message.text)
+        : '📝 <b>Borrador de receta</b>';
+      const note = deleted
+        ? '\n\n🗑️ <i>Borrador eliminado del Recetario.</i>'
+        : '\n\n<i>Borrador ya eliminado previamente.</i>';
+      const finalHtml =
+        (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
+      await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
+    }
     return;
   }
 
@@ -1145,6 +1772,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         token,
         chatId: chatId || draft.chatId,
         question: draft.rawText || '',
+        fromUser: draft.fromUser || senderName,
         statusMessageId: messageId,
       });
       return;
@@ -1155,8 +1783,56 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
     await answerTelegramCallbackQuery(
       token,
       callbackId,
-      draft.estado === 'confirmado' ? 'Esta factura ya fue confirmada y guardada.' : 'Este borrador fue cancelado.'
+      draft.estado === 'confirmado'
+        ? draft.draftKind === 'quotation'
+          ? 'Esta cotización ya fue guardada.'
+          : 'Esta factura ya fue confirmada y guardada.'
+        : 'Este borrador fue cancelado.'
     );
+    return;
+  }
+
+  if (action === 'cs') {
+    const claimed = await claimExpenseDraftForConfirmation(draft.id);
+    if (!claimed) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Esta cotización ya fue guardada.');
+      return;
+    }
+    await answerTelegramCallbackQuery(token, callbackId, '💾 Cotización guardada en Firestore');
+    const baseHtml =
+      draft.quotation?.resumenHtml ||
+      (cb.message?.text
+        ? escapeTelegramHtml(cb.message.text)
+        : `🧾 <b>${escapeTelegramHtml(draft.quotation?.titulo || 'Cotización')}</b>`);
+    const savedFooter = `\n\n✅ <b>Cotización guardada</b> (<code>#${escapeTelegramHtml(draft.id)}</code>)`;
+    const finalHtml =
+      (baseHtml.length + savedFooter.length > 3950
+        ? baseHtml.slice(0, 3950 - savedFooter.length)
+        : baseHtml) + savedFooter;
+    if (chatId && messageId) {
+      await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
+    }
+    return;
+  }
+
+  if (action === 'cx') {
+    await saveExpenseDraftToFirestore({
+      ...draft,
+      estado: 'cancelado',
+      updatedAt: Date.now(),
+    });
+    await answerTelegramCallbackQuery(token, callbackId, 'Cotización descartada');
+    if (chatId && messageId) {
+      const baseHtml =
+        draft.quotation?.resumenHtml ||
+        (cb.message?.text ? escapeTelegramHtml(cb.message.text) : '🧾 <b>Presupuesto</b>');
+      const dropFooter = `\n\n🗑️ <i>Descartada (no se guardó como cotización).</i>`;
+      const finalHtml =
+        (baseHtml.length + dropFooter.length > 3950
+          ? baseHtml.slice(0, 3950 - dropFooter.length)
+          : baseHtml) + dropFooter;
+      await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
+    }
     return;
   }
 
@@ -1405,16 +2081,89 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       await sendServerTelegramMessage(
         token,
         chatId,
-        `👋 ¡Hola <b>${escapeTelegramHtml(fromUser)}</b>!\n\nSoy el asistente inteligente de <b>Canelia</b> 🎂.\n\nPuedes usarme para 4 cosas desde tu teléfono:\n\n💬 <b>1. Preguntar Costos, Precios y Márgenes:</b>\n• <i>"¿En cuánto puedo vender un pedazo de torta de piña si la pico en 8 o en 16?"</i>\n• <i>"Costo de la torta de piña"</i> o <i>"¿A cómo está el dólar BCV hoy?"</i>\n• <i>También puedes usar <code>/consulta ...</code> o <code>/precio ...</code></i>\n\n⚖️ <b>2. Comparar Precios vs. Tus Gastos y Recetas:</b>\n• <code>/comparar</code> <i>30 huevos $4,23 y nueces 100g $2,67 en Proveedor A</i>\n• O escribe natural: <i>"Compara ciruelas 200g $1,60 contra Proveedor B"</i>\n\n🧾 <b>3. Gastos y Facturas (Con vista previa y confirmación):</b>\n• <b>Foto de factura o ticket:</b> Envíame la foto y escribe el proveedor en el comentario/caption (ej. <i>"Distribuidora Ejemplo"</i>).\n• <b>Nota de voz o texto:</b> <i>"Gasté 5.915 Bs en 30 huevos en Proveedor A por pago móvil"</i>\n\n🎂 <b>4. Pedidos de Tortas y Postres:</b>\n• <i>"Entró un pedido de torta vainilla grande de Cliente 1 por 21.625 bolívares"</i>\n• <i>"Una torta de piña para Cliente 2 10.380 Bs"</i>\n\nTu Chat ID es: <code>${chatId}</code>`
+        buildAdvisorInternalHelpHtml(chatId, fromUser)
       );
       return null;
     }
 
-    // 2. Photo or image document -> Always route to Invoice/Receipt Expense Preview!
+    // Show immediate typing feedback on any incoming message
+    sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+
+    // 2. Photo or image document -> Evaluate supermarket buy-check only if caption asks; else route to Invoice/Receipt Expense Preview!
     const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
     const hasImageDoc = Boolean(msg.document?.file_id && String(msg.document?.mime_type || '').startsWith('image/'));
 
     if (hasPhoto || hasImageDoc) {
+      const captionText = String(msg.caption || '').trim();
+      const looksLikeBuyQuestion = Boolean(
+        captionText &&
+          /\?|¿|\b(la\s+compro|lo\s+compro|me\s+conviene|conviene|barat[oa]|car[oa]|compara|comparar|vale\s+la\s+pena|a\s+cuanto|en\s+el\s+super)\b/i.test(
+            captionText
+          )
+      );
+
+      if (looksLikeBuyQuestion) {
+        const fileId = hasPhoto
+          ? msg.photo[msg.photo.length - 1].file_id
+          : msg.document.file_id;
+        const { recipes } = await loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: false });
+        const photoIntent = await detectAdvisorIntentWithGemini({
+          message: captionText,
+          hasPhoto: true,
+          recipes,
+          addOns: cachedAddOns,
+          catalog: cachedCatalog,
+          recentHistory: getRecentChatHistory(String(chatId)),
+          followUpState: getChatFollowUpState(String(chatId)),
+        });
+
+        const shouldEvaluateAsBuyCheck =
+          photoIntent.intencion === 'conviene_esta_compra' ||
+          (photoIntent.confianza === 'baja' &&
+            /\b(la\s+compro|lo\s+compro|me\s+conviene|conviene|barat[oa]|car[oa]|a\s+cuanto)\b/i.test(
+              captionText
+            ));
+
+        if (shouldEvaluateAsBuyCheck) {
+          isReadOnlyQuery = true;
+          try {
+            const { base64, mimeType } = await downloadTelegramImageAsBase64(
+              token,
+              fileId,
+              msg.document?.mime_type || 'image/jpeg'
+            );
+            await processQueryAndReplyOnTelegram({
+              token,
+              chatId,
+              question: captionText,
+              fromUser,
+              preDetectedIntent: {
+                ...photoIntent,
+                intencion: 'conviene_esta_compra',
+                confianza: 'alta',
+              },
+              imageBase64: base64,
+              mimeType,
+            });
+          } catch (buyErr: any) {
+            console.warn('[ServerTelegram] Supermarket photo read failed:', buyErr?.message || buyErr);
+            await sendServerTelegramMessage(
+              token,
+              chatId,
+              '⏳ No pude leer la foto en este momento. Dime el producto, peso y precio en texto y te respondo al toque.'
+            );
+          }
+          return null;
+        }
+
+        if (photoIntent.confianza === 'baja') {
+          const clarMsg = buildAdvisorClarificationMessage(photoIntent);
+          await sendServerTelegramMessage(token, chatId, clarMsg);
+          pushChatHistory(String(chatId), captionText, clarMsg);
+          return null;
+        }
+      }
+
       const fileId = hasPhoto
         ? msg.photo[msg.photo.length - 1].file_id
         : msg.document.file_id;
@@ -1503,7 +2252,14 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
-    const intent = classifyTelegramMessageIntent(incomingText);
+    const activeAddOnNames = cachedAddOns
+      .filter((a) => a.activo && a.nombre.trim().length > 0)
+      .map((a) => a.nombre.trim());
+    const intent = classifyTelegramMessageIntent(
+      incomingText,
+      activeAddOnNames,
+      hasRecentChatContext(String(chatId))
+    );
     const isComparisonCommand = /^\/(?:comparar|compara|comparativa)\b/i.test(incomingText.trim())
       || /\b(?:comparar|compara|comparame|comparacion|comparativa)\b/i.test(incomingText);
 
@@ -1521,6 +2277,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
               ? `Compara ${cleanedText}`
               : cleanedText)
           : incomingText,
+        fromUser,
         isComparisonCommand,
       });
       return null;
@@ -1867,12 +2624,16 @@ export async function updateServerTelegramConfig(payload: {
   };
   explicitDisconnect?: boolean;
   catalog?: ProductCatalogItem[];
+  addOns?: AddOn[];
   costConfig?: CostDistributionConfig;
   defaultTasa?: number;
   sheetsConfig?: { webhookUrl?: string; autoSync?: boolean };
 }): Promise<ServerTelegramState> {
   if (payload.catalog && payload.catalog.length > 0) {
     cachedCatalog = payload.catalog;
+  }
+  if (Array.isArray(payload.addOns)) {
+    cachedAddOns = payload.addOns;
   }
   if (payload.costConfig) {
     cachedCostConfig = payload.costConfig;

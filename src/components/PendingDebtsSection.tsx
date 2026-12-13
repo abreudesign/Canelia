@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import { CustomerDebt, DebtCakeItem, DebtPayment, ProductCatalogItem, Sale } from '../types';
 import { formatBs, formatUSD, getCaracasTodayDate } from '../utils/calculations';
-import { loadDebtsFromStorage, saveDebtsToStorage, markDebtAsDeleted } from '../utils/storage';
+import { loadDebtsFromStorage, saveDebtsToStorage, markDebtAsDeleted, getDeletedDebtIds } from '../utils/storage';
+import { saveDebtsToCloud, subscribeToCloudDebts } from '../utils/cloudSync';
 import { motion } from 'motion/react';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 
@@ -88,6 +89,59 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
   useEffect(() => {
     saveDebtsToStorage(debts);
   }, [debts]);
+
+  // Sync debts bidirectionally with Firestore settings/customerDebts so Telegram matches web exactly
+  const persistDebtsToCloud = (nextList: CustomerDebt[]) => {
+    saveDebtsToCloud(nextList).catch((err) => {
+      console.warn('[DebtsSync] Could not sync debts to cloud:', err);
+    });
+  };
+
+  useEffect(() => {
+    let cloudHasDoc = false;
+    const unsubscribe = subscribeToCloudDebts((cloudDebts) => {
+      cloudHasDoc = true;
+      const deletedIds = getDeletedDebtIds();
+      setDebts((prevLocal) => {
+        const mergedMap = new Map<string, CustomerDebt>();
+        for (const item of cloudDebts) {
+          if (item && item.id && !deletedIds.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+        let localHadNewerOrExtra = false;
+        for (const localItem of prevLocal) {
+          if (!localItem || !localItem.id || deletedIds.has(localItem.id)) continue;
+          const existing = mergedMap.get(localItem.id);
+          if (!existing || (localItem.updatedAt || 0) > (existing.updatedAt || 0)) {
+            mergedMap.set(localItem.id, localItem);
+            localHadNewerOrExtra = true;
+          }
+        }
+        const merged = Array.from(mergedMap.values()).sort(
+          (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+        );
+        if (localHadNewerOrExtra) {
+          saveDebtsToCloud(merged).catch(() => {});
+        }
+        return merged;
+      });
+    });
+
+    const initialPushTimer = setTimeout(() => {
+      if (!cloudHasDoc) {
+        const localNow = loadDebtsFromStorage().filter((d) => d && d.id && !getDeletedDebtIds().has(d.id));
+        if (localNow.length > 0) {
+          saveDebtsToCloud(localNow).catch(() => {});
+        }
+      }
+    }, 1500);
+
+    return () => {
+      clearTimeout(initialPushTimer);
+      unsubscribe();
+    };
+  }, []);
 
   // Keep form exchange rate in sync with live Euro rate if not manually editing
   useEffect(() => {
@@ -274,11 +328,13 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       updatedAt: Date.now(),
     };
 
-    if (editingDebt) {
-      setDebts((prev) => prev.map((d) => (d.id === editingDebt.id ? newRecord : d)));
-    } else {
-      setDebts((prev) => [newRecord, ...prev]);
-    }
+    setDebts((prev) => {
+      const next = editingDebt
+        ? prev.map((d) => (d.id === editingDebt.id ? newRecord : d))
+        : [newRecord, ...prev];
+      persistDebtsToCloud(next);
+      return next;
+    });
 
     setIsFormOpen(false);
   };
@@ -331,13 +387,21 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       updatedAt: Date.now(),
     };
 
-    setDebts((prev) => prev.map((d) => (d.id === debtToPay.id ? updatedDebt : d)));
+    setDebts((prev) => {
+      const next = prev.map((d) => (d.id === debtToPay.id ? updatedDebt : d));
+      persistDebtsToCloud(next);
+      return next;
+    });
     setDebtToPay(null);
   };
 
   const handleDeleteDebt = (id: string) => {
     markDebtAsDeleted(id);
-    setDebts((prev) => prev.filter((d) => d.id !== id));
+    setDebts((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      persistDebtsToCloud(next);
+      return next;
+    });
     setDebtToDelete(null);
   };
 
@@ -369,7 +433,11 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       updatedAt: Date.now(),
     };
 
-    setDebts((prev) => prev.map((d) => (d.id === debt.id ? updated : d)));
+    setDebts((prev) => {
+      const next = prev.map((d) => (d.id === debt.id ? updated : d));
+      persistDebtsToCloud(next);
+      return next;
+    });
   };
 
   return (
