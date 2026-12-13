@@ -8,7 +8,7 @@ import {
   getDocs
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
+import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier, SupplierObservedPrice } from '../types';
 
 const SALES_COLLECTION = 'sales';
 const PRODUCTS_COLLECTION = 'products';
@@ -774,4 +774,54 @@ export function subscribeToCloudDebts(
   }
 }
 
+export async function saveObservedPricesToCloud(items: SupplierObservedPrice[]): Promise<void> {
+  if (_cloudQuotaExhausted) return;
+  try {
+    const ref = doc(db, SETTINGS_COLLECTION, 'supplierPriceWatch');
+    const cleanPayload = sanitizeForFirestore({
+      items: (items || []).map((it) => ({ ...it, esCompraReal: false as const })),
+      updatedAt: Date.now(),
+    });
+    await setDoc(ref, cleanPayload);
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      setCloudQuotaExhausted(true);
+      return;
+    }
+    throw err;
+  }
+}
+
+export function subscribeToCloudObservedPrices(
+  onUpdate: (items: SupplierObservedPrice[]) => void
+) {
+  try {
+    const ref = doc(db, SETTINGS_COLLECTION, 'supplierPriceWatch');
+    return onSnapshot(
+      ref,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { items?: SupplierObservedPrice[] };
+          if (Array.isArray(data?.items)) {
+            onUpdate(
+              data.items.map((it) => ({
+                ...it,
+                esCompraReal: false as const,
+              }))
+            );
+          }
+        }
+      },
+      (error) => {
+        console.error('Error subscribing to cloud observed prices:', error);
+        if (isQuotaExhaustedError(error)) {
+          setCloudQuotaExhausted(true);
+        }
+      }
+    );
+  } catch (err) {
+    console.error('Error subscribing to cloud observed prices:', err);
+    return () => {};
+  }
+}
 

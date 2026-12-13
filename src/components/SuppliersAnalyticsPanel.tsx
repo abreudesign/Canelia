@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookmarkPlus,
   Building2,
   ChevronDown,
   ChevronUp,
@@ -14,14 +15,15 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { CurrencyMode, ExpenseItem, Supplier } from '../types';
+import { CurrencyMode, ExpenseItem, Supplier, SupplierObservedPrice } from '../types';
 import { formatBs, formatUSD } from '../utils/calculations';
 import {
   CheaperAlternative,
+  CombinedSupplierPriceEntry,
   NormalizedUnit,
-  ProductSupplierComparison,
   SupplierSummary,
-  compararPorProducto,
+  agruparObservadosPorProveedor,
+  combinarPreciosRealesYObservados,
   normalizarProducto,
   precioUnitario,
   resumenPorProveedor,
@@ -32,6 +34,7 @@ interface SuppliersAnalyticsPanelProps {
   suppliers: Supplier[];
   expenses: ExpenseItem[];
   periodExpenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
   monthLabel: string;
   currencyMode: CurrencyMode;
   onEdit: (supplier: Supplier) => void;
@@ -40,6 +43,9 @@ interface SuppliersAnalyticsPanelProps {
   onAddNewSupplier: () => void;
   onNewExpenseForSupplier: (supplier: { id?: string; nombre: string }) => void;
   onNewExpense: () => void;
+  onAddObservedPrice?: (prefillSupplier?: string) => void;
+  onEditObservedPrice?: (item: SupplierObservedPrice) => void;
+  onDeleteObservedPrice?: (id: string) => void;
 }
 
 type AnalyticsInnerTab = 'por_producto' | 'por_proveedor';
@@ -99,8 +105,8 @@ interface ProductAnalyticsRow {
   productKey: string;
   productoDisplay: string;
   unidad: NormalizedUnit;
-  best: ProductSupplierComparison;
-  others: ProductSupplierComparison[];
+  best: CombinedSupplierPriceEntry;
+  others: CombinedSupplierPriceEntry[];
   savingsBs: number;
   savingsUSD: number;
   savingsPct: number;
@@ -120,12 +126,14 @@ interface MergedSupplierCard {
   productosHistoricos: number;
   ultimaFecha?: string;
   alternativasMasBaratas: CheaperAlternative[];
+  observedItems: SupplierObservedPrice[];
 }
 
 export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = ({
   suppliers,
   expenses,
   periodExpenses,
+  observedPrices = [],
   monthLabel,
   currencyMode,
   onEdit,
@@ -134,13 +142,17 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
   onAddNewSupplier,
   onNewExpenseForSupplier,
   onNewExpense,
+  onAddObservedPrice,
+  onEditObservedPrice,
+  onDeleteObservedPrice,
 }) => {
   const [innerTab, setInnerTab] = useState<AnalyticsInnerTab>('por_producto');
   const [productSearch, setProductSearch] = useState('');
   const [expandedSupplierKey, setExpandedSupplierKey] = useState<string | null>(null);
+  const [expandedObservedSupplierKey, setExpandedObservedSupplierKey] = useState<string | null>(null);
 
   const productRows = useMemo<ProductAnalyticsRow[]>(() => {
-    const compMap = compararPorProducto(expenses);
+    const compMap = combinarPreciosRealesYObservados(expenses, observedPrices);
     const rows: ProductAnalyticsRow[] = [];
 
     for (const [productKey, list] of compMap.entries()) {
@@ -149,12 +161,12 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
       const others = list.slice(1);
       const worst = list[list.length - 1];
 
-      const savingsBs = others.length > 0 ? Math.max(0, worst.precioUnit - best.precioUnit) : 0;
+      const savingsBs = others.length > 0 ? Math.max(0, worst.precioUnitBs - best.precioUnitBs) : 0;
       const savingsUSD =
         others.length > 0 ? Math.max(0, worst.precioUnitUSD - best.precioUnitUSD) : 0;
       const savingsPct =
-        others.length > 0 && worst.precioUnit > 0
-          ? (savingsBs / worst.precioUnit) * 100
+        others.length > 0 && worst.precioUnitBs > 0
+          ? (savingsBs / worst.precioUnitBs) * 100
           : 0;
 
       const latestDate = list.reduce(
@@ -197,7 +209,7 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
     });
 
     return rows;
-  }, [expenses]);
+  }, [expenses, observedPrices]);
 
   const unparseableCount = useMemo(() => {
     let count = 0;
@@ -223,6 +235,7 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
   const supplierCards = useMemo<MergedSupplierCard[]>(() => {
     const overallList = resumenPorProveedor(expenses);
     const periodList = resumenPorProveedor(periodExpenses);
+    const observedBySupplier = agruparObservadosPorProveedor(observedPrices);
 
     const overallByKey = new Map<string, SupplierSummary>();
     for (const s of overallList) overallByKey.set(s.proveedorKey, s);
@@ -240,6 +253,7 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
       ...overallByKey.keys(),
       ...periodByKey.keys(),
       ...recordByKey.keys(),
+      ...observedBySupplier.keys(),
     ]);
 
     const merged: MergedSupplierCard[] = [];
@@ -247,7 +261,13 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
       const overall = overallByKey.get(key);
       const period = periodByKey.get(key);
       const record = recordByKey.get(key);
-      const displayName = record?.nombre || overall?.proveedor || period?.proveedor || key;
+      const obsList = observedBySupplier.get(key) || [];
+      const displayName =
+        record?.nombre ||
+        overall?.proveedor ||
+        period?.proveedor ||
+        obsList[0]?.proveedor ||
+        key;
 
       merged.push({
         proveedorKey: key,
@@ -260,6 +280,7 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
         productosHistoricos: overall?.nProductos ?? 0,
         ultimaFecha: period?.ultimaFecha || overall?.ultimaFecha,
         alternativasMasBaratas: overall?.alternativasMasBaratas ?? [],
+        observedItems: obsList,
       });
     }
 
@@ -270,13 +291,18 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
       if (b.alternativasMasBaratas.length !== a.alternativasMasBaratas.length) {
         return b.alternativasMasBaratas.length - a.alternativasMasBaratas.length;
       }
-      return b.productosHistoricos - a.productosHistoricos;
+      if (b.productosHistoricos !== a.productosHistoricos) {
+        return b.productosHistoricos - a.productosHistoricos;
+      }
+      return b.observedItems.length - a.observedItems.length;
     });
 
     return merged;
-  }, [expenses, periodExpenses, suppliers]);
+  }, [expenses, periodExpenses, suppliers, observedPrices]);
 
-  const hasAnyExpenseData = expenses.length > 0 && (productRows.length > 0 || supplierCards.some((s) => s.productosHistoricos > 0));
+  const hasAnyExpenseData =
+    (expenses.length > 0 && (productRows.length > 0 || supplierCards.some((s) => s.productosHistoricos > 0))) ||
+    observedPrices.length > 0;
 
   if (!hasAnyExpenseData && suppliers.length === 0) {
     return (
@@ -299,6 +325,16 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
             <Plus className="w-3.5 h-3.5" />
             Registrar Primera Compra
           </button>
+          {onAddObservedPrice && (
+            <button
+              type="button"
+              onClick={() => onAddObservedPrice()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 border border-sky-200 dark:border-sky-800/50 rounded-xl transition-colors cursor-pointer"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              Anotar Precio (sin comprar)
+            </button>
+          )}
           <button
             type="button"
             onClick={onAddNewSupplier}
@@ -368,6 +404,17 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onAddObservedPrice && (
+            <button
+              type="button"
+              onClick={() => onAddObservedPrice()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Anotar precio visto en un proveedor sin registrarlo como gasto ni costo"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>Anotar Precio (sin comprar)</span>
+            </button>
+          )}
           {suppliers.length > 0 && (
             <button
               type="button"
@@ -440,7 +487,7 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
                 <tbody className="divide-y divide-slate-100 dark:divide-[#292f42] text-xs">
                   {filteredProductRows.map((row) => {
                     const bestFormatted = formatUnitValue(
-                      row.best.precioUnit,
+                      row.best.precioUnitBs,
                       row.best.precioUnitUSD,
                       row.unidad,
                       currencyMode
@@ -466,38 +513,92 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
                           </div>
                         </td>
 
-                        {/* Mejor precio destacado en verde con nombre del proveedor */}
+                        {/* Mejor precio destacado en verde (o sky si es solo anotación) */}
                         <td className="py-3 px-4 align-top">
-                          <div className="inline-flex flex-col gap-0.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60">
-                            <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                              {row.best.proveedor}
-                            </span>
-                            <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                          <div className={`inline-flex flex-col gap-0.5 px-2.5 py-1.5 rounded-lg border ${
+                            row.best.fuenteTipo === 'observado'
+                              ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60'
+                              : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/60'
+                          }`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-[11px] font-bold ${
+                                row.best.fuenteTipo === 'observado'
+                                  ? 'text-sky-800 dark:text-sky-300'
+                                  : 'text-emerald-800 dark:text-emerald-300'
+                              }`}>
+                                {row.best.proveedor}
+                              </span>
+                              {row.best.fuenteTipo === 'observado' && row.best.observedRecord && (onEditObservedPrice || onDeleteObservedPrice) && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {onEditObservedPrice && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditObservedPrice(row.best.observedRecord!)}
+                                      title="Editar precio anotado"
+                                      aria-label="Editar precio anotado"
+                                      className="text-slate-400 hover:text-sky-400 transition-colors cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                  {onDeleteObservedPrice && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteObservedPrice(row.best.observedRecord!.id)}
+                                      title="Eliminar precio anotado"
+                                      aria-label="Eliminar precio anotado"
+                                      className="text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <span className={`text-xs font-extrabold font-mono tabular-nums ${
+                              row.best.fuenteTipo === 'observado'
+                                ? 'text-sky-700 dark:text-sky-300'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}>
                               {bestFormatted.primary}
                             </span>
                             {bestFormatted.secondary && (
-                              <span className="text-[10px] text-emerald-700/80 dark:text-emerald-300/75 font-mono tabular-nums">
+                              <span className={`text-[10px] font-mono tabular-nums ${
+                                row.best.fuenteTipo === 'observado'
+                                  ? 'text-sky-700/80 dark:text-sky-300/75'
+                                  : 'text-emerald-700/80 dark:text-emerald-300/75'
+                              }`}>
                                 {bestFormatted.secondary}
+                              </span>
+                            )}
+                            {row.best.fuenteTipo === 'observado' && (
+                              <span className="text-[10px] text-sky-700/90 dark:text-sky-300/80">
+                                Anotado · sin compra ({row.best.presentacionLabel})
                               </span>
                             )}
                           </div>
                         </td>
 
-                        {/* Otros proveedores (chips "MARAPLUS $X · FAMILIA $Y") */}
+                        {/* Otros proveedores */}
                         <td className="py-3 px-4 align-top">
                           {row.others.length === 0 ? (
                             <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                              Sin otras cotizaciones ({totalPurchasesForBest}{' '}
-                              {totalPurchasesForBest === 1 ? 'compra' : 'compras'})
+                              {row.best.fuenteTipo === 'observado'
+                                ? 'Solo referencia anotada (sin compra)'
+                                : `Sin otras cotizaciones (${totalPurchasesForBest} ${
+                                    totalPurchasesForBest === 1 ? 'compra' : 'compras'
+                                  })`}
                             </span>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">
                               {row.others.map((other, idx) => (
-                                <React.Fragment key={other.proveedorKey}>
+                                <React.Fragment key={other.id}>
                                   <span
-                                    title={`Última compra: ${other.ultimaFecha} · ${formatBs(
-                                      other.precioUnit
-                                    )}/${unit}`}
+                                    title={`${
+                                      other.fuenteTipo === 'observado'
+                                        ? `Anotado sin compra (${other.presentacionLabel})`
+                                        : 'Última compra'
+                                    }: ${other.ultimaFecha} · ${formatBs(other.precioUnitBs)}/${unit}`}
                                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 dark:bg-[#1c202c] border border-slate-200 dark:border-[#2d3448] text-[11px] text-slate-700 dark:text-slate-200 font-medium tabular-nums"
                                   >
                                     <span className="font-semibold text-slate-800 dark:text-slate-100">
@@ -505,12 +606,39 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
                                     </span>
                                     <span className="font-mono text-amber-700 dark:text-amber-300">
                                       {formatCompactUnitChipPrice(
-                                        other.precioUnit,
+                                        other.precioUnitBs,
                                         other.precioUnitUSD,
                                         row.unidad,
                                         currencyMode
                                       )}
                                     </span>
+                                    {other.fuenteTipo === 'observado' && (
+                                      <span className="text-[10px] text-sky-600 dark:text-sky-300">
+                                        · anotado
+                                      </span>
+                                    )}
+                                    {other.fuenteTipo === 'observado' && other.observedRecord && onEditObservedPrice && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onEditObservedPrice(other.observedRecord!)}
+                                        title="Editar precio anotado"
+                                        aria-label="Editar precio anotado"
+                                        className="ml-0.5 text-slate-400 hover:text-sky-400 transition-colors cursor-pointer"
+                                      >
+                                        <Edit3 className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                    {other.fuenteTipo === 'observado' && other.observedRecord && onDeleteObservedPrice && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onDeleteObservedPrice(other.observedRecord!.id)}
+                                        title="Eliminar precio anotado"
+                                        aria-label="Eliminar precio anotado"
+                                        className="ml-0.5 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    )}
                                   </span>
                                   {idx < row.others.length - 1 && (
                                     <span className="text-slate-400 dark:text-slate-600 text-[11px]" aria-hidden="true">
@@ -621,6 +749,8 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
             {supplierCards.map((card) => {
               const cheaperCount = card.alternativasMasBaratas.length;
               const isExpanded = expandedSupplierKey === card.proveedorKey;
+              const isObsExpanded = expandedObservedSupplierKey === card.proveedorKey;
+              const observedCount = card.observedItems.length;
 
               return (
                 <div
@@ -645,7 +775,11 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
                             </span>
                           )}
                           {!card.supplierRecord && (
-                            <span>Detectado en compras registradas</span>
+                            <span>
+                              {card.productosHistoricos > 0
+                                ? 'Detectado en compras registradas'
+                                : 'Solo precios anotados (sin compras)'}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -793,27 +927,148 @@ export const SuppliersAnalyticsPanel: React.FC<SuppliersAnalyticsPanelProps> = (
                         Mejor precio registrado en sus insumos comparables
                       </div>
                     ) : null}
+
+                    {/* Precios anotados sin compra para este proveedor */}
+                    {observedCount > 0 && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-[#292f42]">
+                        <button
+                          type="button"
+                          aria-expanded={isObsExpanded}
+                          onClick={() =>
+                            setExpandedObservedSupplierKey(
+                              isObsExpanded ? null : card.proveedorKey
+                            )
+                          }
+                          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/35 dark:hover:bg-sky-950/55 border border-sky-200 dark:border-sky-800/50 text-left transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 text-xs font-semibold text-sky-800 dark:text-sky-300">
+                            <BookmarkPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {observedCount === 1
+                                ? '1 precio anotado (sin compra)'
+                                : `${observedCount} precios anotados (sin compra)`}
+                            </span>
+                          </span>
+                          {isObsExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-sky-700 dark:text-sky-300 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-sky-700 dark:text-sky-300 shrink-0" />
+                          )}
+                        </button>
+
+                        {isObsExpanded && (
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-[#292f42] space-y-2">
+                            {card.observedItems.map((obs) => {
+                              const pres = obs.pesoOContenido
+                                ? obs.cantidad > 1 || (obs.unidad && obs.unidad !== 'unidad')
+                                  ? `${obs.cantidad} ${obs.unidad} · ${obs.pesoOContenido}`
+                                  : obs.pesoOContenido
+                                : `${obs.cantidad} ${obs.unidad}`;
+                              const unitLbl = obs.unitLabel ? unitShortLabel(obs.unitLabel) : null;
+                              const mainPrice =
+                                currencyMode === 'USD'
+                                  ? formatUSD(obs.precioUSD)
+                                  : currencyMode === 'Bs'
+                                  ? formatBs(obs.precioBs)
+                                  : `${formatUSD(obs.precioUSD)} · ${formatBs(obs.precioBs)}`;
+                              const unitRef =
+                                unitLbl && obs.unitPriceUSD && obs.unitPriceBs
+                                  ? currencyMode === 'Bs'
+                                    ? `${formatBs(obs.unitPriceBs)}/${unitLbl}`
+                                    : `${formatUSD(obs.unitPriceUSD)}/${unitLbl}`
+                                  : null;
+
+                              return (
+                                <div
+                                  key={obs.id}
+                                  className="text-xs flex items-start justify-between gap-2 pb-2 border-b last:border-b-0 last:pb-0 border-slate-100 dark:border-[#242a3b]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                      {obs.nombre}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                                      {pres} · {obs.fecha}
+                                      {obs.notas ? ` · ${obs.notas}` : ''}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-start gap-2 shrink-0">
+                                    <div className="text-right font-mono tabular-nums">
+                                      <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300 block">
+                                        {mainPrice}
+                                      </span>
+                                      {unitRef && (
+                                        <span className="text-[10px] text-slate-400 block">
+                                          {unitRef}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      {onEditObservedPrice && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onEditObservedPrice(obs)}
+                                          title="Editar precio anotado"
+                                          aria-label="Editar precio anotado"
+                                          className="p-1 text-slate-400 hover:text-sky-400 rounded transition-colors cursor-pointer"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      {onDeleteObservedPrice && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onDeleteObservedPrice(obs.id)}
+                                          title="Eliminar precio anotado"
+                                          aria-label="Eliminar precio anotado"
+                                          className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Footer: Última compra + acción Registrar Compra */}
+                  {/* Footer: Última compra + acciones Anotar / Compra */}
                   <div className="pt-3 border-t border-slate-100 dark:border-[#292f42] flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
                       {card.ultimaFecha ? `Última: ${card.ultimaFecha}` : 'Sin compras'}
                     </span>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNewExpenseForSupplier({
-                          id: card.supplierRecord?.id,
-                          nombre: card.nombre,
-                        })
-                      }
-                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:text-amber-800 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 px-3 py-1.5 rounded-lg transition-colors border border-amber-200/60 dark:border-amber-800/40 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Registrar Compra</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onAddObservedPrice && (
+                        <button
+                          type="button"
+                          onClick={() => onAddObservedPrice(card.nombre)}
+                          className="flex items-center gap-1 text-xs font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 px-2.5 py-1.5 rounded-lg transition-colors border border-sky-200/70 dark:border-sky-800/50 whitespace-nowrap cursor-pointer"
+                          title="Anotar precio sin gastar"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                          <span>Anotar</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNewExpenseForSupplier({
+                            id: card.supplierRecord?.id,
+                            nombre: card.nombre,
+                          })
+                        }
+                        className="flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:text-amber-800 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 px-2.5 py-1.5 rounded-lg transition-colors border border-amber-200/60 dark:border-amber-800/40 whitespace-nowrap cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Compra</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

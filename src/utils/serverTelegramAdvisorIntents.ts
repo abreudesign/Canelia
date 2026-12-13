@@ -8,6 +8,7 @@ export type AdvisorIntentType =
   | 'nueva_receta'
   | 'comparar_precios'
   | 'conviene_esta_compra'
+  | 'anotar_precio_proveedor'
   | 'consultar_dato'
   | 'analisis_negocio'
   | 'ayuda'
@@ -32,6 +33,7 @@ export interface AdvisorIntentResult {
   precioOferta?: number;
   monedaOferta?: 'USD' | 'Bs';
   proveedorOferta?: string;
+  notas?: string;
   confianza: IntentConfidence;
   preguntaAclaracion?: string;
 }
@@ -42,6 +44,7 @@ const VALID_INTENTS: AdvisorIntentType[] = [
   'nueva_receta',
   'comparar_precios',
   'conviene_esta_compra',
+  'anotar_precio_proveedor',
   'consultar_dato',
   'analisis_negocio',
   'ayuda',
@@ -140,6 +143,7 @@ function normalizeIntentPayload(raw: any): AdvisorIntentResult | null {
       typeof raw.proveedorOferta === 'string' && raw.proveedorOferta.trim()
         ? raw.proveedorOferta.trim()
         : undefined,
+    notas: typeof raw.notas === 'string' && raw.notas.trim() ? raw.notas.trim() : undefined,
     confianza,
     preguntaAclaracion:
       typeof raw.preguntaAclaracion === 'string' && raw.preguntaAclaracion.trim()
@@ -170,11 +174,23 @@ function deterministicFallbackIntent(message: string): AdvisorIntentResult {
     return { intencion: 'nueva_receta', confianza: 'media' };
   }
 
+  if (
+    /^\/(?:anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)\b/.test(norm) ||
+    /\b(sin comprar|no l[oa] compre|no estoy comprando|no es compra|no es gasto|solo precio|solo referencia)\b/.test(norm) ||
+    (/\b(anota|anotar|anotame|apunta|apuntame|guarda|guardar|guardame|sube|subir|subeme)\b/.test(norm) &&
+      (/\bprecio\b/.test(norm) || /\ben\s+[a-z0-9]{2,}/.test(norm)) &&
+      !/\b(gasto|compra|factura|venta|pedido|receta)\b/.test(
+        norm.replace(/\b(?:sin comprar|no l[oa] compre|no es compra|no es gasto)\b/g, ' ')
+      ))
+  ) {
+    return { intencion: 'anotar_precio_proveedor', confianza: 'media' };
+  }
+
   if (/\b(estoy en el super|la compro|lo compro|conviene comprar|esta caro|esta barato|vale la pena comprar)\b/.test(norm)) {
     return { intencion: 'conviene_esta_compra', confianza: 'media' };
   }
 
-  if (/\b(compara|comparar|comparame|comparacion|comparativa|donde.*barato|donde.*conviene|mejor precio|quien.*barato)\b/.test(norm)) {
+  if (/\b(compara|comparar|comparame|comparacion|comparativa|donde.*barato|donde.*conviene|mejor precio|quien.*barato|precios?\s+(?:tengo|anotados?|guardados?|en))\b/.test(norm)) {
     return { intencion: 'comparar_precios', confianza: 'media' };
   }
 
@@ -269,12 +285,13 @@ INTENCIONES PERMITIDAS:
 1. "presupuesto_pedido": Pide calcular el presupuesto/costo de un pedido personalizado por ingredientes ("lleva X, Y, Z...") o escalar una receta existente ("presupuesto de torta de 1 kilo con nevado", "¿cuánto cobrar por...?").
 2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una receta ya existente ("¿Cuánto me cuesta hacer la torta de vainilla?").
 3. "nueva_receta": Pide guardar/crear/registrar una nueva receta dictando sus ingredientes.
-4. "comparar_precios": Pregunta dónde conviene comprar un insumo o compara precios entre proveedores ("¿Dónde me conviene comprar la harina?", "compara azúcar en Saturno vs Familia").
+4. "comparar_precios": Pregunta dónde conviene comprar un insumo, compara precios entre proveedores O pregunta qué precios hay guardados en un proveedor ("¿Dónde me conviene comprar la harina?", "compara azúcar en Saturno vs Familia", "¿Qué precios tengo anotados en Saturno?").
 5. "conviene_esta_compra": Está en la tienda/supermercado evaluando si comprar un producto a un precio dado (texto o foto+caption: "Estoy en el super, el azúcar está a 3.50, ¿la compro?").
-6. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
-7. "analisis_negocio": Pide análisis profundo o ranking: cuál torta deja más ganancia, tendencias de insumos, dónde se va la plata, márgenes bajando.
-8. "ayuda": Pide saber qué hace el bot o comandos (/ayuda).
-9. "otro": Saludo simple, tema ajeno al negocio o mensaje que no encaja arriba.
+6. "anotar_precio_proveedor": Pide ANOTAR, GUARDAR o SUBIR un precio visto en un proveedor/comercio SIN comprarlo y SIN sumarlo a gastos/costos ("Anota precio: lata de maíz 300g en Saturno a 280 Bs", "Guarda sin comprar la mantequilla 500g en Maraplus a $4.50", "/anotarprecio ..."). NUNCA es un gasto real.
+7. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
+8. "analisis_negocio": Pide análisis profundo o ranking: cuál torta deja más ganancia, tendencias de insumos, dónde se va la plata, márgenes bajando.
+9. "ayuda": Pide saber qué hace el bot o comandos (/ayuda).
+10. "otro": Saludo simple, tema ajeno al negocio o mensaje que no encaja arriba.
 
 DATOS REALES DE REFERENCIA EN FIREBASE (úsalos para reconocer nombres exactos si coinciden):
 - Recetas registradas: [${recipeNames || 'ninguna'}]
@@ -290,8 +307,14 @@ EJEMPLOS FEW-SHOT REALES:
   -> {"intencion":"nueva_receta","receta":"torta de zanahoria","ingredientes":[{"nombre":"harina","cantidad":300,"unidad":"g"},{"nombre":"azúcar","cantidad":250,"unidad":"g"},{"nombre":"huevos","cantidad":4,"unidad":"unidad"}],"confianza":"alta"}
 - "¿Dónde me conviene comprar la harina?"
   -> {"intencion":"comparar_precios","producto":"harina","confianza":"alta"}
+- "¿Qué precios tengo anotados en Saturno?"
+  -> {"intencion":"comparar_precios","proveedorOferta":"Saturno","confianza":"alta"}
 - "Estoy en el super, el azúcar está a 3.50, ¿la compro?"
   -> {"intencion":"conviene_esta_compra","producto":"azúcar","cantidad":1,"unidad":"kg","precioOferta":3.5,"monedaOferta":"USD","confianza":"alta"}
+- "Anota precio sin comprar: lata de maíz 300g en Saturno a 280 Bs"
+  -> {"intencion":"anotar_precio_proveedor","producto":"lata de maíz 300g","cantidad":1,"unidad":"lata","precioOferta":280,"monedaOferta":"Bs","proveedorOferta":"Saturno","confianza":"alta"}
+- "Guarda que en Maraplus el saco de harina 10kg está en $14.50, no lo compré"
+  -> {"intencion":"anotar_precio_proveedor","producto":"harina 10kg","cantidad":10,"unidad":"kg","precioOferta":14.5,"monedaOferta":"USD","proveedorOferta":"Maraplus","confianza":"alta"}
 - "¿Cuánto vendí hoy? ¿Quiénes me deben?"
   -> {"intencion":"consultar_dato","confianza":"alta"}
 - "¿Cuál de mis tortas deja más ganancia?"
@@ -309,7 +332,7 @@ REGLAS CRÍTICAS DE CONFIANZA:
       intencion: {
         type: Type.STRING,
         description:
-          'presupuesto_pedido | costo_receta | nueva_receta | comparar_precios | conviene_esta_compra | consultar_dato | analisis_negocio | ayuda | otro',
+          'presupuesto_pedido | costo_receta | nueva_receta | comparar_precios | conviene_esta_compra | anotar_precio_proveedor | consultar_dato | analisis_negocio | ayuda | otro',
       },
       receta: { type: Type.STRING, description: 'Nombre de la receta si aplica.' },
       ingredientes: {
@@ -336,6 +359,7 @@ REGLAS CRÍTICAS DE CONFIANZA:
       precioOferta: { type: Type.NUMBER, description: 'Precio visto en tienda si aplica.' },
       monedaOferta: { type: Type.STRING, description: 'USD o Bs si aplica.' },
       proveedorOferta: { type: Type.STRING, description: 'Comercio/supermercado mencionado si aplica.' },
+      notas: { type: Type.STRING, description: 'Detalle corto adicional o marca si se menciona.' },
       confianza: { type: Type.STRING, description: 'alta | media | baja' },
       preguntaAclaracion: {
         type: Type.STRING,
@@ -411,7 +435,7 @@ export function buildAdvisorOtherMessage(): string {
     'Eso se sale un poco de los números del taller. Pregúntame directo por:\n' +
     '• Presupuestos por ingredientes o de una receta\n' +
     '• Costos reales, márgenes, ventas o deudores\n' +
-    '• Comparar precios entre proveedores o evaluar una compra en el súper\n\n' +
+    '• Comparar precios entre proveedores, evaluar compras o anotar precios sin comprar\n\n' +
     'Escribe /ayuda para ver ejemplos rápidos.'
   );
 }
@@ -429,8 +453,10 @@ export function buildAdvisorInternalHelpHtml(chatId: number | string, ownerName:
     `📊 <b>2. Costos y nuevas recetas:</b>\n` +
     `• <i>"¿Cuánto me cuesta hacer la torta de vainilla?"</i>\n` +
     `• <i>"Nueva receta: torta de zanahoria con 300g harina, 250g azúcar y 4 huevos"</i>\n\n` +
-    `🛒 <b>3. Compras y proveedores:</b>\n` +
-    `• <i>"¿Dónde me conviene comprar la harina?"</i>\n` +
+    `🛒 <b>3. Compras, precios anotados y proveedores:</b>\n` +
+    `• Foto de producto/hablador con caption <i>"anotar Saturno"</i> (saca marca, cantidad, capacidad, info y precio sin comprar)\n` +
+    `• Texto/voz: <i>"Anota precio sin comprar: lata de maíz 300g en Saturno a 280 Bs"</i> (NO suma a gastos)\n` +
+    `• <i>"¿Dónde me conviene comprar la harina?"</i> o <i>"¿Qué precios tengo en Saturno?"</i>\n` +
     `• Foto en el súper o texto: <i>"Estoy en el súper, el azúcar está a $3.50, ¿la compro?"</i>\n\n` +
     `📈 <b>4. Datos y análisis del negocio:</b>\n` +
     `• <i>"¿Cuánto vendí hoy? ¿Quiénes me deben?"</i>\n` +

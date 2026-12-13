@@ -1,4 +1,4 @@
-import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier } from '../types';
+import { AddOn, CostDistributionConfig, CustomerDebt, ExpenseItem, ExternalInvestment, ProductCatalogItem, Recipe, Sale, Supplier, SupplierObservedPrice } from '../types';
 import {
   DEFAULT_CATALOG,
   DEFAULT_COST_CONFIG,
@@ -890,6 +890,67 @@ export function unmarkAddOnAsDeleted(id: string): void {
     console.error('Error unmarking add-on as deleted:', e);
   }
 }
+const OBSERVED_PRICES_STORAGE_KEY = 'canelia_supplier_observed_prices_v1';
+const DELETED_OBSERVED_PRICES_KEY = 'canelia_deleted_observed_prices_v1';
 
+export function loadObservedPricesFromStorage(): SupplierObservedPrice[] {
+  try {
+    const raw = localStorage.getItem(OBSERVED_PRICES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item: SupplierObservedPrice) => ({
+      ...item,
+      esCompraReal: false as const,
+    }));
+  } catch (e) {
+    console.error('Error loading observed supplier prices from storage', e);
+    return [];
+  }
+}
 
+export function saveObservedPricesToStorage(items: SupplierObservedPrice[]): void {
+  try {
+    const sanitized = (items || []).map((item) => ({
+      ...item,
+      esCompraReal: false as const,
+    }));
+    localStorage.setItem(OBSERVED_PRICES_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch (e) {
+    console.error('Error saving observed supplier prices to storage', e);
+  }
+}
+
+export function getDeletedObservedPriceIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_OBSERVED_PRICES_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markObservedPriceAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedObservedPriceIds();
+    set.add(id);
+    localStorage.setItem(DELETED_OBSERVED_PRICES_KEY, JSON.stringify(Array.from(set)));
+  } catch (e) {
+    console.error('Error marking observed price as deleted:', e);
+  }
+}
+
+export function unmarkObservedPriceAsDeleted(id: string): void {
+  try {
+    if (!id) return;
+    const set = getDeletedObservedPriceIds();
+    if (set.has(id)) {
+      set.delete(id);
+      localStorage.setItem(DELETED_OBSERVED_PRICES_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {
+    console.error('Error unmarking observed price as deleted:', e);
+  }
+}
 

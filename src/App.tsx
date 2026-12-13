@@ -8,6 +8,7 @@ import {
   Recipe, 
   Sale, 
   Supplier, 
+  SupplierObservedPrice,
   ViewTab 
 } from './types';
 import { 
@@ -61,7 +62,12 @@ import {
   saveAddOnsFromStorage,
   getDeletedAddOnIds,
   markAddOnAsDeleted,
-  unmarkAddOnAsDeleted
+  unmarkAddOnAsDeleted,
+  loadObservedPricesFromStorage,
+  saveObservedPricesToStorage,
+  getDeletedObservedPriceIds,
+  markObservedPriceAsDeleted,
+  unmarkObservedPriceAsDeleted
 } from './utils/storage';
 import { calculateSummaries, matchProductInCatalog, parseYearMonth, reconcileSaleWithCatalog } from './utils/calculations';
 import { fetchCurrentDolarVzlaRate } from './utils/dolarVzlaApi';
@@ -145,6 +151,8 @@ import {
   saveAddOnToCloud,
   deleteAddOnFromCloud,
   bulkUploadAddOnsToCloud,
+  subscribeToCloudObservedPrices,
+  saveObservedPricesToCloud,
   isQuotaExhaustedError,
   subscribeToQuotaExhausted
 } from './utils/cloudSync';
@@ -162,6 +170,7 @@ export default function App() {
   const [defaultTasa, setDefaultTasa] = useState(865);
   const [expenses, setExpenses] = useState<ExpenseItem[]>(loadExpensesFromStorage);
   const [suppliers, setSuppliers] = useState<Supplier[]>(loadSuppliersFromStorage);
+  const [observedPrices, setObservedPrices] = useState<SupplierObservedPrice[]>(loadObservedPricesFromStorage);
   const [investments, setInvestments] = useState<ExternalInvestment[]>(loadInvestmentsFromStorage);
   const [recipes, setRecipes] = useState<Recipe[]>(loadRecipesFromStorage);
   const [addOns, setAddOns] = useState<AddOn[]>(loadAddOnsFromStorage);
@@ -836,6 +845,16 @@ export default function App() {
       saveAddOnsFromStorage(activeAddOns);
     });
 
+    const unsubObservedPrices = subscribeToCloudObservedPrices((cloudObserved) => {
+      const deletedIds = getDeletedObservedPriceIds();
+      const activeObserved = cloudObserved
+        .filter((item) => item && !deletedIds.has(item.id))
+        .map((item) => ({ ...item, esCompraReal: false as const }))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setObservedPrices(activeObserved);
+      saveObservedPricesToStorage(activeObserved);
+    });
+
     return () => {
       clearTimeout(cloudReadyFallbackTimer);
       unsubSales();
@@ -846,6 +865,7 @@ export default function App() {
       unsubInvestments();
       unsubRecipes();
       unsubAddOns();
+      unsubObservedPrices();
     };
   }, []);
 
@@ -1296,6 +1316,45 @@ export default function App() {
         setCloudSyncStatus('quota-exhausted');
       } else {
         console.error('Error deleting multiple suppliers from cloud Firestore:', err);
+      }
+    });
+  };
+
+  // Handlers for Observed Supplier Prices (NEVER saved as expenses or recipe costs)
+  const handleSaveObservedPrice = (item: SupplierObservedPrice) => {
+    const cleanItem: SupplierObservedPrice = { ...item, esCompraReal: false };
+    unmarkObservedPriceAsDeleted(cleanItem.id);
+    const exists = observedPrices.some((p) => p.id === cleanItem.id);
+    const updated = exists
+      ? observedPrices.map((p) => (p.id === cleanItem.id ? cleanItem : p))
+      : [cleanItem, ...observedPrices];
+    setObservedPrices(updated);
+    saveObservedPricesToStorage(updated);
+
+    setCloudSyncStatus('syncing');
+    saveObservedPricesToCloud(updated)
+      .then(() => setCloudSyncStatus('synced'))
+      .catch((err) => {
+        if (isQuotaExhaustedError(err)) {
+          setCloudSyncStatus('quota-exhausted');
+        } else {
+          console.error('Error saving observed supplier price to cloud:', err);
+          setCloudSyncStatus('offline');
+        }
+      });
+  };
+
+  const handleDeleteObservedPrice = (id: string) => {
+    markObservedPriceAsDeleted(id);
+    const updated = observedPrices.filter((p) => p.id !== id);
+    setObservedPrices(updated);
+    saveObservedPricesToStorage(updated);
+
+    saveObservedPricesToCloud(updated).catch((err) => {
+      if (isQuotaExhaustedError(err)) {
+        setCloudSyncStatus('quota-exhausted');
+      } else {
+        console.error('Error deleting observed supplier price from cloud:', err);
       }
     });
   };
@@ -1770,6 +1829,7 @@ export default function App() {
             <ExpensesView
               expenses={expenses}
               suppliers={suppliers}
+              observedPrices={observedPrices}
               recipes={recipes}
               allSales={sales}
               config={config}
@@ -1784,6 +1844,8 @@ export default function App() {
               onSaveSupplier={handleSaveSupplier}
               onDeleteSupplier={handleDeleteSupplier}
               onDeleteMultipleSuppliers={handleDeleteMultipleSuppliers}
+              onSaveObservedPrice={handleSaveObservedPrice}
+              onDeleteObservedPrice={handleDeleteObservedPrice}
               onUpdateTasaDolar={handleUpdateTasaDolar}
               onUpdateRecipesWithExpense={handleApplyExpenseToRecipes}
             />

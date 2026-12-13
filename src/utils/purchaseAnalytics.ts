@@ -1,4 +1,4 @@
-import { ExpenseItem } from '../types.js';
+import { ExpenseItem, SupplierObservedPrice } from '../types.js';
 
 export type NormalizedUnit = 'kg' | 'litro' | 'unidad';
 
@@ -859,3 +859,282 @@ export function tendenciaPrecio(
   const detail = tendenciaPrecioDetalle(expenses, producto, proveedor, referenceDate);
   return detail ? detail.cambioPorcentaje : null;
 }
+
+const OBSERVED_RETAIL_PACK_UNITS = new Set([
+  'lata',
+  'latas',
+  'frasco',
+  'frascos',
+  'botella',
+  'botellas',
+  'sobre',
+  'sobres',
+  'pote',
+  'potes',
+  'paquete',
+  'paquetes',
+  'bolsa',
+  'bolsas',
+  'caja',
+  'cajas',
+  'bandeja',
+  'bandejas',
+  'rollo',
+  'rollos',
+]);
+
+/**
+ * Normaliza el precio unitario de un precio observado (sin compra) en memoria,
+ * reutilizando `precioUnitario` cuando hay peso/volumen/unidades estándar, y usando
+ * `'unidad'` (envase/presentación) si es una presentación minorista como "1 lata" sin peso.
+ */
+export function calcularPrecioUnitarioObservado(
+  item: Pick<
+    SupplierObservedPrice,
+    'nombre' | 'cantidad' | 'unidad' | 'pesoOContenido' | 'precioBs' | 'precioUSD' | 'tasaDolar'
+  >
+): UnitPriceResult | null {
+  if (!item) return null;
+  const qty = Number(item.cantidad);
+  const safeQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+  const tasa = Number(item.tasaDolar) > 0 ? Number(item.tasaDolar) : 0;
+  const precioBs =
+    Number(item.precioBs) > 0
+      ? Number(item.precioBs)
+      : Number(item.precioUSD) > 0 && tasa > 0
+      ? Number(item.precioUSD) * tasa
+      : 0;
+  const precioUSD =
+    Number(item.precioUSD) > 0
+      ? Number(item.precioUSD)
+      : precioBs > 0 && tasa > 0
+      ? precioBs / tasa
+      : 0;
+
+  if (precioBs <= 0 && precioUSD <= 0) return null;
+
+  const virtualExpense: ExpenseItem = {
+    id: 'obs-virtual',
+    fecha: '',
+    tipo: 'reabastecimiento',
+    nombre: item.nombre,
+    cantidad: safeQty,
+    unidad: item.unidad || 'unidad',
+    pesoOContenido: item.pesoOContenido,
+    costoBs: precioBs,
+    tasaDolar: tasa,
+    costoUSD: precioUSD,
+    proveedor: '',
+    createdAt: 0,
+  };
+
+  const standard = precioUnitario(virtualExpense);
+  if (standard) return standard;
+
+  const normUnit = normalizeForParsing(item.unidad || '');
+  if (!normUnit || OBSERVED_RETAIL_PACK_UNITS.has(normUnit) || normUnit === 'otro') {
+    return {
+      precioBs: precioBs / safeQty,
+      precioUSD: precioUSD > 0 ? precioUSD / safeQty : 0,
+      unidad: 'unidad',
+      cantidadNormalizada: safeQty,
+    };
+  }
+
+  return null;
+}
+
+export interface CombinedSupplierPriceEntry {
+  id: string;
+  productoKey: string;
+  productoDisplay: string;
+  proveedor: string;
+  proveedorKey: string;
+  precioUnitBs: number;
+  precioUnitUSD: number;
+  precioTotalBs: number;
+  precioTotalUSD: number;
+  unidad: NormalizedUnit;
+  presentacionLabel: string;
+  ultimaFecha: string;
+  fuenteTipo: 'compra_real' | 'observado';
+  nCompras: number;
+  notas?: string;
+  observedRecord?: SupplierObservedPrice;
+}
+
+function buildPresentationLabel(
+  cantidad: number,
+  unidad: string,
+  pesoOContenido?: string
+): string {
+  const q = Number.isFinite(cantidad) && cantidad > 0 ? cantidad : 1;
+  const u = (unidad || 'unidad').trim();
+  const cap = (pesoOContenido || '').trim();
+  if (cap) {
+    if (q > 1 || (u && u !== 'unidad')) {
+      return `${q} ${u} · ${cap}`;
+    }
+    return cap;
+  }
+  return `${q} ${u}`;
+}
+
+/**
+ * Combina compras reales (`expenses`) y precios anotados sin compra (`observedPrices`)
+ * ÚNICAMENTE para comparación/consulta de precios entre proveedores.
+ * Nunca modifica ni mezcla gastos reales en estadísticas financieras.
+ */
+export function combinarPreciosRealesYObservados(
+  expenses: ExpenseItem[],
+  observedPrices: SupplierObservedPrice[] = []
+): Map<string, CombinedSupplierPriceEntry[]> {
+  const result = new Map<string, CombinedSupplierPriceEntry[]>();
+
+  type InternalCombined = {
+    entry: CombinedSupplierPriceEntry;
+    ts: number;
+  };
+
+  const byProduct = new Map<string, InternalCombined[]>();
+
+  // 1. Compras reales desde `compararPorProducto` (respeta exactamente la lógica existente)
+  const realMap = compararPorProducto(expenses);
+  for (const [productKey, rows] of realMap.entries()) {
+    const list: InternalCombined[] = rows.map((row) => ({
+      entry: {
+        id: `real-${productKey}-${row.proveedorKey}`,
+        productoKey: productKey,
+        productoDisplay: row.productoDisplay,
+        proveedor: row.proveedor,
+        proveedorKey: row.proveedorKey,
+        precioUnitBs: row.precioUnit,
+        precioUnitUSD: row.precioUnitUSD,
+        precioTotalBs: row.precioUnit,
+        precioTotalUSD: row.precioUnitUSD,
+        unidad: row.unidad,
+        presentacionLabel: `1 ${row.unidad === 'litro' ? 'L' : row.unidad === 'unidad' ? 'u' : 'kg'}`,
+        ultimaFecha: row.ultimaFecha,
+        fuenteTipo: 'compra_real',
+        nCompras: row.nCompras,
+      },
+      ts: parseDateTimestamp(row.ultimaFecha),
+    }));
+    byProduct.set(productKey, list);
+  }
+
+  // 2. Precios observados (sin compra) -> jamás suman compras ni gastos
+  for (const obs of observedPrices || []) {
+    if (!obs || !isValidSupplierName(obs.proveedor)) continue;
+    const productKey = normalizarProducto(obs.productoNormalizado || obs.nombre || '');
+    if (!productKey) continue;
+
+    const unitRes =
+      obs.unitPriceBs && obs.unitPriceBs > 0 && obs.unitLabel
+        ? {
+            precioBs: obs.unitPriceBs,
+            precioUSD: obs.unitPriceUSD || 0,
+            unidad: obs.unitLabel,
+            cantidadNormalizada: 1,
+          }
+        : calcularPrecioUnitarioObservado(obs);
+    if (!unitRes) continue;
+
+    const supplierName = obs.proveedor.trim();
+    const supplierKey = normalizeSupplierKey(supplierName);
+    const ts = parseDateTimestamp(obs.fecha, obs.createdAt);
+
+    const bucket = byProduct.get(productKey) || [];
+    bucket.push({
+      entry: {
+        id: obs.id,
+        productoKey: productKey,
+        productoDisplay: (obs.nombre || '').trim(),
+        proveedor: supplierName,
+        proveedorKey: supplierKey,
+        precioUnitBs: unitRes.precioBs,
+        precioUnitUSD: unitRes.precioUSD,
+        precioTotalBs: obs.precioBs,
+        precioTotalUSD: obs.precioUSD,
+        unidad: unitRes.unidad,
+        presentacionLabel: buildPresentationLabel(obs.cantidad, obs.unidad, obs.pesoOContenido),
+        ultimaFecha: obs.fecha || '',
+        fuenteTipo: 'observado',
+        nCompras: 0,
+        notas: obs.notas,
+        observedRecord: obs,
+      },
+      ts,
+    });
+    byProduct.set(productKey, bucket);
+  }
+
+  for (const [productKey, items] of byProduct.entries()) {
+    if (items.length === 0) continue;
+
+    // Priorizar unidad dominante de compras reales si existe, sino dominante general
+    const realItems = items.filter((i) => i.entry.fuenteTipo === 'compra_real');
+    const unitSource = realItems.length > 0 ? realItems : items;
+    const counts: Record<NormalizedUnit, number> = { kg: 0, litro: 0, unidad: 0 };
+    for (const it of unitSource) counts[it.entry.unidad] += 1;
+    const dominantUnit = (['kg', 'litro', 'unidad'] as NormalizedUnit[]).sort(
+      (a, b) => counts[b] - counts[a]
+    )[0];
+
+    const comparable = items.filter((i) => i.entry.unidad === dominantUnit);
+    if (comparable.length === 0) continue;
+
+    // Por proveedor: quedarnos con la entrada más reciente del proveedor (y si hay compra real y observado del mismo día, o en general el registro más reciente)
+    const bySupplier = new Map<string, InternalCombined>();
+    const sortedChrono = [...comparable].sort((a, b) => a.ts - b.ts);
+    const productoDisplay = sortedChrono[sortedChrono.length - 1].entry.productoDisplay;
+
+    for (const item of sortedChrono) {
+      const prev = bySupplier.get(item.entry.proveedorKey);
+      if (!prev) {
+        bySupplier.set(item.entry.proveedorKey, item);
+      } else if (item.ts > prev.ts) {
+        bySupplier.set(item.entry.proveedorKey, item);
+      } else if (item.ts === prev.ts) {
+        // Mismo día: priorizar observación más reciente si es observado más nuevo, o compra real si tienen mismo ts
+        if (item.entry.fuenteTipo === 'observado' && (item.entry.observedRecord?.createdAt || 0) >= (prev.entry.observedRecord?.createdAt || 0)) {
+          bySupplier.set(item.entry.proveedorKey, item);
+        }
+      }
+    }
+
+    const entries = Array.from(bySupplier.values()).map((x) => ({
+      ...x.entry,
+      productoDisplay: productoDisplay || x.entry.productoDisplay,
+    }));
+
+    entries.sort((a, b) => {
+      if (Math.abs(a.precioUnitBs - b.precioUnitBs) > 0.0001) {
+        return a.precioUnitBs - b.precioUnitBs;
+      }
+      return b.ultimaFecha.localeCompare(a.ultimaFecha);
+    });
+
+    result.set(productKey, entries);
+  }
+
+  return result;
+}
+
+export function agruparObservadosPorProveedor(
+  observedPrices: SupplierObservedPrice[] = []
+): Map<string, SupplierObservedPrice[]> {
+  const map = new Map<string, SupplierObservedPrice[]>();
+  for (const item of observedPrices) {
+    if (!item || !isValidSupplierName(item.proveedor)) continue;
+    const key = normalizeSupplierKey(item.proveedor);
+    const list = map.get(key) || [];
+    list.push(item);
+    map.set(key, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  return map;
+}
+

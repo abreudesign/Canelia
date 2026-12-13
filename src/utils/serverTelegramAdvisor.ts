@@ -6,9 +6,12 @@ import {
   ProductCatalogItem,
   Recipe,
   Sale,
+  SupplierObservedPrice,
 } from '../types.js';
 import { calculateAddOnDerivedCost } from './addOns.js';
 import {
+  agruparObservadosPorProveedor,
+  combinarPreciosRealesYObservados,
   compararPorProducto,
   normalizarProducto,
   resumenPorProveedor,
@@ -333,6 +336,7 @@ function resolveMatchedAddOns(params: {
 function buildAdvisorContextSnapshot(params: {
   recipes: Recipe[];
   expenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
   catalog: ProductCatalogItem[];
   addOns?: AddOn[];
   sales: Sale[];
@@ -348,6 +352,7 @@ function buildAdvisorContextSnapshot(params: {
   const {
     recipes,
     expenses,
+    observedPrices = [],
     catalog,
     addOns = [],
     sales,
@@ -465,42 +470,60 @@ function buildAdvisorContextSnapshot(params: {
     };
   });
 
-  // Closed supplier comparisons via purchaseAnalytics.ts (replaces ad-hoc comparisons)
+  // Closed supplier comparisons via purchaseAnalytics.ts (combines real purchases + annotated quotes tagged by source)
   const comparisonMap = compararPorProducto(expenses);
-  const comparativaProveedores = Array.from(comparisonMap.values())
+  const combinedMap = combinarPreciosRealesYObservados(expenses, observedPrices);
+  const comparativaProveedores = Array.from(combinedMap.values())
     .sort((a, b) => b.length - a.length || a[0].productoDisplay.localeCompare(b[0].productoDisplay))
     .slice(0, 40)
     .map((list) => {
       const best = list[0];
       const second = list[1];
       const trendPct = tendenciaPrecio(expenses, best.productoDisplay, undefined, todayDate);
-      const ahorroVsSegundoBs = second ? Math.round(second.precioUnit - best.precioUnit) : 0;
+      const ahorroVsSegundoBs = second ? Math.round(second.precioUnitBs - best.precioUnitBs) : 0;
       const ahorroVsSegundoPct =
-        second && second.precioUnit > 0
-          ? Number((((second.precioUnit - best.precioUnit) / second.precioUnit) * 100).toFixed(1))
+        second && second.precioUnitBs > 0
+          ? Number((((second.precioUnitBs - best.precioUnitBs) / second.precioUnitBs) * 100).toFixed(1))
           : 0;
       return {
         producto: best.productoDisplay,
         unidad: best.unidad === 'litro' ? 'L' : best.unidad,
         mejorProveedor: best.proveedor,
         mejorPrecioUSD: Number(
-          (best.precioUnitUSD > 0 ? best.precioUnitUSD : best.precioUnit / safeUsd).toFixed(2)
+          (best.precioUnitUSD > 0 ? best.precioUnitUSD : best.precioUnitBs / safeUsd).toFixed(2)
         ),
-        mejorPrecioBs: Math.round(best.precioUnit),
+        mejorPrecioBs: Math.round(best.precioUnitBs),
         ahorroVsSegundoBs,
         ahorroVsSegundoPct,
         tendencia90DiasPct: trendPct,
         proveedores: list.slice(0, 4).map((p) => ({
           proveedor: p.proveedor,
+          tipo: p.fuenteTipo,
           precioUSD: Number(
-            (p.precioUnitUSD > 0 ? p.precioUnitUSD : p.precioUnit / safeUsd).toFixed(2)
+            (p.precioUnitUSD > 0 ? p.precioUnitUSD : p.precioUnitBs / safeUsd).toFixed(2)
           ),
-          precioBs: Math.round(p.precioUnit),
+          precioBs: Math.round(p.precioUnitBs),
           ultimaFecha: p.ultimaFecha,
           nCompras: p.nCompras,
         })),
       };
     });
+
+  const observedGrouped = agruparObservadosPorProveedor(observedPrices);
+  const preciosObservadosPorProveedor = Array.from(observedGrouped.values())
+    .slice(0, 20)
+    .map((items) => ({
+      proveedor: items[0].proveedor,
+      esCompraReal: false,
+      productos: items.slice(0, 20).map((it) => ({
+        producto: it.nombre,
+        presentacion: it.pesoOContenido || `${it.cantidad} ${it.unidad}`,
+        precioBs: Math.round(it.precioBs),
+        precioUSD: Number((it.precioUSD || it.precioBs / safeUsd).toFixed(2)),
+        fecha: it.fecha,
+        notas: it.notas || undefined,
+      })),
+    }));
 
   const resumenProveedores = resumenPorProveedor(expenses)
     .slice(0, 12)
@@ -825,6 +848,7 @@ function buildAdvisorContextSnapshot(params: {
     adicionalesActivos: activeAddOnsSummary,
     comparativaProveedores,
     resumenProveedores,
+    preciosObservadosPorProveedor,
     historialComprasRecientes,
     resumenFinanciero: {
       mesActual: currentMonthPrefix,
@@ -852,6 +876,7 @@ export interface TelegramQueryInput {
   question: string;
   recipes: Recipe[];
   expenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
   catalog: ProductCatalogItem[];
   addOns?: AddOn[];
   sales: Sale[];
@@ -888,6 +913,7 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
     chatId,
     question,
     expenses,
+    observedPrices = [],
     recipes,
     catalog,
     addOns = [],
@@ -905,6 +931,7 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
     detectedIntent &&
     (detectedIntent.intencion === 'nueva_receta' ||
       detectedIntent.intencion === 'conviene_esta_compra' ||
+      detectedIntent.intencion === 'anotar_precio_proveedor' ||
       detectedIntent.intencion === 'analisis_negocio' ||
       detectedIntent.intencion === 'ayuda' ||
       detectedIntent.intencion === 'otro' ||
@@ -933,6 +960,7 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
   const snapshot = buildAdvisorContextSnapshot({
     recipes,
     expenses,
+    observedPrices,
     catalog,
     addOns,
     sales,
@@ -949,6 +977,7 @@ export function tryAnswerTelegramQueryDirectlyFromDb(params: TelegramQueryInput)
   const directHtml = buildLocalAdvisorFallbackReply({
     question,
     expenses,
+    observedPrices,
     recipes,
     snapshot,
     followUpState,
@@ -966,6 +995,7 @@ export async function answerTelegramQueryWithGemini(params: TelegramQueryInput):
     question,
     recipes,
     expenses,
+    observedPrices = [],
     catalog,
     addOns = [],
     sales,
@@ -980,6 +1010,7 @@ export async function answerTelegramQueryWithGemini(params: TelegramQueryInput):
   const snapshot = buildAdvisorContextSnapshot({
     recipes,
     expenses,
+    observedPrices,
     catalog,
     addOns,
     sales,
@@ -1042,6 +1073,7 @@ ARQUITECTURA OBLIGATORIA (CERO CÁLCULOS DEL MODELO):
   • "simulacionPreguntaActual" (si viene presente: ya trae cortes por pedazos, precio consultado, receta + adicionales combinados, tandas y lista de compras).
   • "recetas" (costos exactos del motor, "divisionPorPedazos" y "opcionesPrecio").
   • "comparativaProveedores" y "resumenProveedores" (precios unitarios normalizados, ahorros y tendencia 90 días).
+  • "preciosObservadosPorProveedor" (precios anotados SIN compra; esCompraReal=false: sirven como referencia para comparar o informar qué cuesta algo en un comercio, pero NUNCA son gastos reales ni costos de producción).
   • "resumenFinanciero" (ventas hoy/ayer/semana/mes, gastos del mes, top productos y deudores reales).
   • "rentabilidadNegocio" (ranking de rentabilidad, adónde se fue el dinero, tendencia de insumos clave y alertas).
 - Si falta un dato (un insumo sin compras registradas, un tamaño/corte no simulado, deudores sin sincronizar), dilo con claridad y franqueza; nunca rellenes ni estimes cifras faltantes.
@@ -1122,6 +1154,7 @@ Consulta del dueño en Telegram:
     const localFallback = buildLocalAdvisorFallbackReply({
       question,
       expenses,
+      observedPrices,
       recipes,
       snapshot,
       followUpState,
@@ -1540,12 +1573,13 @@ function tryDirectComparisonFallback(params: {
 function buildLocalAdvisorFallbackReply(params: {
   question: string;
   expenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
   recipes: Recipe[];
   snapshot: ReturnType<typeof buildAdvisorContextSnapshot>;
   followUpState?: AdvisorFollowUpState;
   isDirectFastPath?: boolean;
 }): string | null {
-  const { question, expenses, snapshot, followUpState, isDirectFastPath = false } = params;
+  const { question, expenses, observedPrices = [], snapshot, followUpState, isDirectFastPath = false } = params;
   const normQ = normalizeText(question);
   const safeUsd = snapshot.tasasOficialesBCV.dolarBCV_Bs;
   const safeEur = snapshot.tasasOficialesBCV.euroBCV_Bs;
@@ -1691,7 +1725,25 @@ function buildLocalAdvisorFallbackReply(params: {
     .sort((a, b) => b.nameScore - a.nameScore || b.matchedIngredients.length - a.matchedIngredients.length);
 
   if (matchedExpenses.length === 0 && matchedRecipes.length === 0) {
-    return null;
+    // Check observed supplier prices as fallback reference (tagged clearly as sin compra)
+    const matchedObserved =
+      expenseSearchTokens.length > 0
+        ? observedPrices.filter((obs) => {
+            const hay = normalizeText(`${obs.nombre} ${obs.proveedor} ${obs.pesoOContenido || ''}`);
+            return expenseSearchTokens.some((tok) => hay.includes(tok));
+          })
+        : [];
+    if (matchedObserved.length === 0) {
+      return null;
+    }
+    const obsLines = [`📌 <b>Precios anotados (sin compra):</b>`];
+    for (const obs of matchedObserved.slice(0, 4)) {
+      const pres = obs.pesoOContenido || `${obs.cantidad} ${obs.unidad}`;
+      obsLines.push(
+        `• <b>${escapeTelegramHtml(obs.nombre)}</b> (${escapeTelegramHtml(pres)}) en <b>${escapeTelegramHtml(obs.proveedor)}</b>: <b>$${formatVeNum(obs.precioUSD)}</b> (<code>${formatVeNum(obs.precioBs, 0)} Bs</code>) · ${escapeTelegramHtml(obs.fecha)}`
+      );
+    }
+    return obsLines.join('\n').trim();
   }
 
   const maxRecipeScore = matchedRecipes.length > 0 ? matchedRecipes[0].nameScore : 0;

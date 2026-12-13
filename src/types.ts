@@ -280,6 +280,28 @@ export interface Supplier {
   createdAt: number;
 }
 
+export interface SupplierObservedPrice {
+  id: string;
+  nombre: string; // e.g. "Lata de maíz 300g" or "Lata de maíz"
+  productoNormalizado: string; // normalized product key via normalizarProducto
+  proveedor: string; // e.g. "Saturno"
+  proveedorId?: string;
+  cantidad: number; // e.g. 1 or 300
+  unidad: string; // 'unidad', 'lata', 'kg', 'g', 'l', 'ml', 'paquete', 'carton30', etc.
+  pesoOContenido?: string; // e.g. "300 g", "1 kg"
+  precioBs: number;
+  precioUSD: number;
+  tasaDolar: number;
+  unitPriceBs?: number; // reference unit price in Bs / unitLabel
+  unitPriceUSD?: number; // reference unit price in USD / unitLabel
+  unitLabel?: 'kg' | 'litro' | 'unidad';
+  fecha: string; // YYYY-MM-DD
+  notas?: string;
+  fuente: 'telegram' | 'web';
+  esCompraReal: false; // Hard invariant: never treated as a company expense, purchase, or recipe cost
+  createdAt: number;
+}
+
 export interface DebtCakeItem {
   id: string;
   nombre: string; // ej. "Torta Pequeña", "Torta de Chocolate"

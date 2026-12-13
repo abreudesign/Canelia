@@ -24,6 +24,7 @@ import {
   Sale,
   SaleItemAddOn,
   Supplier,
+  SupplierObservedPrice,
   TelegramExpenseDraft,
 } from '../types.js';
 import {
@@ -61,6 +62,7 @@ import {
   formatTelegramExpenseDraftHtml,
   generateShortDraftId,
   getCaracasTodayDate,
+  isPriceWatchTelegramMessage,
   selectExpenseDraftAll,
   selectExpenseDraftBakeryOnly,
   TelegramInlineKeyboardMarkup,
@@ -94,7 +96,9 @@ import {
 } from './serverTelegramRecipesAdvisor.js';
 import {
   analyzeSupplierPriceComparison,
+  evaluateAndBuildObservedPrice,
   evaluateSupermarketOffer,
+  formatObservedPriceSavedHtml,
   formatSupplierComparisonHtml,
   formatSupermarketVerdictHtml,
 } from './serverTelegramPurchasesAdvisor.js';
@@ -780,6 +784,99 @@ async function loadDebtsFromFirestore(): Promise<{ debts: CustomerDebt[]; synced
   }
 }
 
+async function loadObservedPricesFromFirestore(): Promise<SupplierObservedPrice[]> {
+  const db = getServerDb();
+  if (!db) return [];
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'supplierPriceWatch'));
+    if (!snap.exists()) return [];
+    const data = snap.data() as { items?: SupplierObservedPrice[] };
+    const list = Array.isArray(data?.items) ? data.items : [];
+    return list.map((item) => ({ ...item, esCompraReal: false as const }));
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Error loading supplierPriceWatch:', err?.message || err);
+    return [];
+  }
+}
+
+async function addObservedPricesBatchToFirestore(entries: SupplierObservedPrice[]): Promise<boolean> {
+  const db = getServerDb();
+  if (!db || entries.length === 0) return false;
+  try {
+    const ref = doc(db, 'settings', 'supplierPriceWatch');
+    const cleanEntries = entries.map((entry) =>
+      sanitizeForFirestore({ ...entry, esCompraReal: false as const })
+    );
+    const idSet = new Set(entries.map((e) => e.id));
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const existing = snap.exists() && Array.isArray((snap.data() as any)?.items)
+        ? ((snap.data() as any).items as SupplierObservedPrice[])
+        : [];
+      const next = [...cleanEntries, ...existing.filter((it) => it && !idSet.has(it.id))];
+      tx.set(ref, { items: next, updatedAt: Date.now() }, { merge: true });
+    });
+    return true;
+  } catch (err: any) {
+    console.error('[ServerTelegram] Error saving observed prices to Firestore:', err?.message || err);
+    return false;
+  }
+}
+
+async function addObservedPriceToFirestore(entry: SupplierObservedPrice): Promise<boolean> {
+  return addObservedPricesBatchToFirestore([entry]);
+}
+
+async function deleteObservedPriceBatchByPrefixFromFirestore(prefix: string): Promise<number> {
+  const db = getServerDb();
+  if (!db || !prefix) return 0;
+  try {
+    const ref = doc(db, 'settings', 'supplierPriceWatch');
+    let removedCount = 0;
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const existing = Array.isArray((snap.data() as any)?.items)
+        ? ((snap.data() as any).items as SupplierObservedPrice[])
+        : [];
+      const next = existing.filter((it) => it && !String(it.id || '').startsWith(prefix));
+      removedCount = existing.length - next.length;
+      if (removedCount > 0) {
+        tx.set(ref, { items: next, updatedAt: Date.now() }, { merge: true });
+      }
+    });
+    return removedCount;
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Error deleting observed price batch:', err?.message || err);
+    return 0;
+  }
+}
+
+async function deleteObservedPriceFromFirestore(id: string): Promise<boolean> {
+  const db = getServerDb();
+  if (!db || !id) return false;
+  try {
+    const ref = doc(db, 'settings', 'supplierPriceWatch');
+    let removed = false;
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const existing = Array.isArray((snap.data() as any)?.items)
+        ? ((snap.data() as any).items as SupplierObservedPrice[])
+        : [];
+      const next = existing.filter((it) => it && it.id !== id);
+      if (next.length !== existing.length) {
+        removed = true;
+        tx.set(ref, { items: next, updatedAt: Date.now() }, { merge: true });
+      }
+    });
+    return removed;
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Error deleting observed price:', err?.message || err);
+    return false;
+  }
+}
+
 async function saveExpenseDraftToFirestore(draft: TelegramExpenseDraft): Promise<boolean> {
   const db = getServerDb();
   if (!db) return false;
@@ -1277,14 +1374,15 @@ async function processQueryAndReplyOnTelegram(params: {
   }, 4500);
 
   try {
-    const [{ expenses, recipes }, sales, rates] = await Promise.all([
-      loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: false }),
+    const [{ expenses, recipes, suppliers }, sales, observedPrices, rates] = await Promise.all([
+      loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
       loadSalesFromFirestore(),
+      loadObservedPricesFromFirestore(),
       fetchBcvRatesTodayServer(),
     ]);
 
     const chatKey = String(chatId);
-    const detectedIntent =
+    let detectedIntent =
       preDetectedIntent ||
       (await detectAdvisorIntentWithGemini({
         message: question,
@@ -1294,6 +1392,18 @@ async function processQueryAndReplyOnTelegram(params: {
         recentHistory: getRecentChatHistory(chatKey),
         followUpState: getChatFollowUpState(chatKey),
       }));
+
+    if (
+      !preDetectedIntent &&
+      isPriceWatchTelegramMessage(question) &&
+      (detectedIntent.intencion === 'otro' || detectedIntent.intencion === 'conviene_esta_compra')
+    ) {
+      detectedIntent = {
+        ...detectedIntent,
+        intencion: 'anotar_precio_proveedor',
+        confianza: detectedIntent.confianza === 'baja' ? 'alta' : detectedIntent.confianza,
+      };
+    }
 
     if (detectedIntent.confianza === 'baja') {
       const clarMsg = buildAdvisorClarificationMessage(detectedIntent);
@@ -1321,6 +1431,74 @@ async function processQueryAndReplyOnTelegram(params: {
       return;
     }
 
+    // Precio observado por proveedor (SIN comprar / SIN sumar a gastos, recetas ni Sheets)
+    if (detectedIntent.intencion === 'anotar_precio_proveedor') {
+      const built = await evaluateAndBuildObservedPrice({
+        question,
+        intent: detectedIntent,
+        expenses,
+        observedPrices,
+        suppliers,
+        usdRate: rates.usd,
+        imageBase64,
+        mimeType,
+      });
+
+      const answerHtml = formatObservedPriceSavedHtml(built);
+      if (!built.ok || !built.entry) {
+        await deliverReply(answerHtml);
+        pushChatHistory(chatKey, question, answerHtml);
+        state.lastProcessedAt = Date.now();
+        state.lastError = null;
+        return;
+      }
+
+      const entriesToSave: SupplierObservedPrice[] =
+        built.entries && built.entries.length > 0
+          ? built.entries.map((x) => x.entry)
+          : [built.entry];
+
+      const saved = await addObservedPricesBatchToFirestore(entriesToSave);
+      if (!saved) {
+        await deliverReply('⏳ No pude guardar el precio anotado en la base de datos en este momento. Intenta de nuevo.');
+        return;
+      }
+
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, {
+        lastIntent: 'anotar_precio_proveedor',
+        lastProducto: built.entry.nombre,
+      });
+      const deleteButtons: TelegramInlineKeyboardMarkup['inline_keyboard'] = [];
+      if (entriesToSave.length === 1) {
+        deleteButtons.push([{ text: '🗑️ Borrar nota', callback_data: `op:${entriesToSave[0].id}` }]);
+      } else {
+        if (entriesToSave.length <= 8) {
+          for (let i = 0; i < entriesToSave.length; i += 2) {
+            const pair = entriesToSave.slice(i, i + 2).map((it) => ({
+              text: `🗑️ ${it.nombre.slice(0, 20)}`,
+              callback_data: `op:${it.id}`,
+            }));
+            deleteButtons.push(pair);
+          }
+        }
+        if (built.batchIdPrefix) {
+          deleteButtons.push([
+            {
+              text: `🗑️ Borrar todos (${entriesToSave.length})`,
+              callback_data: `opa:${built.batchIdPrefix}`,
+            },
+          ]);
+        }
+      }
+      await deliverReply(answerHtml, {
+        inline_keyboard: deleteButtons,
+      });
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
     // TAREA B2 — Handler estrella: presupuesto_pedido (con cálculos cerrados en código + botón Guardar como cotización)
     if (detectedIntent.intencion === 'presupuesto_pedido') {
       if (!activeMessageId) {
@@ -1337,6 +1515,7 @@ async function processQueryAndReplyOnTelegram(params: {
         intent: detectedIntent,
         recipes,
         expenses,
+        observedPrices,
         catalog: cachedCatalog,
         addOns: cachedAddOns,
         usdRate: rates.usd,
@@ -1503,6 +1682,7 @@ async function processQueryAndReplyOnTelegram(params: {
           question,
           intent: detectedIntent,
           expenses,
+          observedPrices,
           usdRate: rates.usd,
         });
         const answerHtml = formatSupplierComparisonHtml(comp);
@@ -1524,6 +1704,7 @@ async function processQueryAndReplyOnTelegram(params: {
         question,
         intent: detectedIntent,
         expenses,
+        observedPrices,
         recipes,
         usdRate: rates.usd,
         eurRate: rates.eur,
@@ -1596,6 +1777,7 @@ async function processQueryAndReplyOnTelegram(params: {
       question,
       recipes,
       expenses,
+      observedPrices,
       catalog: cachedCatalog,
       addOns: cachedAddOns,
       sales,
@@ -1700,6 +1882,75 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       const finalHtml =
         (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
       await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
+    }
+    return;
+  }
+
+  // Handle deleting all observed prices saved from one multi-item photo ("🗑️ Borrar todos")
+  if (action === 'opa') {
+    const removedCount = await deleteObservedPriceBatchByPrefixFromFirestore(draftId);
+    await answerTelegramCallbackQuery(
+      token,
+      callbackId,
+      removedCount > 0 ? `🗑️ ${removedCount} notas eliminadas` : 'Estas anotaciones ya fueron eliminadas'
+    );
+    if (chatId && messageId) {
+      const prevText = cb.message?.text
+        ? escapeTelegramHtml(cb.message.text)
+        : '📌 <b>Precios anotados</b>';
+      const note =
+        removedCount > 0
+          ? `\n\n🗑️ <i>Se eliminaron las ${removedCount} anotaciones de esta foto.</i>`
+          : '\n\n<i>Anotaciones ya eliminadas previamente.</i>';
+      const finalHtml =
+        (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
+      await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
+    }
+    return;
+  }
+
+  // Handle observed supplier price deletion from Telegram ("🗑️ Borrar nota")
+  if (action === 'op') {
+    const deleted = await deleteObservedPriceFromFirestore(draftId);
+    await answerTelegramCallbackQuery(
+      token,
+      callbackId,
+      deleted ? '🗑️ Precio anotado eliminado' : 'Esta anotación ya no existe'
+    );
+    if (chatId && messageId) {
+      const prevRows = Array.isArray(cb.message?.reply_markup?.inline_keyboard)
+        ? cb.message.reply_markup.inline_keyboard
+        : [];
+      const remainingRows = prevRows
+        .map((row: any[]) =>
+          Array.isArray(row)
+            ? row.filter((btn: any) => btn?.callback_data !== `op:${draftId}`)
+            : []
+        )
+        .filter((row: any[]) => row.length > 0);
+      const hasOnlyBatchButton =
+        remainingRows.length === 1 &&
+        remainingRows[0].length === 1 &&
+        String(remainingRows[0][0]?.callback_data || '').startsWith('opa:');
+      const finalRows = hasOnlyBatchButton ? [] : remainingRows;
+      const removedLabel = prevRows
+        .flat()
+        .find((btn: any) => btn?.callback_data === `op:${draftId}`)
+        ?.text?.replace(/^🗑️\s*(?:Borrar\s*)?/i, '')
+        ?.trim();
+      const prevText = cb.message?.text
+        ? escapeTelegramHtml(cb.message.text)
+        : '📌 <b>Precio anotado</b>';
+      const note = deleted
+        ? finalRows.length > 0 && removedLabel && removedLabel.toLowerCase() !== 'nota'
+          ? `\n🗑️ <i>Eliminado: ${escapeTelegramHtml(removedLabel)}</i>`
+          : '\n\n🗑️ <i>Precio anotado eliminado.</i>'
+        : '\n\n<i>Anotación ya eliminada previamente.</i>';
+      const finalHtml =
+        (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
+      await editServerTelegramMessage(token, chatId, messageId, finalHtml, {
+        inline_keyboard: finalRows,
+      });
     }
     return;
   }
@@ -2095,6 +2346,54 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
 
     if (hasPhoto || hasImageDoc) {
       const captionText = String(msg.caption || '').trim();
+      const looksLikePriceWatchPhoto = Boolean(
+        captionText && isPriceWatchTelegramMessage(captionText, { isPhotoCaption: true })
+      );
+
+      if (looksLikePriceWatchPhoto) {
+        isReadOnlyQuery = true;
+        const fileId = hasPhoto
+          ? msg.photo[msg.photo.length - 1].file_id
+          : msg.document.file_id;
+        const obsStatusSent = await sendServerTelegramMessage(
+          token,
+          chatId,
+          '📌 <i>Leyendo producto, marca, capacidad y precio para anotar (sin sumar a gastos)...</i>'
+        );
+        try {
+          const { base64, mimeType } = await downloadTelegramImageAsBase64(
+            token,
+            fileId,
+            msg.document?.mime_type || 'image/jpeg'
+          );
+          await processQueryAndReplyOnTelegram({
+            token,
+            chatId,
+            question: captionText,
+            fromUser,
+            statusMessageId: obsStatusSent.messageId,
+            preDetectedIntent: {
+              intencion: 'anotar_precio_proveedor',
+              confianza: 'alta',
+            },
+            imageBase64: base64,
+            mimeType,
+          });
+        } catch (obsPhotoErr: any) {
+          console.warn('[ServerTelegram] Price watch photo read failed:', obsPhotoErr?.message || obsPhotoErr);
+          const errHtml =
+            '⏳ No pude leer esa foto en este momento. Escríbeme producto, proveedor y precio y lo anoto sin sumarlo a gastos.';
+          if (obsStatusSent.messageId) {
+            await editServerTelegramMessage(token, chatId, obsStatusSent.messageId, errHtml, {
+              inline_keyboard: [],
+            });
+          } else {
+            await sendServerTelegramMessage(token, chatId, errHtml);
+          }
+        }
+        return null;
+      }
+
       const looksLikeBuyQuestion = Boolean(
         captionText &&
           /\?|¿|\b(la\s+compro|lo\s+compro|me\s+conviene|conviene|barat[oa]|car[oa]|compara|comparar|vale\s+la\s+pena|a\s+cuanto|en\s+el\s+super)\b/i.test(

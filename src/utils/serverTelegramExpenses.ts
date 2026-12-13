@@ -115,6 +115,75 @@ function getAI(): GoogleGenAI {
 }
 
 /**
+ * Detecta si un mensaje de Telegram busca ANOTAR/GUARDAR un precio observado de proveedor
+ * (sin realizar compra ni registrarlo como gasto de la empresa).
+ */
+export function isPriceWatchTelegramMessage(
+  text: string,
+  options?: { isPhotoCaption?: boolean }
+): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (/^\/(?:anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)\b/i.test(raw)) {
+    return true;
+  }
+
+  const norm = normalizeText(raw);
+  if (!norm) return false;
+
+  // Ignorar preguntas tipo "¿cómo se anota un precio?"
+  if (/\bcomo\s+(?:se\s+)?(?:registra|anota|guarda|sube|carga|hace)\b/.test(norm)) {
+    return false;
+  }
+
+  const hasNonPurchasePhrase =
+    /\b(sin\s+comprar(?:l[oa]s?)?|no\s+(?:l[oa]s?\s+)?compre|no\s+estoy\s+comprando|no\s+es\s+(?:una\s+)?compra|no\s+es\s+(?:un\s+)?gasto|sin\s+gastar|solo\s+(?:para\s+)?anotar|solo\s+precio|solo\s+referencia|para\s+tener\s+el\s+precio)\b/.test(
+      norm
+    );
+
+  const cleanedNorm = norm.replace(
+    /\b(?:sin\s+comprar(?:l[oa]s?)?|no\s+(?:l[oa]s?\s+)?compre|no\s+estoy\s+comprando|no\s+es\s+(?:una\s+)?compra|no\s+es\s+(?:un\s+)?gasto|sin\s+gastar)\b/g,
+    ' '
+  );
+
+  const hasRealSpendOrSaleWord =
+    /\b(gaste|gasto|compre|compra|pague|factura|recibo|boleta|ticket|venta|ventas|pedido|pedidos|encargo|vendi|vendio|vendimos)\b/.test(
+      cleanedNorm
+    );
+
+  const hasAnnotateVerb =
+    /\b(anota|anotar|anotame|anoteme|apunta|apuntar|apuntame|guarda|guardar|guardame|sube|subir|subeme|registra|registrar|registrame)\b/.test(
+      norm
+    );
+
+  if (/^\/anotar\b/i.test(raw) && !hasRealSpendOrSaleWord) {
+    return true;
+  }
+
+  // En foto+caption, basta con "anotar <proveedor>" (o "anotar") siempre que no diga gasto/compra/factura/venta
+  if (options?.isPhotoCaption && (hasAnnotateVerb || hasNonPurchasePhrase) && !hasRealSpendOrSaleWord) {
+    return true;
+  }
+
+  const hasPriceKeyword = /\b(?:este\s+|un\s+|el\s+|ese\s+)?precios?\b/.test(norm);
+  const hasStoreOrPriceSignal =
+    /\b(?:en\s+[a-z0-9]{2,}|proveedor|supermercado|abasto|bodegon|esta\s+(?:a|en)\s+\$?\d|vale\s+\$?\d|cuesta\s+\$?\d|\d+(?:[.,]\d+)?\s*(?:bs|bolivares|usd|dolares|\$))\b/.test(
+      norm
+    ) || /\$\s*\d+/.test(raw);
+
+  if (hasNonPurchasePhrase && (hasAnnotateVerb || hasPriceKeyword || hasStoreOrPriceSignal)) {
+    return true;
+  }
+  if (hasAnnotateVerb && hasPriceKeyword && !hasRealSpendOrSaleWord) {
+    return true;
+  }
+  if (hasAnnotateVerb && hasStoreOrPriceSignal && !hasRealSpendOrSaleWord) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Classifies incoming Telegram text/transcript as 'expense', 'sale', 'query', or 'ambiguous'.
  */
 export function classifyTelegramMessageIntent(
@@ -125,6 +194,9 @@ export function classifyTelegramMessageIntent(
   const raw = (text || '').trim();
   if (!raw) return 'ambiguous';
 
+  if (isPriceWatchTelegramMessage(raw)) {
+    return 'query';
+  }
   if (/^\/(?:gasto|gastos|compra|compras|factura)\b/i.test(raw)) {
     return 'expense';
   }
@@ -163,6 +235,8 @@ export function classifyTelegramMessageIntent(
 
   const queryStrongPatterns = [
     /\b(compara|comparar|comparame|comparacion|comparativa)\b/,
+    /\bprecios?\s+(?:tengo|anotados?|guardados?|observados?|en)\b/,
+    /\b(que\s+precios|cuales\s+precios)\b/,
     /\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/,
     /\b(nueva\s+receta|crear\s+receta|agregar\s+receta|guardar\s+receta|armar\s+receta)\b/,
     /\b(me\s+deben|quien(?:es)?\s+me\s+deben|deudores|fiados?|cuentas?\s+por\s+cobrar)\b/,

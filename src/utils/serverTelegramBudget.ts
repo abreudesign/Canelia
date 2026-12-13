@@ -5,6 +5,7 @@ import {
   ExpenseItem,
   ProductCatalogItem,
   Recipe,
+  SupplierObservedPrice,
 } from '../types.js';
 import { calculateAddOnDerivedCost } from './addOns.js';
 import {
@@ -330,6 +331,66 @@ export function findFallbackIngredientPriceInRecipes(
   return best ? best.analysis : null;
 }
 
+export function findFallbackObservedIngredientPrice(
+  ingredientName: string,
+  observedPrices: SupplierObservedPrice[],
+  usdRate: number
+): UnitCostAnalysis | null {
+  if (!observedPrices || observedPrices.length === 0) return null;
+  const targetNorm = normalizeText(ingredientName);
+  if (!targetNorm) return null;
+  const targetTokens = targetNorm.split(/\s+/).filter((t) => t.length >= 3);
+
+  let best: { analysis: UnitCostAnalysis; score: number } | null = null;
+  for (const obs of observedPrices) {
+    if (!obs || (obs.precioBs <= 0 && obs.precioUSD <= 0)) continue;
+    const obsNorm = normalizeText(obs.nombre || '');
+    let score = 0;
+    if (obsNorm === targetNorm) score = 10;
+    else if (obsNorm.includes(targetNorm) || targetNorm.includes(obsNorm)) score = 6;
+    else if (targetTokens.length > 0 && targetTokens.every((t) => obsNorm.includes(t))) score = 4;
+    if (score === 0) continue;
+
+    const costoUSD =
+      obs.precioUSD > 0
+        ? obs.precioUSD
+        : usdRate > 0
+        ? obs.precioBs / usdRate
+        : 0;
+    if (costoUSD <= 0) continue;
+
+    const virtualExp: ExpenseItem = {
+      id: obs.id,
+      fecha: obs.fecha || '',
+      tipo: 'reabastecimiento',
+      nombre: obs.nombre,
+      cantidad: obs.cantidad || 1,
+      unidad: obs.unidad || 'unidad',
+      pesoOContenido: obs.pesoOContenido,
+      costoBs: obs.precioBs,
+      tasaDolar: obs.tasaDolar || usdRate,
+      costoUSD,
+      proveedor: obs.proveedor,
+      createdAt: obs.createdAt || 0,
+    };
+
+    const analysis = analyzeExpenseUnitCost(virtualExp);
+    if (!analysis || analysis.costoBaseUSD <= 0) continue;
+
+    const annotated: UnitCostAnalysis = {
+      ...analysis,
+      descripcionCompra: `${obs.nombre} (precio anotado sin compra${obs.proveedor ? ` en ${obs.proveedor}` : ''})`,
+      proveedor: obs.proveedor ? `${obs.proveedor} (anotado)` : 'Anotado sin compra',
+    };
+
+    if (!best || score > best.score || annotated.costoBaseUSD < best.analysis.costoBaseUSD) {
+      best = { analysis: annotated, score };
+    }
+  }
+
+  return best ? best.analysis : null;
+}
+
 export function matchExistingRecipeForBudget(
   recetaHint: string | undefined,
   question: string,
@@ -441,12 +502,23 @@ export function computeOrderBudgetFromFirebase(params: {
   intent: AdvisorIntentResult;
   recipes: Recipe[];
   expenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
   catalog: ProductCatalogItem[];
   addOns: AddOn[];
   usdRate: number;
   eurRate: number;
 }): CustomOrderBudgetCalculation {
-  const { question, intent, recipes, expenses, catalog, addOns, usdRate, eurRate } = params;
+  const {
+    question,
+    intent,
+    recipes,
+    expenses,
+    observedPrices = [],
+    catalog,
+    addOns,
+    usdRate,
+    eurRate,
+  } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
   const safeEur = eurRate > 0 ? eurRate : 1016.3;
 
@@ -520,7 +592,8 @@ export function computeOrderBudgetFromFirebase(params: {
     for (const ing of filteredIngredients) {
       const cheapest =
         findCheapestExpenseForIngredient(ing.nombre, expenses) ||
-        findFallbackIngredientPriceInRecipes(ing.nombre, recalculatedRecipes);
+        findFallbackIngredientPriceInRecipes(ing.nombre, recalculatedRecipes) ||
+        findFallbackObservedIngredientPrice(ing.nombre, observedPrices, safeUsd);
 
       if (!cheapest) {
         ingredientRows.push({

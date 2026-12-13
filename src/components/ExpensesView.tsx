@@ -40,7 +40,8 @@ import {
   ArrowDownRight,
   ChefHat,
   Zap,
-  Check
+  Check,
+  BookmarkPlus
 } from 'lucide-react';
 import { 
   CostDistributionConfig,
@@ -51,7 +52,8 @@ import {
   Recipe,
   Sale,
   SummaryTotals, 
-  Supplier 
+  Supplier,
+  SupplierObservedPrice
 } from '../types';
 import { formatBs, formatPercent, formatUSD, getCaracasTodayDate, MONTH_NAMES_ES } from '../utils/calculations';
 import { fetchCurrentDolarVzlaRate } from '../utils/dolarVzlaApi';
@@ -68,6 +70,7 @@ import { SupplierManagerModal } from './SupplierManagerModal';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { ExpensesSkeleton } from './LoadingSkeletons';
 import { SuppliersAnalyticsPanel } from './SuppliersAnalyticsPanel';
+import { ObservedPriceModal } from './ObservedPriceModal';
 import { compararPorProducto, normalizarProducto, precioUnitario, resumenPorProveedor } from '../utils/purchaseAnalytics';
 
 interface ExpensesViewProps {
@@ -92,6 +95,9 @@ interface ExpensesViewProps {
     expense: ExpenseItem, 
     targetIngredientName: string
   ) => { affectedCount: number; affectedRecipeNames: string[]; unitCostFormatted: string };
+  observedPrices?: SupplierObservedPrice[];
+  onSaveObservedPrice?: (item: SupplierObservedPrice) => void;
+  onDeleteObservedPrice?: (id: string) => void;
 }
 
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
@@ -113,6 +119,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onDeleteMultipleSuppliers,
   onUpdateTasaDolar,
   onUpdateRecipesWithExpense,
+  observedPrices = [],
+  onSaveObservedPrice,
+  onDeleteObservedPrice,
 }) => {
   // Navigation inside Expenses view
   const [subTab, setSubTab] = useState<'todos' | 'reabastecimiento' | 'inversion' | 'operativo' | 'proveedores'>('reabastecimiento');
@@ -135,6 +144,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [isSupplierManagerOpen, setIsSupplierManagerOpen] = useState(false);
+
+  // Observed price modal (sin comprar)
+  const [isObservedModalOpen, setIsObservedModalOpen] = useState(false);
+  const [observedPrefillSupplier, setObservedPrefillSupplier] = useState<string>('');
+  const [editingObservedPrice, setEditingObservedPrice] = useState<SupplierObservedPrice | null>(null);
 
   const deleteExpenseA11y = useModalAccessibility({
     isOpen: Boolean(itemToDelete),
@@ -217,8 +231,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       const k = normalizeText(summaryItem.proveedor || '');
       if (k) keys.add(k);
     }
+    for (const obs of observedPrices) {
+      const k = normalizeText(obs.proveedor || '');
+      if (k) keys.add(k);
+    }
     return keys.size;
-  }, [suppliers, expenses]);
+  }, [suppliers, expenses, observedPrices]);
 
   // Aggregated totals for filtered expenses
   const metrics = useMemo(() => {
@@ -319,6 +337,22 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span>Registrar Gasto</span>
           </button>
+
+          {onSaveObservedPrice && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingObservedPrice(null);
+                setObservedPrefillSupplier('');
+                setIsObservedModalOpen(true);
+              }}
+              className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-sky-200 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+              title="Anotar precio visto en proveedor sin comprar ni sumar a gastos"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>Anotar Precio</span>
+            </button>
+          )}
 
           {/* New Supplier Button */}
           <button
@@ -585,6 +619,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           suppliers={suppliers}
           expenses={expenses}
           periodExpenses={periodExpenses}
+          observedPrices={observedPrices}
           monthLabel={monthLabel}
           currencyMode={currencyMode}
           onEdit={(sup) => {
@@ -601,6 +636,25 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             setEditingExpense(null);
             setIsExpenseModalOpen(true);
           }}
+          onAddObservedPrice={
+            onSaveObservedPrice
+              ? (prefillSupplier) => {
+                  setEditingObservedPrice(null);
+                  setObservedPrefillSupplier(prefillSupplier || '');
+                  setIsObservedModalOpen(true);
+                }
+              : undefined
+          }
+          onEditObservedPrice={
+            onSaveObservedPrice
+              ? (item) => {
+                  setEditingObservedPrice(item);
+                  setObservedPrefillSupplier(item.proveedor || '');
+                  setIsObservedModalOpen(true);
+                }
+              : undefined
+          }
+          onDeleteObservedPrice={onDeleteObservedPrice}
           onNewExpenseForSupplier={(sup) => {
             setEditingExpense({
               id: '',
@@ -660,6 +714,36 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           }}
           onOpenSupplierManager={() => {
             setIsSupplierManagerOpen(true);
+          }}
+        />
+      )}
+
+      {/* Modal: Add/Edit Observed Price (sin comprar) */}
+      {isObservedModalOpen && onSaveObservedPrice && (
+        <ObservedPriceModal
+          isOpen={isObservedModalOpen}
+          defaultTasaDolar={tasaDolarActual}
+          suppliers={suppliers}
+          expenses={expenses}
+          observedPrices={observedPrices}
+          initialSupplier={observedPrefillSupplier}
+          initialObservedPrice={editingObservedPrice}
+          onClose={() => {
+            setIsObservedModalOpen(false);
+            setObservedPrefillSupplier('');
+            setEditingObservedPrice(null);
+          }}
+          onSave={(item) => {
+            const wasEditing = Boolean(editingObservedPrice);
+            onSaveObservedPrice(item);
+            setIsObservedModalOpen(false);
+            setObservedPrefillSupplier('');
+            setEditingObservedPrice(null);
+            setToastFeedback(
+              wasEditing
+                ? `Precio anotado actualizado para ${item.nombre} en ${item.proveedor} (sin sumarse a gastos ni costos).`
+                : `Precio anotado para ${item.nombre} en ${item.proveedor} (sin sumarse a gastos ni costos).`
+            );
           }}
         />
       )}
