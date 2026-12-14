@@ -190,7 +190,19 @@ function deterministicFallbackIntent(message: string): AdvisorIntentResult {
     return { intencion: 'conviene_esta_compra', confianza: 'media' };
   }
 
-  if (/\b(compara|comparar|comparame|comparacion|comparativa|donde.*barato|donde.*conviene|mejor precio|quien.*barato|precios?\s+(?:tengo|anotados?|guardados?|en))\b/.test(norm)) {
+  const hasRecipeWord = /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho)\b/.test(
+    norm
+  );
+
+  if (
+    /\b(compara|comparar|comparame|comparacion|comparativa|donde.*barato|donde.*conviene|mejor precio|quien.*barato|precios?\s+(?:tengo|anotados?|guardados?|en))\b/.test(
+      norm
+    ) ||
+    (!hasRecipeWord &&
+      /\b(?:cual\s+es\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l)?|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale)|a\s+(?:cuanto|como)\s+esta)\b/.test(
+        norm
+      ))
+  ) {
     return { intencion: 'comparar_precios', confianza: 'media' };
   }
 
@@ -283,9 +295,9 @@ Devuelve EXCLUSIVAMENTE un objeto JSON válido con la intención detectada y sus
 
 INTENCIONES PERMITIDAS:
 1. "presupuesto_pedido": Pide calcular el presupuesto/costo de un pedido personalizado por ingredientes ("lleva X, Y, Z...") o escalar una receta existente ("presupuesto de torta de 1 kilo con nevado", "¿cuánto cobrar por...?").
-2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una receta ya existente ("¿Cuánto me cuesta hacer la torta de vainilla?").
+2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una RECETA, TORTA o POSTRE terminado ("¿Cuánto me cuesta hacer la torta de vainilla?"). Si pregunta por el precio o costo de un INGREDIENTE, INSUMO o MARCA DE PRODUCTO (ej. leche, leche en polvo catatumbo, harina, azúcar, huevos), usa SIEMPRE "comparar_precios", NUNCA "costo_receta".
 3. "nueva_receta": Pide guardar/crear/registrar una nueva receta dictando sus ingredientes.
-4. "comparar_precios": Pregunta dónde conviene comprar un insumo, compara precios entre proveedores O pregunta qué precios hay guardados en un proveedor ("¿Dónde me conviene comprar la harina?", "compara azúcar en Saturno vs Familia", "¿Qué precios tengo anotados en Saturno?").
+4. "comparar_precios": Pregunta por el precio o costo de un insumo/producto (aunque sea de un solo dato o sin decir "comparar": "¿Cuál es el precio de la leche?", "Cuál es el costo de la leche en polvo catatumbo", "¿Cuánto me salió la leche?"), compara precios entre proveedores O pregunta qué precios hay guardados en un proveedor ("¿Dónde me conviene comprar la harina?", "compara azúcar en Saturno vs Familia", "¿Qué precios tengo anotados en Saturno?").
 5. "conviene_esta_compra": Está en la tienda/supermercado evaluando si comprar un producto a un precio dado (texto o foto+caption: "Estoy en el super, el azúcar está a 3.50, ¿la compro?").
 6. "anotar_precio_proveedor": Pide ANOTAR, GUARDAR o SUBIR un precio visto en un proveedor/comercio SIN comprarlo y SIN sumarlo a gastos/costos ("Anota precio: lata de maíz 300g en Saturno a 280 Bs", "Guarda sin comprar la mantequilla 500g en Maraplus a $4.50", "/anotarprecio ..."). NUNCA es un gasto real.
 7. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
@@ -307,6 +319,12 @@ EJEMPLOS FEW-SHOT REALES:
   -> {"intencion":"nueva_receta","receta":"torta de zanahoria","ingredientes":[{"nombre":"harina","cantidad":300,"unidad":"g"},{"nombre":"azúcar","cantidad":250,"unidad":"g"},{"nombre":"huevos","cantidad":4,"unidad":"unidad"}],"confianza":"alta"}
 - "¿Dónde me conviene comprar la harina?"
   -> {"intencion":"comparar_precios","producto":"harina","confianza":"alta"}
+- "Cuál es el precio de la leche"
+  -> {"intencion":"comparar_precios","producto":"leche","confianza":"alta"}
+- "Cuál es el costo de la leche en polvo catatumbo"
+  -> {"intencion":"comparar_precios","producto":"leche en polvo catatumbo","confianza":"alta"}
+- "¿Cuánto me salió la leche?"
+  -> {"intencion":"comparar_precios","producto":"leche","confianza":"alta"}
 - "¿Qué precios tengo anotados en Saturno?"
   -> {"intencion":"comparar_precios","proveedorOferta":"Saturno","confianza":"alta"}
 - "Estoy en el super, el azúcar está a 3.50, ¿la compro?"

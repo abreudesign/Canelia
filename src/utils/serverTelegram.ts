@@ -1405,6 +1405,44 @@ async function processQueryAndReplyOnTelegram(params: {
       };
     }
 
+    // Evitar que preguntas sobre precio/costo de un ingrediente ("¿Cuánto me salió la leche?") caigan en costo_receta
+    if (!preDetectedIntent && detectedIntent.intencion === 'costo_receta') {
+      const normQ = normalizeText(question);
+      const hasExplicitRecipeWord =
+        /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho)\b/.test(
+          normQ
+        );
+      const targetRec = normalizeText(detectedIntent.receta || '');
+      const matchesKnownRecipe = recipes.some((r) => {
+        const rn = normalizeText(r.nombre || '');
+        return Boolean(
+          rn && (rn === targetRec || (targetRec && (rn.includes(targetRec) || targetRec.includes(rn))))
+        );
+      });
+      if (!hasExplicitRecipeWord && (!matchesKnownRecipe || detectedIntent.confianza === 'baja')) {
+        const compProbe = analyzeSupplierPriceComparison({
+          question,
+          intent: {
+            ...detectedIntent,
+            intencion: 'comparar_precios',
+            producto: detectedIntent.producto || detectedIntent.receta,
+          },
+          expenses,
+          observedPrices,
+          usdRate: rates.usd,
+        });
+        if (compProbe.encontrado || /\b(precio|salio|cuesta|vale|costo)\b/.test(normQ)) {
+          detectedIntent = {
+            ...detectedIntent,
+            intencion: 'comparar_precios',
+            producto: detectedIntent.producto || detectedIntent.receta,
+            confianza: 'alta',
+            preguntaAclaracion: undefined,
+          };
+        }
+      }
+    }
+
     if (detectedIntent.confianza === 'baja') {
       const clarMsg = buildAdvisorClarificationMessage(detectedIntent);
       await deliverReply(clarMsg);

@@ -245,11 +245,11 @@ export function classifyTelegramMessageIntent(
     /\b(?:torta|tarta|receta|ponque|quesillo|marquesa)\b[^.!?\n]*\blleva\b\s+[^.!?\n]*\d+\s*(?:g|gr|gramos?|kg|ml|l|litros?|huevos?|u)\b/,
     /\b(sale\s+mejor|sale\s+mas\s+barato|es\s+mas\s+barat[oa]|cuesta\s+menos|cual\s+(?:conviene|es\s+mejor)|cuales?\s+(?:convienen|son\s+mejores)|mejor\s+precio|mejores\s+precios|donde\s+(?:es|sale|esta)\s+mas\s+barat[oa])\b/,
     /\b(vs\.?|versus|contra\s+(?:los?\s+)?(?:gastos?|insumos?|recetas?|proveedores?|precios?))\b/,
-    /\b(en cuanto|a cuanto|a como)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|cuesta|esta)\b/,
-    /\bcuanto\s+(me\s+)?(cuesta|sale|vale|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+la\s+tasa|vendi|vendimos|se\s+vendio|he\s+vendido|gaste|gastamos|he\s+gastado|llevo|llevamos|deben|me\s+ahorro|ahorro)\b/,
+    /\b(en cuanto|a cuanto|a como|cuanto)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|salio|cuesta|costo|esta|estaba)\b/,
+    /\bcuanto\s+(?:me\s+|nos\s+|se\s+)?(cuesta|costo|sale|salio|vale|valio|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+el\s+precio|es\s+la\s+tasa|vendi|vendimos|se\s+vendio|he\s+vendido|gaste|gastamos|he\s+gastado|llevo|llevamos|deben|me\s+ahorro|ahorro)\b/,
     /\bcuantas?\s+(ventas|pedidos|gastos|recetas|porciones|pedazos)\b/,
-    /\b(que|cual|cuales)\s+(precio|margen|margenes|ganancia|costo|costos|tasa|ingredientes|insumos|productos)\b/,
-    /^(?:el\s+|la\s+|los\s+|las\s+)?(costo|costos|precio|precios|margen|margenes|ganancia|rentabilidad|rendimiento|receta|ingredientes)\s+(de|del|para)\b/,
+    /\b(que|cual|cuales)\s+(?:(?:es|era|esta|fue|tiene|hay|sale)\s+)?(?:(?:el|la|los|las|un|una)\s+)?(precio|precios|margen|margenes|ganancia|costo|costos|valor|tasa|ingredientes|insumos|productos)\b/,
+    /\b(?:el\s+|la\s+|los\s+|las\s+)?(costo|costos|precio|precios|valor|margen|margenes|ganancia|rentabilidad|rendimiento|receta|ingredientes)\s+(?:de|del|para)\s+[a-z0-9]/,
     /\b(dime|calcula|calculame|indicame|muestrame|pasame|dame|revisame|explicame|hazme|arma|armame|preparame|listame|recomiendame|sugiereme)\b/,
     /\b(lista\s+de\s+(?:ingredientes|insumos|compras)|que\s+(?:lleva|necesito|ingredientes\s+lleva)|comparar\s+precios|ver\s+la\s+diferencia|ir\s+al\s+supermercado|voy\s+a\s+un\s+supermercado)\b/,
     /\bsi\s+(la|lo|los|las)?\s*(pico|divido|corto|parto|vendo)\s+(en|a)\s+\d+/,
@@ -258,7 +258,15 @@ export function classifyTelegramMessageIntent(
     /\b(como\s+guardo|como\s+registro|como\s+(?:se\s+)?registra|puedo\s+preguntarte|que\s+puedes\s+hacer)\b/,
   ];
 
-  if (!isExplicitTransactionLog && queryStrongPatterns.some((pat) => pat.test(norm))) {
+  const looksLikePurchaseReportWithMoney =
+    /\b(gaste|compre|pague)\b/.test(norm) &&
+    (/\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|dolares|dolar|usd|\$|mil)\b/.test(norm) || /\$\s*\d+/.test(raw));
+
+  if (
+    !isExplicitTransactionLog &&
+    !looksLikePurchaseReportWithMoney &&
+    queryStrongPatterns.some((pat) => pat.test(norm))
+  ) {
     return 'query';
   }
 
