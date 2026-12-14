@@ -18,6 +18,13 @@ import {
 } from './recipeCostEngine.js';
 import { escapeTelegramHtml } from './serverTelegramExpenses.js';
 import type { AdvisorIntentResult } from './serverTelegramAdvisorIntents.js';
+import type { PendingClarificationOption } from './serverTelegramAdvisor.js';
+import {
+  extractProductFamilyDisplay,
+  extractProductFamilyKey,
+  FUZZY_SIMILARITY_THRESHOLD,
+  scoreFuzzyProductSimilarity,
+} from './fuzzyProductMatcher.js';
 
 export interface PriceComparisonAdvisorResult {
   encontrado: boolean;
@@ -215,27 +222,25 @@ const MATCH_STOP_WORDS = new Set([
   'en', 'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'con', 'sin', 'por', 'para', 'al', 'y',
 ]);
 
-function findAllMatchingProductComparisons<T extends { proveedorKey: string }>(
+function findAllMatchingProductComparisons<T extends { proveedorKey: string; productoDisplay?: string }>(
   productHint: string,
   comparisonMap: Map<string, T[]>
-): Array<{ key: string; rows: T[]; score: number }> {
+): Array<{ key: string; rows: T[]; score: number; exactFamilyMatch: boolean }> {
   const normTarget = normalizarProducto(productHint);
   if (!normTarget) return [];
-  const allTargetTokens = normTarget.split(/\s+/).filter((t) => t.length >= 2);
-  const meaningfulTokens = allTargetTokens.filter((t) => !MATCH_STOP_WORDS.has(t));
-  const activeTokens = meaningfulTokens.length > 0 ? meaningfulTokens : allTargetTokens;
-  if (activeTokens.length === 0) return [];
 
-  const matches: Array<{ key: string; rows: T[]; score: number }> = [];
+  const matches: Array<{ key: string; rows: T[]; score: number; exactFamilyMatch: boolean }> = [];
 
   for (const [key, rows] of comparisonMap.entries()) {
-    const keyTokens = key
-      .split(/\s+/)
-      .filter((t) => Boolean(t) && !MATCH_STOP_WORDS.has(t));
-    let score = 0;
+    const sampleName = rows[0]?.productoDisplay || key;
+    const fuzzy = scoreFuzzyProductSimilarity(productHint, sampleName);
+    const keyFuzzy = fuzzy.score > 0 ? fuzzy : scoreFuzzyProductSimilarity(productHint, key);
 
-    if (key === normTarget) {
+    let score = 0;
+    if (key === normTarget || keyFuzzy.exactFamilyMatch) {
       score = 1000 + rows.length;
+    } else if (keyFuzzy.score >= FUZZY_SIMILARITY_THRESHOLD) {
+      score = Math.round(keyFuzzy.score * 200) + rows.length;
     } else if (
       key.startsWith(`${normTarget} `) ||
       key.includes(normTarget) ||
@@ -243,30 +248,10 @@ function findAllMatchingProductComparisons<T extends { proveedorKey: string }>(
     ) {
       const lengthPenalty = Math.min(20, Math.abs(key.length - normTarget.length) * 0.3);
       score = 120 - lengthPenalty + rows.length;
-    } else {
-      let hits = 0;
-      for (const tt of activeTokens) {
-        if (
-          keyTokens.some(
-            (kt) =>
-              kt === tt ||
-              (tt.length >= 4 && kt.startsWith(tt)) ||
-              (kt.length >= 4 && tt.startsWith(kt))
-          )
-        ) {
-          hits++;
-        }
-      }
-      const minRequiredHits = activeTokens.length >= 2 ? 2 : 1;
-      if (hits >= minRequiredHits) {
-        const allMatchedBonus = hits === activeTokens.length ? 35 : 0;
-        const extraWordPenalty = Math.max(0, keyTokens.length - hits) * 2;
-        score = hits * 18 + allMatchedBonus - extraWordPenalty + rows.length;
-      }
     }
 
     if (score > 0) {
-      matches.push({ key, rows, score });
+      matches.push({ key, rows, score, exactFamilyMatch: keyFuzzy.exactFamilyMatch || key === normTarget });
     }
   }
 
@@ -419,23 +404,17 @@ export function analyzeSupplierPriceComparison(params: {
     const scoreName = (name: string): { exact: boolean; score: number } => {
       const pk = normalizarProducto(name);
       if (!pk || !normTarget) return { exact: false, score: 0 };
-      if (pk === normTarget) return { exact: true, score: 1000 };
+      const fuzzy = scoreFuzzyProductSimilarity(productoConsultado, name);
+      if (pk === normTarget || fuzzy.exactFamilyMatch) {
+        return { exact: true, score: 1000 };
+      }
+      if (fuzzy.score >= FUZZY_SIMILARITY_THRESHOLD) {
+        return { exact: false, score: Math.round(fuzzy.score * 200) };
+      }
       if (pk.startsWith(`${normTarget} `) || pk.includes(normTarget) || (pk.length >= 4 && normTarget.includes(pk))) {
         return { exact: false, score: 120 - Math.min(20, Math.abs(pk.length - normTarget.length) * 0.3) };
       }
-      const pkTokens = pk.split(/\s+/).filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
-      let hits = 0;
-      for (const tt of normTargetTokens) {
-        if (pkTokens.some((kt) => kt === tt || (tt.length >= 4 && kt.startsWith(tt)) || (kt.length >= 4 && tt.startsWith(kt)))) {
-          hits++;
-        }
-      }
-      const minRequired = normTargetTokens.length >= 2 ? 2 : 1;
-      if (hits < minRequired) return { exact: false, score: 0 };
-      return {
-        exact: false,
-        score: hits * 18 + (hits === normTargetTokens.length ? 35 : 0) - Math.max(0, pkTokens.length - hits) * 2,
-      };
+      return { exact: false, score: 0 };
     };
 
     for (const obs of observedPrices) {
@@ -513,7 +492,7 @@ export function analyzeSupplierPriceComparison(params: {
   const directMatches = collectDirectMatches();
   const exactDirectMatches = directMatches.filter((m) => m.exactKeyMatch);
 
-  const exactCombined = allCombinedMatches.find((m) => m.key === normTarget);
+  const exactCombined = allCombinedMatches.find((m) => m.exactFamilyMatch || m.key === normTarget);
   const matched =
     exactCombined ||
     (exactDirectMatches.length > 0 ? null : allCombinedMatches[0] || null);
@@ -818,8 +797,10 @@ export interface IngredientQueryResult {
   necesitaAclaracion?: boolean;
   preguntaAclaracion?: string;
   opcionesAclaracion?: string[];
+  opcionesAclaracionDetalle?: PendingClarificationOption[];
   productoBuscado: string;
   productoResuelto?: string;
+  familiaResuelta?: string;
   modo: 'costo_historial' | 'ranking_proveedores' | 'solo_observado' | 'no_encontrado' | 'aclaracion';
   unidadNormalizada?: NormalizedUnit;
   unitTag?: 'kg' | 'L' | 'u';
@@ -876,6 +857,17 @@ export interface IngredientQueryResult {
     precioResumen: string;
     proveedor?: string;
   }>;
+  variantesMismaFamilia?: Array<{
+    nombre: string;
+    presentacion: string;
+    proveedor: string;
+    precioTotalUSD: number;
+    precioUnitUSD: number;
+    precioUnitBs: number;
+    unitTag: string;
+    fechaCorta: string;
+  }>;
+  diferenciaVariantesPct?: number;
   delegatedSupplierList?: PriceComparisonAdvisorResult;
   tasaDolarBCV: number;
 }
@@ -923,8 +915,17 @@ export function analyzeIngredientQuery(params: {
   observedPrices?: SupplierObservedPrice[];
   usdRate: number;
   todayDate?: string;
+  resolvedCandidate?: PendingClarificationOption;
 }): IngredientQueryResult {
-  const { question, intent, expenses, observedPrices = [], usdRate, todayDate } = params;
+  const {
+    question,
+    intent,
+    expenses,
+    observedPrices = [],
+    usdRate,
+    todayDate,
+    resolvedCandidate,
+  } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
   const refDate = todayDate || getCaracasTodayDate();
   const todayTs = Date.parse(`${refDate.slice(0, 10)}T12:00:00Z`) || Date.now();
@@ -932,7 +933,7 @@ export function analyzeIngredientQuery(params: {
   const normQ = normalizeText(question);
 
   // Si preguntaron sin insumo por los precios de un proveedor específico ("¿Qué precios tengo en Saturno?")
-  if (intent.proveedorOferta && !intent.producto) {
+  if (!resolvedCandidate && intent.proveedorOferta && !intent.producto) {
     const supplierComp = analyzeSupplierPriceComparison({
       question,
       intent,
@@ -954,11 +955,11 @@ export function analyzeIngredientQuery(params: {
     }
   }
 
-  const productoBuscado = cleanProductSearchHint(question, intent.producto) || 'insumo';
+  const productoBuscado =
+    resolvedCandidate?.nombre ||
+    cleanProductSearchHint(question, intent.producto) ||
+    'insumo';
   const normTarget = normalizarProducto(productoBuscado);
-  const targetTokens = normTarget
-    .split(/\s+/)
-    .filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
 
   const isSupplierRankingQuery =
     /\b(donde\s+(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat[oa])|mas\s+barat[oa]|ranking|donde\s+me\s+conviene|quien\s+tiene.*barat[oa])\b/.test(
@@ -969,6 +970,10 @@ export function analyzeIngredientQuery(params: {
     exp: ExpenseItem;
     ts: number;
     productKey: string;
+    familyKey: string;
+    familyDisplay: string;
+    similarityScore: number;
+    exactFamilyMatch: boolean;
     displayName: string;
     proveedor: string;
     hasValidSupplier: boolean;
@@ -979,34 +984,36 @@ export function analyzeIngredientQuery(params: {
     unitRes: ReturnType<typeof precioUnitario>;
   };
 
-  const scoreProductKey = (pk: string): { exact: boolean; score: number } => {
-    if (!pk || !normTarget) return { exact: false, score: 0 };
-    if (pk === normTarget) return { exact: true, score: 1000 };
-    if (pk.startsWith(`${normTarget} `) || pk.includes(normTarget) || (pk.length >= 4 && normTarget.includes(pk))) {
-      return { exact: false, score: 120 - Math.min(20, Math.abs(pk.length - normTarget.length) * 0.3) };
-    }
-    const pkTokens = pk.split(/\s+/).filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
-    let hits = 0;
-    for (const tt of targetTokens) {
-      if (pkTokens.some((kt) => kt === tt || (tt.length >= 4 && kt.startsWith(tt)) || (kt.length >= 4 && tt.startsWith(kt)))) {
-        hits++;
-      }
-    }
-    const minRequired = targetTokens.length >= 2 ? 2 : 1;
-    if (hits < minRequired) return { exact: false, score: 0 };
-    return {
-      exact: false,
-      score: hits * 18 + (hits === targetTokens.length ? 35 : 0) - Math.max(0, pkTokens.length - hits) * 2,
-    };
-  };
+  const resolvedFamilyKey = resolvedCandidate?.key
+    ? extractProductFamilyKey(resolvedCandidate.key) || resolvedCandidate.key
+    : resolvedCandidate
+    ? extractProductFamilyKey(resolvedCandidate.nombre)
+    : '';
 
   const allMatchingRecords: NormalizedExpenseRecord[] = [];
   for (const exp of expenses || []) {
     if (!exp || !exp.nombre || (exp.costoBs <= 0 && exp.costoUSD <= 0)) continue;
     const productKey = normalizarProducto(exp.nombre);
-    if (!productKey) continue;
-    const sc = scoreProductKey(productKey);
-    if (sc.score <= 0) continue;
+    const familyKey = extractProductFamilyKey(exp.nombre) || productKey;
+    if (!productKey && !familyKey) continue;
+
+    let similarityScore = 0;
+    let exactFamilyMatch = false;
+
+    if (resolvedCandidate) {
+      const idMatch = resolvedCandidate.id && exp.id === resolvedCandidate.id;
+      const keyMatch =
+        Boolean(resolvedFamilyKey) &&
+        (familyKey === resolvedFamilyKey || productKey === normalizarProducto(resolvedCandidate.nombre));
+      if (!idMatch && !keyMatch) continue;
+      similarityScore = 1;
+      exactFamilyMatch = true;
+    } else {
+      const fuzzy = scoreFuzzyProductSimilarity(productoBuscado, exp.nombre);
+      similarityScore = fuzzy.score;
+      exactFamilyMatch = fuzzy.exactFamilyMatch || productKey === normTarget;
+      if (similarityScore < FUZZY_SIMILARITY_THRESHOLD) continue;
+    }
 
     const ts = Date.parse(`${(exp.fecha || '').slice(0, 10)}T12:00:00Z`) || exp.createdAt || 0;
     const rawProv = (exp.proveedor || '').trim();
@@ -1018,7 +1025,11 @@ export function analyzeIngredientQuery(params: {
     allMatchingRecords.push({
       exp,
       ts,
-      productKey,
+      productKey: productKey || familyKey,
+      familyKey: familyKey || productKey,
+      familyDisplay: extractProductFamilyDisplay(exp.nombre),
+      similarityScore,
+      exactFamilyMatch,
       displayName: exp.nombre.trim(),
       proveedor: hasValidSupplier ? rawProv : 'Sin proveedor',
       hasValidSupplier,
@@ -1035,50 +1046,81 @@ export function analyzeIngredientQuery(params: {
     });
   }
 
-  type Bucket = {
+  type VariantSubBucket = {
     key: string;
-    exact: boolean;
+    displayName: string;
+    records90: NormalizedExpenseRecord[];
+    recordsAll: NormalizedExpenseRecord[];
+  };
+
+  type FamilyBucket = {
+    familyKey: string;
+    familyDisplay: string;
+    exactFamilyMatch: boolean;
     score: number;
     records90: NormalizedExpenseRecord[];
     recordsAll: NormalizedExpenseRecord[];
-    displayName: string;
     units: Set<NormalizedUnit>;
+    variants: Map<string, VariantSubBucket>;
   };
 
-  const bucketsMap = new Map<string, Bucket>();
+  const familiesMap = new Map<string, FamilyBucket>();
   for (const rec of allMatchingRecords) {
-    const sc = scoreProductKey(rec.productKey);
-    let b = bucketsMap.get(rec.productKey);
-    if (!b) {
-      b = {
-        key: rec.productKey,
-        exact: sc.exact,
-        score: sc.score,
+    let fam = familiesMap.get(rec.familyKey);
+    if (!fam) {
+      fam = {
+        familyKey: rec.familyKey,
+        familyDisplay: rec.familyDisplay || rec.displayName,
+        exactFamilyMatch: rec.exactFamilyMatch,
+        score: rec.similarityScore,
         records90: [],
         recordsAll: [],
-        displayName: rec.displayName,
         units: new Set<NormalizedUnit>(),
+        variants: new Map<string, VariantSubBucket>(),
       };
-      bucketsMap.set(rec.productKey, b);
+      familiesMap.set(rec.familyKey, fam);
+    } else {
+      fam.exactFamilyMatch = fam.exactFamilyMatch || rec.exactFamilyMatch;
+      fam.score = Math.max(fam.score, rec.similarityScore);
     }
-    b.recordsAll.push(rec);
+    fam.recordsAll.push(rec);
     if (rec.ts >= cutoff90Ts) {
-      b.records90.push(rec);
+      fam.records90.push(rec);
     }
     if (rec.unitRes) {
-      b.units.add(rec.unitRes.unidad);
+      fam.units.add(rec.unitRes.unidad);
+    }
+
+    const variantKey = normalizeText(`${rec.displayName}|${rec.presentacion}`);
+    let vb = fam.variants.get(variantKey);
+    if (!vb) {
+      vb = {
+        key: variantKey,
+        displayName: rec.displayName,
+        records90: [],
+        recordsAll: [],
+      };
+      fam.variants.set(variantKey, vb);
+    }
+    vb.recordsAll.push(rec);
+    if (rec.ts >= cutoff90Ts) {
+      vb.records90.push(rec);
     }
   }
 
-  for (const b of bucketsMap.values()) {
-    b.recordsAll.sort((a, b2) => b2.ts - a.ts || (b2.exp.createdAt || 0) - (a.exp.createdAt || 0));
-    b.records90.sort((a, b2) => b2.ts - a.ts || (b2.exp.createdAt || 0) - (a.exp.createdAt || 0));
-    b.displayName = b.recordsAll[0]?.displayName || b.displayName;
+  for (const fam of familiesMap.values()) {
+    fam.recordsAll.sort((a, b) => b.ts - a.ts || (b.exp.createdAt || 0) - (a.exp.createdAt || 0));
+    fam.records90.sort((a, b) => b.ts - a.ts || (b.exp.createdAt || 0) - (a.exp.createdAt || 0));
+    fam.familyDisplay = extractProductFamilyDisplay(fam.recordsAll[0]?.displayName || fam.familyDisplay);
+    for (const vb of fam.variants.values()) {
+      vb.recordsAll.sort((a, b) => b.ts - a.ts || (b.exp.createdAt || 0) - (a.exp.createdAt || 0));
+      vb.records90.sort((a, b) => b.ts - a.ts || (b.exp.createdAt || 0) - (a.exp.createdAt || 0));
+    }
   }
 
-  const buckets = Array.from(bucketsMap.values()).sort(
+  const families = Array.from(familiesMap.values()).sort(
     (a, b) =>
-      Number(b.exact) - Number(a.exact) ||
+      Number(b.exactFamilyMatch) - Number(a.exactFamilyMatch) ||
       b.score - a.score ||
       b.records90.length - a.records90.length ||
       b.recordsAll.length - a.recordsAll.length
@@ -1086,16 +1128,30 @@ export function analyzeIngredientQuery(params: {
 
   // Filtrar también precios observados relacionados (sin compra)
   const matchingObserved = (observedPrices || [])
-    .filter((obs) => obs?.nombre && scoreProductKey(normalizarProducto(obs.nombre)).score > 0)
+    .filter((obs) => {
+      if (!obs?.nombre) return false;
+      if (resolvedCandidate) {
+        const obsFam = extractProductFamilyKey(obs.nombre);
+        return (
+          (resolvedCandidate.id && obs.id === resolvedCandidate.id) ||
+          (Boolean(resolvedFamilyKey) && obsFam === resolvedFamilyKey) ||
+          normalizarProducto(obs.nombre) === normalizarProducto(resolvedCandidate.nombre)
+        );
+      }
+      return scoreFuzzyProductSimilarity(productoBuscado, obs.nombre).score >= FUZZY_SIMILARITY_THRESHOLD;
+    })
     .map((obs) => {
       const up = calcularPrecioUnitarioObservado(obs);
       const totalBs = obs.precioBs > 0 ? obs.precioBs : obs.precioUSD * safeUsd;
       const totalUSD = obs.precioUSD > 0 ? obs.precioUSD : totalBs / safeUsd;
       const unitTag = up?.unidad === 'litro' ? 'L' : up?.unidad === 'unidad' ? 'u' : up ? 'kg' : undefined;
+      const fuzzy = scoreFuzzyProductSimilarity(productoBuscado, obs.nombre);
       return {
         obs,
-        score: scoreProductKey(normalizarProducto(obs.nombre)).score,
-        exact: scoreProductKey(normalizarProducto(obs.nombre)).exact,
+        familyKey: extractProductFamilyKey(obs.nombre) || normalizarProducto(obs.nombre),
+        familyDisplay: extractProductFamilyDisplay(obs.nombre),
+        score: fuzzy.score,
+        exact: fuzzy.exactFamilyMatch,
         unitRes: up,
         unitTag,
         totalBs,
@@ -1103,11 +1159,73 @@ export function analyzeIngredientQuery(params: {
         presentacion: buildPresentationLabel(obs.cantidad, obs.unidad, obs.pesoOContenido, obs.nombre),
       };
     })
-    .sort((a, b) => b.score - a.score || (b.obs.createdAt || 0) - (a.obs.createdAt || 0));
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || (b.obs.createdAt || 0) - (a.obs.createdAt || 0));
 
-  if (buckets.length === 0) {
+  if (families.length === 0) {
     if (matchingObserved.length > 0) {
-      const obsRows = matchingObserved.slice(0, 4).map((o) => ({
+      // Agrupar observados por familia para nunca preguntar si solo hay 1 familia
+      const obsFamilyMap = new Map<string, typeof matchingObserved>();
+      for (const item of matchingObserved) {
+        const arr = obsFamilyMap.get(item.familyKey) || [];
+        arr.push(item);
+        obsFamilyMap.set(item.familyKey, arr);
+      }
+      const obsFamilies = Array.from(obsFamilyMap.entries()).map(([fKey, items]) => ({
+        familyKey: fKey,
+        familyDisplay: items[0].familyDisplay || items[0].obs.nombre,
+        exact: items.some((i) => i.exact),
+        score: Math.max(...items.map((i) => i.score)),
+        items,
+      })).sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score);
+
+      const exactObsFam = obsFamilies.find((f) => f.exact);
+      if (!resolvedCandidate && !exactObsFam && obsFamilies.length >= 2) {
+        const topScore = obsFamilies[0].score;
+        const secondScore = obsFamilies[1].score;
+        if (topScore - secondScore < 0.16) {
+          const candidates = obsFamilies.slice(0, 4);
+          const opcionesDetalle: PendingClarificationOption[] = candidates.map((c) => {
+            const first = c.items[0];
+            return {
+              id: first.obs.id,
+              nombre: c.familyDisplay,
+              tipo: 'insumo',
+              key: c.familyKey,
+              metadata: {
+                precioUnitUSD: first.unitRes
+                  ? Number((first.unitRes.precioUSD > 0 ? first.unitRes.precioUSD : first.unitRes.precioBs / safeUsd).toFixed(2))
+                  : undefined,
+                unitTag: first.unitTag,
+                proveedor: first.obs.proveedor,
+              },
+            };
+          });
+          const names = opcionesDetalle.map((o) => o.nombre);
+          const preguntaAclaracion =
+            names.length === 2
+              ? `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?\n1. ${escapeTelegramHtml(names[0])}\n2. ${escapeTelegramHtml(names[1])}`
+              : `Tengo varias familias para <b>${escapeTelegramHtml(productoBuscado)}</b>:\n${names
+                  .map((n, idx) => `${idx + 1}. <b>${escapeTelegramHtml(n)}</b>`)
+                  .join('\n')}`;
+
+          return {
+            encontrado: false,
+            necesitaAclaracion: true,
+            preguntaAclaracion,
+            opcionesAclaracion: names,
+            opcionesAclaracionDetalle: opcionesDetalle,
+            productoBuscado,
+            modo: 'aclaracion',
+            ventanaDias: 90,
+            totalComprasEnVentana: 0,
+            rankingProveedores: [],
+            tasaDolarBCV: safeUsd,
+          };
+        }
+      }
+
+      const chosenObsItems = (exactObsFam || obsFamilies[0]).items;
+      const obsRows = chosenObsItems.slice(0, 4).map((o) => ({
         nombre: o.obs.nombre,
         proveedor: o.obs.proveedor,
         presentacion: o.presentacion,
@@ -1124,11 +1242,12 @@ export function analyzeIngredientQuery(params: {
       return {
         encontrado: true,
         productoBuscado,
-        productoResuelto: matchingObserved[0].obs.nombre,
+        productoResuelto: (exactObsFam || obsFamilies[0]).familyDisplay,
+        familiaResuelta: (exactObsFam || obsFamilies[0]).familyKey,
         modo: 'solo_observado',
         ventanaDias: 90,
         totalComprasEnVentana: 0,
-        rankingProveedores: matchingObserved
+        rankingProveedores: chosenObsItems
           .filter((o) => o.unitRes)
           .slice(0, 4)
           .map((o) => ({
@@ -1158,33 +1277,69 @@ export function analyzeIngredientQuery(params: {
     };
   }
 
-  // Paso 1: Si NO hay coincidencia exacta con el nombre buscado y existen 2+ variantes distintas -> UNA aclaración
-  const exactBucket = buckets.find((b) => b.exact);
-  let chosenBucket = exactBucket || buckets[0];
+  // Paso 1: Desambiguación SOLO entre FAMILIAS distintas (nunca dentro de la misma familia)
+  const exactFamily = families.find((f) => f.exactFamilyMatch);
+  let chosenFamily = exactFamily || families[0];
 
-  if (!exactBucket && buckets.length >= 2) {
-    const distinctBuckets = buckets.slice(0, 4);
-    const hasMultipleUnits = new Set(
-      distinctBuckets.flatMap((b) => Array.from(b.units))
-    ).size >= 2;
-    const distinctDescriptorCount = distinctBuckets.length;
+  if (!resolvedCandidate && !exactFamily && families.length >= 2) {
+    const topScore = families[0].score;
+    const closeDistinctFamilies = families
+      .filter((f) => f.score >= FUZZY_SIMILARITY_THRESHOLD && topScore - f.score < 0.16)
+      .slice(0, 4);
 
-    const shouldClarify =
-      distinctDescriptorCount >= 2 &&
-      (hasMultipleUnits ||
-        distinctBuckets.every((b) => b.key !== normTarget && b.key.split(/\s+/).length > targetTokens.length));
+    if (closeDistinctFamilies.length >= 2) {
+      const opcionesDetalle: PendingClarificationOption[] = closeDistinctFamilies.map((f) => {
+        const latest = f.records90[0] || f.recordsAll[0];
+        const uTag =
+          latest.unitRes?.unidad === 'litro'
+            ? 'L'
+            : latest.unitRes?.unidad === 'unidad'
+            ? 'u'
+            : latest.unitRes
+            ? 'kg'
+            : undefined;
+        const unitUSD = latest.unitRes
+          ? Number(
+              (latest.unitRes.precioUSD > 0
+                ? latest.unitRes.precioUSD
+                : latest.unitRes.precioBs / safeUsd
+              ).toFixed(2)
+            )
+          : undefined;
+        return {
+          id: latest.exp.id,
+          nombre: f.familyDisplay,
+          tipo: 'insumo',
+          key: f.familyKey,
+          metadata: {
+            precioUnitUSD: unitUSD,
+            unitTag: uTag,
+            proveedor: latest.hasValidSupplier ? latest.proveedor : undefined,
+          },
+        };
+      });
 
-    if (shouldClarify) {
-      const names = distinctBuckets.map((b) => b.displayName);
-      const hasLiquid = names.some((n) => /\b(liquida|entera|fresca)\b/i.test(n)) || distinctBuckets.some((b) => b.units.has('litro'));
+      const names = opcionesDetalle.map((o) => o.nombre);
+      const hasLiquid =
+        names.some((n) => /\b(liquida|entera|fresca)\b/i.test(n)) ||
+        closeDistinctFamilies.some((f) => f.units.has('litro'));
       const hasPowder = names.some((n) => /\bpolvo\b/i.test(n));
+
       let preguntaAclaracion = '';
       if (names.length === 2 && /\bleche\b/i.test(normTarget) && hasLiquid && hasPowder) {
-        preguntaAclaracion = '¿Leche líquida o leche en polvo?';
+        preguntaAclaracion =
+          `¿Leche líquida o leche en polvo?\n` +
+          `1. <b>${escapeTelegramHtml(names[0])}</b>\n` +
+          `2. <b>${escapeTelegramHtml(names[1])}</b>`;
       } else if (names.length === 2) {
-        preguntaAclaracion = `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?`;
+        preguntaAclaracion =
+          `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?\n` +
+          `1. ${escapeTelegramHtml(names[0])}\n` +
+          `2. ${escapeTelegramHtml(names[1])}`;
       } else {
-        preguntaAclaracion = `Tengo varias opciones registradas para <b>${escapeTelegramHtml(productoBuscado)}</b> (${names.slice(0, 3).map(escapeTelegramHtml).join(', ')}). ¿Cuál quieres consultar?`;
+        preguntaAclaracion =
+          `Tengo varias opciones para <b>${escapeTelegramHtml(productoBuscado)}</b>. ¿Cuál quieres?\n` +
+          names.map((n, idx) => `${idx + 1}. <b>${escapeTelegramHtml(n)}</b>`).join('\n');
       }
 
       return {
@@ -1192,6 +1347,7 @@ export function analyzeIngredientQuery(params: {
         necesitaAclaracion: true,
         preguntaAclaracion,
         opcionesAclaracion: names,
+        opcionesAclaracionDetalle: opcionesDetalle,
         productoBuscado,
         modo: 'aclaracion',
         ventanaDias: 90,
@@ -1202,11 +1358,11 @@ export function analyzeIngredientQuery(params: {
     }
   }
 
-  // Variantes relacionadas (si había coincidencia exacta pero también otros subproductos)
-  const otherBuckets = buckets.filter((b) => b.key !== chosenBucket.key).slice(0, 3);
-  const variantesRelacionadas = otherBuckets
-    .map((b) => {
-      const latest = b.records90[0] || b.recordsAll[0];
+  // Otras familias relacionadas (cuando se resolvió una familia exacta o ganadora)
+  const otherFamilies = families.filter((f) => f.familyKey !== chosenFamily.familyKey).slice(0, 3);
+  const variantesRelacionadas = otherFamilies
+    .map((f) => {
+      const latest = f.records90[0] || f.recordsAll[0];
       if (!latest) return null;
       const uTag =
         latest.unitRes?.unidad === 'litro'
@@ -1222,7 +1378,7 @@ export function analyzeIngredientQuery(params: {
           : latest.unitRes.precioBs / safeUsd
         : undefined;
       return {
-        nombre: b.displayName,
+        nombre: f.familyDisplay,
         proveedor: latest.hasValidSupplier ? latest.proveedor : undefined,
         precioResumen:
           unitUSD && uTag
@@ -1231,6 +1387,14 @@ export function analyzeIngredientQuery(params: {
       };
     })
     .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  const chosenBucket = {
+    key: normalizarProducto(chosenFamily.familyDisplay) || chosenFamily.familyKey,
+    displayName: chosenFamily.familyDisplay,
+    records90: chosenFamily.records90,
+    recordsAll: chosenFamily.recordsAll,
+    variants: chosenFamily.variants,
+  };
 
   // Paso 2: Historial de últimos 90 días (con fallback a histórico completo si no hay en 90d)
   const incluyoFueraDeVentana = chosenBucket.records90.length === 0;
@@ -1381,20 +1545,56 @@ export function analyzeIngredientQuery(params: {
         )
       : undefined;
 
-  const unitTag: 'kg' | 'L' | 'u' | undefined = dominantUnit
+  const unitTag: 'kg' | 'L' | 'u' = dominantUnit
     ? dominantUnit === 'litro'
       ? 'L'
       : dominantUnit === 'unidad'
       ? 'u'
       : 'kg'
-    : undefined;
+    : 'u';
+
+  // Detectar variantes dentro de la MISMA familia cuyos precios unitarios difieren > 15%
+  let variantesMismaFamilia: IngredientQueryResult['variantesMismaFamilia'] = undefined;
+  let diferenciaVariantesPct: number | undefined = undefined;
+  if (chosenBucket.variants.size >= 2) {
+    const variantEntries = Array.from(chosenBucket.variants.values())
+      .map((vb) => {
+        const pool = vb.records90.length > 0 ? vb.records90 : vb.recordsAll;
+        const rec = dominantUnit
+          ? pool.find((r) => r.unitRes?.unidad === dominantUnit) || pool[0]
+          : pool[0];
+        if (!rec) return null;
+        return {
+          nombre: vb.displayName,
+          presentacion: rec.presentacion,
+          proveedor: rec.proveedor,
+          precioTotalUSD: Number(rec.totalUSD.toFixed(2)),
+          precioUnitUSD: Number(getUnitUSD(rec).toFixed(2)),
+          precioUnitBs: Number(getUnitBs(rec).toFixed(2)),
+          unitTag,
+          fechaCorta: formatShortDateDDMM(rec.exp.fecha || ''),
+        };
+      })
+      .filter((v): v is NonNullable<typeof v> => Boolean(v));
+
+    if (variantEntries.length >= 2) {
+      const sortedByUnit = [...variantEntries].sort((a, b) => a.precioUnitUSD - b.precioUnitUSD);
+      const minP = sortedByUnit[0].precioUnitUSD;
+      const maxP = sortedByUnit[sortedByUnit.length - 1].precioUnitUSD;
+      if (minP > 0 && (maxP - minP) / minP > 0.15) {
+        variantesMismaFamilia = sortedByUnit;
+        diferenciaVariantesPct = Number((((maxP - minP) / minP) * 100).toFixed(1));
+      }
+    }
+  }
 
   return {
     encontrado: true,
     productoBuscado,
     productoResuelto: chosenBucket.displayName,
+    familiaResuelta: chosenFamily.familyKey,
     modo: isSupplierRankingQuery ? 'ranking_proveedores' : 'costo_historial',
-    unidadNormalizada: dominantUnit,
+    unidadNormalizada: dominantUnit || 'unidad',
     unitTag,
     ventanaDias: 90,
     incluyoFueraDeVentana,
@@ -1427,6 +1627,8 @@ export function analyzeIngredientQuery(params: {
     ahorroMejorVsPeorBs,
     observadosReferencia: obsRefList.length > 0 ? obsRefList.slice(0, 3) : undefined,
     variantesRelacionadas: variantesRelacionadas.length > 0 ? variantesRelacionadas : undefined,
+    variantesMismaFamilia,
+    diferenciaVariantesPct,
     tasaDolarBCV: safeUsd,
   };
 }
@@ -1497,6 +1699,17 @@ export function formatIngredientQueryHtml(res: IngredientQueryResult): string {
         `📌 Última compra: ${escapeTelegramHtml(res.ultimaCompra.fechaCorta)}, ${escapeTelegramHtml(res.ultimaCompra.presentacion)} a <b>$${formatVe(res.ultimaCompra.precioTotalUSD)}</b>.`
       );
     }
+
+    if (res.variantesMismaFamilia && res.variantesMismaFamilia.length >= 2 && lines.length < 6) {
+      const varLines = res.variantesMismaFamilia
+        .slice(0, 2)
+        .map(
+          (v) =>
+            `${escapeTelegramHtml(v.nombre)}: <b>$${formatVe(v.precioUnitUSD)}/${escapeTelegramHtml(v.unitTag)}</b> ($${formatVe(v.precioTotalUSD)} · ${escapeTelegramHtml(v.presentacion)})`
+        )
+        .join(' · ');
+      lines.push(`📦 Variantes (>15% dif.): ${varLines}`);
+    }
     return lines.slice(0, 6).join('\n').trim();
   }
 
@@ -1534,7 +1747,14 @@ export function formatIngredientQueryHtml(res: IngredientQueryResult): string {
     lines.push(`✅ La última fue <b>tu mejor precio</b> en los últimos 90 días.`);
   }
 
-  if (res.variantesRelacionadas && res.variantesRelacionadas.length > 0 && lines.length < 6) {
+  if (res.variantesMismaFamilia && res.variantesMismaFamilia.length >= 2) {
+    for (const v of res.variantesMismaFamilia.slice(0, 2)) {
+      if (lines.length >= 6) break;
+      lines.push(
+        `• <b>${escapeTelegramHtml(v.nombre)}</b> (<i>${escapeTelegramHtml(v.presentacion)}</i>): <b>$${formatVe(v.precioTotalUSD)}</b> → <b>$${formatVe(v.precioUnitUSD)}/${escapeTelegramHtml(v.unitTag)}</b> (${escapeTelegramHtml(v.proveedor)})`
+      );
+    }
+  } else if (res.variantesRelacionadas && res.variantesRelacionadas.length > 0 && lines.length < 6) {
     const varsStr = res.variantesRelacionadas
       .slice(0, 2)
       .map(

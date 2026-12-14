@@ -29,7 +29,13 @@ import {
   computeBusinessAnalysis,
   computeBusinessDataQuery,
 } from './serverTelegramInsightsAdvisor.js';
-import type { AdvisorIntentResult } from './serverTelegramAdvisorIntents.js';
+import type { AdvisorIntentResult, AdvisorIntentType } from './serverTelegramAdvisorIntents.js';
+import {
+  FUZZY_SIMILARITY_THRESHOLD,
+  normalizeFuzzyText,
+  scoreFuzzyProductSimilarity,
+  scoreOptionAgainstClarificationReply,
+} from './fuzzyProductMatcher.js';
 
 interface AdvisorTurn {
   role: 'user' | 'assistant';
@@ -45,8 +51,63 @@ export interface AdvisorFollowUpState {
   updatedAt: number;
 }
 
+export interface PendingClarificationOption {
+  id: string;
+  nombre: string;
+  tipo: 'insumo' | 'receta' | 'catalogo' | 'otro';
+  key?: string;
+  metadata?: {
+    precioUnitUSD?: number;
+    unitTag?: string;
+    proveedor?: string;
+  };
+}
+
+export interface PendingClarificationState {
+  chatId: string;
+  intencionOriginal: AdvisorIntentType;
+  preguntaHecha: true;
+  preguntaTexto: string;
+  originalQuestion: string;
+  originalIntent: AdvisorIntentResult;
+  opciones: PendingClarificationOption[];
+  intentos: number;
+  timestamp: number;
+}
+
+export type ClarificationResolutionResult =
+  | {
+      action: 'none';
+    }
+  | {
+      action: 'cancelled';
+      replyHtml: string;
+    }
+  | {
+      action: 'resolved';
+      chosenOption: PendingClarificationOption;
+      intencionOriginal: AdvisorIntentType;
+      originalQuestion: string;
+      originalIntent: AdvisorIntentResult;
+      matchedBy: 'ordinal' | 'nombre' | 'afirmativa';
+    }
+  | {
+      action: 'retry';
+      replyHtml: string;
+      intentos: number;
+    }
+  | {
+      action: 'exhausted';
+      replyHtml: string;
+      intentos: number;
+    }
+  | {
+      action: 'topic_changed';
+    };
+
 const chatHistoryByChatId = new Map<string, AdvisorTurn[]>();
 const followUpStateByChatId = new Map<string, AdvisorFollowUpState>();
+const pendingClarificationByChatId = new Map<string, PendingClarificationState>();
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
 
@@ -92,8 +153,251 @@ export function setChatFollowUpState(
   });
 }
 
+export function getPendingClarification(chatId: string): PendingClarificationState | undefined {
+  const existing = pendingClarificationByChatId.get(chatId);
+  if (!existing) return undefined;
+  if (Date.now() - existing.timestamp >= HISTORY_TTL_MS) {
+    pendingClarificationByChatId.delete(chatId);
+    return undefined;
+  }
+  return existing;
+}
+
+export function setPendingClarification(
+  chatId: string,
+  state: Omit<PendingClarificationState, 'chatId' | 'preguntaHecha' | 'timestamp' | 'intentos'> & {
+    intentos?: number;
+  }
+): void {
+  pendingClarificationByChatId.set(chatId, {
+    ...state,
+    chatId,
+    preguntaHecha: true,
+    intentos: state.intentos ?? 0,
+    timestamp: Date.now(),
+  });
+}
+
+export function clearPendingClarification(chatId: string): void {
+  pendingClarificationByChatId.delete(chatId);
+}
+
+export function formatNumberedClarificationHtml(
+  opciones: PendingClarificationOption[],
+  header?: string,
+  includeCancelHint: boolean = false
+): string {
+  const lines: string[] = [header || '🤔 Elige una opción por número o nombre:'];
+  opciones.forEach((opt, idx) => {
+    const priceSuffix =
+      opt.metadata?.precioUnitUSD && opt.metadata?.unitTag
+        ? ` — <b>$${Number(opt.metadata.precioUnitUSD).toFixed(2)}/${escapeTelegramHtml(opt.metadata.unitTag)}</b>`
+        : '';
+    const provSuffix = opt.metadata?.proveedor ? ` (${escapeTelegramHtml(opt.metadata.proveedor)})` : '';
+    lines.push(`${idx + 1}. <b>${escapeTelegramHtml(opt.nombre)}</b>${priceSuffix}${provSuffix}`);
+  });
+  if (includeCancelHint) {
+    lines.push('Escribe /cancelar para empezar de nuevo.');
+  }
+  return lines.join('\n');
+}
+
+function parseOrdinalIndex(normMsg: string, optionCount: number): number | null {
+  if (optionCount <= 0) return null;
+
+  // Bare number or "opcion N" / "la N" / "el N" / "numero N"
+  const numMatch = normMsg.match(
+    /^(?:la\s+|el\s+|opcion\s+|numero\s+|nro\s+|#\s*)?(\d{1,2})(?:\s*(?:ra|ro|da|do|ta|to|a|o))?$/
+  );
+  if (numMatch?.[1]) {
+    const idx = parseInt(numMatch[1], 10) - 1;
+    return idx >= 0 && idx < optionCount ? idx : null;
+  }
+
+  if (/^(?:la\s+|el\s+)?primer[oa]?$/.test(normMsg)) return optionCount >= 1 ? 0 : null;
+  if (/^(?:la\s+|el\s+)?segund[oa]$/.test(normMsg)) return optionCount >= 2 ? 1 : null;
+  if (/^(?:la\s+|el\s+)?tercer[oa]?$/.test(normMsg)) return optionCount >= 3 ? 2 : null;
+  if (/^(?:la\s+|el\s+)?cuart[oa]$/.test(normMsg)) return optionCount >= 4 ? 3 : null;
+  if (/^(?:la\s+|el\s+)?quint[oa]$/.test(normMsg)) return optionCount >= 5 ? 4 : null;
+  if (/^(?:la\s+|el\s+)?ultim[oa]$/.test(normMsg)) return optionCount >= 1 ? optionCount - 1 : null;
+
+  return null;
+}
+
+function isTopicChangeDuringClarification(normMsg: string, wordCount: number): boolean {
+  if (!normMsg) return false;
+  if (wordCount >= 5) return true;
+  return /\b(cuanto\s+(?:vendi|gaste|deben|esta\s+la\s+tasa|cuesta|sale)|ventas?\s+(?:de|hoy|ayer|semana|mes)|me\s+deben|deudores?|gastos?\s+(?:de|del)|tasa\s+bcv|dolar\s+bcv|euro\s+bcv|presupuesto|cotiza|cotizacion|nueva\s+receta|anotar|anota|gaste\s+\d|compre\s+\d|vendi\s+\d|pague\s+\d|donde\s+(?:compro|compre|comprar|conviene)|que\s+puedes\s+hacer|ayuda|analisis|rentabilidad)\b/.test(
+    normMsg
+  );
+}
+
+/**
+ * Resolves an incoming message against a chat's pending clarification state BEFORE intent detection.
+ */
+export function resolvePendingClarificationAgainstState(
+  pending: PendingClarificationState | undefined,
+  incomingMessage: string
+): { resolution: ClarificationResolutionResult; nextPendingState?: PendingClarificationState | null } {
+  if (!pending) {
+    return { resolution: { action: 'none' } };
+  }
+
+  const raw = (incomingMessage || '').trim();
+  const norm = normalizeFuzzyText(raw);
+  const words = norm ? norm.split(' ').filter(Boolean) : [];
+
+  if (
+    /^\/cancelar\b/i.test(raw) ||
+    /^(?:cancelar|ninguna|ninguno|olvida|olvidalo|dejalo|empezar de nuevo|reiniciar)$/.test(norm)
+  ) {
+    return {
+      resolution: {
+        action: 'cancelled',
+        replyHtml: '👍 Listo, cancelé la consulta anterior. ¿Qué necesitas revisar ahora?',
+      },
+      nextPendingState: null,
+    };
+  }
+
+  // 1. Ordinal / index resolution ("1", "2", "la primera", "la segunda")
+  if (words.length <= 3) {
+    const ordinalIdx = parseOrdinalIndex(norm, pending.opciones.length);
+    if (ordinalIdx !== null && pending.opciones[ordinalIdx]) {
+      return {
+        resolution: {
+          action: 'resolved',
+          chosenOption: pending.opciones[ordinalIdx],
+          intencionOriginal: pending.intencionOriginal,
+          originalQuestion: pending.originalQuestion,
+          originalIntent: pending.originalIntent,
+          matchedBy: 'ordinal',
+        },
+        nextPendingState: null,
+      };
+    }
+  }
+
+  // 2. Fuzzy match against candidate options ("margarina 1kg", "mavesa", "en polvo", "liquida")
+  if (pending.opciones.length > 0 && norm.length >= 2) {
+    const scored = pending.opciones
+      .map((opt) => ({
+        opt,
+        score: scoreOptionAgainstClarificationReply(raw, opt.nombre),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const best = scored[0];
+    const second = scored[1];
+    const clearsThreshold = best && best.score >= 0.55;
+    const isUniqueWinner =
+      !second || best.score - second.score >= 0.12 || best.score >= 0.9;
+
+    if (clearsThreshold && isUniqueWinner && !isTopicChangeDuringClarification(norm, words.length)) {
+      return {
+        resolution: {
+          action: 'resolved',
+          chosenOption: best.opt,
+          intencionOriginal: pending.intencionOriginal,
+          originalQuestion: pending.originalQuestion,
+          originalIntent: pending.originalIntent,
+          matchedBy: 'nombre',
+        },
+        nextPendingState: null,
+      };
+    }
+  }
+
+  // 3. Affirmative answer ("sí", "esa", "ese")
+  const isAffirmative = /^(?:si|sip|claro|esa|ese|eso|esa misma|ese mismo|ok|dale|correcto)$/.test(
+    norm
+  );
+  if (isAffirmative) {
+    if (pending.opciones.length === 1) {
+      return {
+        resolution: {
+          action: 'resolved',
+          chosenOption: pending.opciones[0],
+          intencionOriginal: pending.intencionOriginal,
+          originalQuestion: pending.originalQuestion,
+          originalIntent: pending.originalIntent,
+          matchedBy: 'afirmativa',
+        },
+        nextPendingState: null,
+      };
+    }
+  }
+
+  // 4. Topic change detection -> clear state and let normal pipeline process new message
+  if (isTopicChangeDuringClarification(norm, words.length)) {
+    return {
+      resolution: { action: 'topic_changed' },
+      nextPendingState: null,
+    };
+  }
+
+  // 5. Short unclear reply -> retry (max 2 retries before offering /cancelar)
+  const nextAttempts = (pending.intentos || 0) + 1;
+  if (nextAttempts >= 2) {
+    return {
+      resolution: {
+        action: 'exhausted',
+        intentos: nextAttempts,
+        replyHtml: formatNumberedClarificationHtml(
+          pending.opciones,
+          '🤔 No logré identificar cuál prefieres. Dime el número de la opción:',
+          true
+        ),
+      },
+      nextPendingState: {
+        ...pending,
+        intentos: nextAttempts,
+        timestamp: Date.now(),
+      },
+    };
+  }
+
+  return {
+    resolution: {
+      action: 'retry',
+      intentos: nextAttempts,
+      replyHtml: formatNumberedClarificationHtml(
+        pending.opciones,
+        '🤔 Dime el número o el nombre de cuál quieres revisar:',
+        false
+      ),
+    },
+    nextPendingState: {
+      ...pending,
+      intentos: nextAttempts,
+      timestamp: Date.now(),
+    },
+  };
+}
+
+export function handlePendingClarificationTurn(
+  chatId: string,
+  incomingMessage: string
+): ClarificationResolutionResult {
+  const pending = getPendingClarification(chatId);
+  const { resolution, nextPendingState } = resolvePendingClarificationAgainstState(
+    pending,
+    incomingMessage
+  );
+  if (nextPendingState === null) {
+    clearPendingClarification(chatId);
+  } else if (nextPendingState !== undefined) {
+    pendingClarificationByChatId.set(chatId, nextPendingState);
+  }
+  return resolution;
+}
+
 export function hasRecentChatContext(chatId: string): boolean {
-  return getRecentChatHistory(chatId).length > 0 || Boolean(getChatFollowUpState(chatId));
+  return (
+    getRecentChatHistory(chatId).length > 0 ||
+    Boolean(getChatFollowUpState(chatId)) ||
+    Boolean(getPendingClarification(chatId))
+  );
 }
 
 export function pushChatHistory(chatId: string, userText: string, assistantText: string): void {
@@ -443,11 +747,19 @@ export function buildAdvisorContextSnapshot(params: {
     if (!pk) return false;
     for (const hint of productHintStrings) {
       if (!hint) continue;
-      if (pk === hint || pk.includes(hint) || (hint.length >= 4 && hint.includes(pk))) {
+      if (
+        pk === hint ||
+        pk.includes(hint) ||
+        (hint.length >= 4 && hint.includes(pk)) ||
+        scoreFuzzyProductSimilarity(hint, name).score >= FUZZY_SIMILARITY_THRESHOLD
+      ) {
         return true;
       }
     }
     if (queryTokens.length === 0) return false;
+    if (scoreFuzzyProductSimilarity(queryTokens.join(' '), name).score >= FUZZY_SIMILARITY_THRESHOLD) {
+      return true;
+    }
     const words = normalizeText(name).split(/\s+/).filter(Boolean);
     return queryTokens.some((tok, idx) => {
       const fTok = queryFuzzyTokens[idx];

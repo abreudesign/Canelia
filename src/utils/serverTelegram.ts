@@ -70,13 +70,25 @@ import {
 } from './serverTelegramExpenses.js';
 import {
   answerTelegramQueryWithGemini,
+  clearPendingClarification,
+  formatNumberedClarificationHtml,
   getChatFollowUpState,
+  getPendingClarification,
   getRecentChatHistory,
+  handlePendingClarificationTurn,
   hasRecentChatContext,
+  PendingClarificationOption,
   pushChatHistory,
   setChatFollowUpState,
+  setPendingClarification,
   tryAnswerTelegramQueryDirectlyFromDb,
 } from './serverTelegramAdvisor.js';
+import {
+  extractProductFamilyDisplay,
+  extractProductFamilyKey,
+  FUZZY_SIMILARITY_THRESHOLD,
+  scoreFuzzyProductSimilarity,
+} from './fuzzyProductMatcher.js';
 import {
   AdvisorIntentResult,
   buildAdvisorClarificationMessage,
@@ -1335,6 +1347,7 @@ async function processQueryAndReplyOnTelegram(params: {
   statusMessageId?: number;
   isComparisonCommand?: boolean;
   preDetectedIntent?: AdvisorIntentResult;
+  preResolvedCandidate?: PendingClarificationOption;
   imageBase64?: string;
   mimeType?: string;
 }): Promise<void> {
@@ -1346,6 +1359,7 @@ async function processQueryAndReplyOnTelegram(params: {
     statusMessageId,
     isComparisonCommand = false,
     preDetectedIntent,
+    preResolvedCandidate,
     imageBase64,
     mimeType,
   } = params;
@@ -1479,7 +1493,81 @@ async function processQueryAndReplyOnTelegram(params: {
     }
 
     if (detectedIntent.confianza === 'baja') {
-      const clarMsg = buildAdvisorClarificationMessage(detectedIntent);
+      let clarMsg = buildAdvisorClarificationMessage(detectedIntent);
+      const clarOptions: PendingClarificationOption[] = [];
+
+      if (
+        detectedIntent.intencion === 'costo_receta' ||
+        detectedIntent.intencion === 'presupuesto_pedido'
+      ) {
+        const scoredRecipes = recipes
+          .map((r) => ({
+            rec: r,
+            score: scoreFuzzyProductSimilarity(
+              detectedIntent.receta || question,
+              r.nombre
+            ).score,
+          }))
+          .sort((a, b) => b.score - a.score);
+        const topRecs =
+          scoredRecipes[0]?.score >= FUZZY_SIMILARITY_THRESHOLD
+            ? scoredRecipes
+                .filter((x) => x.score >= FUZZY_SIMILARITY_THRESHOLD)
+                .slice(0, 4)
+            : scoredRecipes.slice(0, 4);
+        for (const item of topRecs) {
+          clarOptions.push({
+            id: item.rec.id,
+            nombre: item.rec.nombre,
+            tipo: 'receta',
+          });
+        }
+      } else if (
+        detectedIntent.intencion === 'consulta_insumo' ||
+        detectedIntent.intencion === 'comparar_precios'
+      ) {
+        const famSeen = new Set<string>();
+        const prodCandidates: Array<{ opt: PendingClarificationOption; score: number }> = [];
+        for (const exp of expenses) {
+          if (!exp?.nombre) continue;
+          const fk = extractProductFamilyKey(exp.nombre);
+          if (!fk || famSeen.has(fk)) continue;
+          const sc = scoreFuzzyProductSimilarity(detectedIntent.producto || question, exp.nombre).score;
+          if (sc >= 0.4) {
+            famSeen.add(fk);
+            prodCandidates.push({
+              score: sc,
+              opt: {
+                id: exp.id,
+                nombre: extractProductFamilyDisplay(exp.nombre),
+                tipo: 'insumo',
+                key: fk,
+              },
+            });
+          }
+        }
+        prodCandidates.sort((a, b) => b.score - a.score);
+        for (const item of prodCandidates.slice(0, 4)) {
+          clarOptions.push(item.opt);
+        }
+      }
+
+      if (clarOptions.length >= 2 && !/\n1\.\s/.test(clarMsg)) {
+        clarMsg = `${clarMsg}\n${clarOptions
+          .map((o, idx) => `${idx + 1}. <b>${escapeTelegramHtml(o.nombre)}</b>`)
+          .join('\n')}`;
+      }
+
+      if (clarOptions.length > 0) {
+        setPendingClarification(chatKey, {
+          intencionOriginal: detectedIntent.intencion,
+          preguntaTexto: clarMsg,
+          originalQuestion: question,
+          originalIntent: detectedIntent,
+          opciones: clarOptions,
+        });
+      }
+
       await deliverReply(clarMsg);
       pushChatHistory(String(chatId), question, clarMsg);
       state.lastProcessedAt = Date.now();
@@ -1679,16 +1767,42 @@ async function processQueryAndReplyOnTelegram(params: {
         activeMessageId = placeholder.messageId;
       }
 
+      const effectiveRecipeList =
+        preResolvedCandidate?.tipo === 'receta' && preResolvedCandidate.id
+          ? recipes.filter((r) => r.id === preResolvedCandidate.id)
+          : recipes;
+
       const costRes = computeRecipeCostBreakdown({
         question,
         intent: detectedIntent,
-        recipes,
+        recipes: effectiveRecipeList.length > 0 ? effectiveRecipeList : recipes,
         expenses,
         usdRate: rates.usd,
         eurRate: rates.eur,
       });
 
-      const answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
+      let answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
+      if (!costRes.encontrada && recipes.length > 0) {
+        const recipeOpts: PendingClarificationOption[] = recipes.slice(0, 5).map((r) => ({
+          id: r.id,
+          nombre: r.nombre,
+          tipo: 'receta',
+        }));
+        answerHtml = formatNumberedClarificationHtml(
+          recipeOpts,
+          '🤔 No ubiqué esa receta exacta. Elige cuál quieres revisar por número o nombre:'
+        );
+        setPendingClarification(chatKey, {
+          intencionOriginal: 'costo_receta',
+          preguntaTexto: answerHtml,
+          originalQuestion: question,
+          originalIntent: detectedIntent,
+          opciones: recipeOpts,
+        });
+      } else {
+        clearPendingClarification(chatKey);
+      }
+
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, {
         lastIntent: 'costo_receta',
@@ -1746,7 +1860,7 @@ async function processQueryAndReplyOnTelegram(params: {
       return;
     }
 
-    // TAREA B4-A — Handler estrella: consulta_insumo (última compra 90d, mejor histórico, veredicto % o ranking de proveedores)
+    // TAREA B4-A + B1.5 — Handler estrella: consulta_insumo (última compra 90d, mejor histórico, veredicto %, familias y aclaración con memoria)
     if (detectedIntent.intencion === 'consulta_insumo') {
       const ingRes = analyzeIngredientQuery({
         question: effectiveQuestion,
@@ -1755,11 +1869,24 @@ async function processQueryAndReplyOnTelegram(params: {
         observedPrices,
         usdRate: rates.usd,
         todayDate: getCaracasTodayDate(),
+        resolvedCandidate:
+          preResolvedCandidate?.tipo === 'insumo' ? preResolvedCandidate : undefined,
       });
       const answerHtml = formatIngredientQueryHtml(ingRes);
       console.log(
         `[TelegramAdvisor B4-A] consulta_insumo buscado="${ingRes.productoBuscado}" resuelto="${ingRes.productoResuelto || ''}" modo=${ingRes.modo} compras90d=${ingRes.totalComprasEnVentana} proveedores=${ingRes.rankingProveedores.length} aclaracion=${Boolean(ingRes.necesitaAclaracion)}`
       );
+      if (ingRes.necesitaAclaracion && ingRes.opcionesAclaracionDetalle?.length) {
+        setPendingClarification(chatKey, {
+          intencionOriginal: 'consulta_insumo',
+          preguntaTexto: answerHtml,
+          originalQuestion: question,
+          originalIntent: detectedIntent,
+          opciones: ingRes.opcionesAclaracionDetalle,
+        });
+      } else {
+        clearPendingClarification(chatKey);
+      }
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, {
         lastIntent: 'consulta_insumo',
@@ -2427,12 +2554,23 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
-    // Commands /start or /ayuda
+    // Commands /start, /ayuda, or /cancelar
     if (msg.text && (msg.text.startsWith('/start') || msg.text.startsWith('/ayuda'))) {
+      clearPendingClarification(String(chatId));
       await sendServerTelegramMessage(
         token,
         chatId,
         buildAdvisorInternalHelpHtml(chatId, fromUser)
+      );
+      return null;
+    }
+
+    if (msg.text && /^\/cancelar\b/i.test(msg.text.trim())) {
+      clearPendingClarification(String(chatId));
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        '👍 Listo, empecemos de nuevo. ¿Qué necesitas consultar o registrar?'
       );
       return null;
     }
@@ -2645,6 +2783,48 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         await sendServerTelegramMessage(token, chatId, voiceErrMsg);
         return null;
       }
+    }
+
+    // 3.5. TAREA B1.5 — Revisar aclaración pendiente ANTES de filtro de longitud o detección de intención
+    const pendingClar = getPendingClarification(String(chatId));
+    if (pendingClar && incomingText.trim().length > 0) {
+      const clarResult = handlePendingClarificationTurn(String(chatId), incomingText);
+      if (clarResult.action === 'cancelled') {
+        isReadOnlyQuery = true;
+        await sendServerTelegramMessage(token, chatId, clarResult.replyHtml);
+        return null;
+      }
+      if (clarResult.action === 'retry' || clarResult.action === 'exhausted') {
+        isReadOnlyQuery = true;
+        await sendServerTelegramMessage(token, chatId, clarResult.replyHtml);
+        return null;
+      }
+      if (clarResult.action === 'resolved') {
+        isReadOnlyQuery = true;
+        const opt = clarResult.chosenOption;
+        console.log(
+          `[TelegramAdvisor B1.5] Aclaración resuelta (${clarResult.matchedBy}): "${incomingText.trim()}" -> "${opt.nombre}" (id=${opt.id}, intent=${clarResult.intencionOriginal})`
+        );
+        const resolvedIntent: AdvisorIntentResult = {
+          ...clarResult.originalIntent,
+          intencion: clarResult.intencionOriginal,
+          confianza: 'alta',
+          preguntaAclaracion: undefined,
+          ...(opt.tipo === 'receta'
+            ? { receta: opt.nombre }
+            : { producto: opt.nombre }),
+        };
+        await processQueryAndReplyOnTelegram({
+          token,
+          chatId,
+          question: clarResult.originalQuestion,
+          fromUser,
+          preDetectedIntent: resolvedIntent,
+          preResolvedCandidate: opt,
+        });
+        return null;
+      }
+      // action === 'topic_changed': estado limpiado; sigue flujo normal del mensaje nuevo
     }
 
     if (incomingText.trim().length <= 3) {

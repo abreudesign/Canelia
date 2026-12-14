@@ -7,7 +7,17 @@ import {
   recalculateRecipeCosts,
 } from '../src/utils/recipeCostEngine.js';
 import { classifyTelegramMessageIntent } from '../src/utils/serverTelegramExpenses.js';
-import { buildAdvisorContextSnapshot } from '../src/utils/serverTelegramAdvisor.js';
+import {
+  buildAdvisorContextSnapshot,
+  clearPendingClarification,
+  getPendingClarification,
+  handlePendingClarificationTurn,
+  setPendingClarification,
+} from '../src/utils/serverTelegramAdvisor.js';
+import {
+  extractProductFamilyKey,
+  scoreFuzzyProductSimilarity,
+} from '../src/utils/fuzzyProductMatcher.js';
 import { computeRecipeCostBreakdown } from '../src/utils/serverTelegramRecipesAdvisor.js';
 import {
   analyzeIngredientQuery,
@@ -325,4 +335,193 @@ assert.equal(
   '12-slice cost per piece must match web recipeCostEngine exactly'
 );
 
-console.log('✅ All B0 & B4-A regression checks passed!');
+// 5. B1.5 Regression Checks
+// 5a) Word order & trivial plurals: "mavesa margarina" == "Margarina Mavesa 1KG" == "Margarina Mavesa 500g"
+assert.equal(
+  extractProductFamilyKey('mavesa margarina'),
+  extractProductFamilyKey('Margarina Mavesa 1KG')
+);
+assert.equal(
+  extractProductFamilyKey('margarinas mavesa'),
+  extractProductFamilyKey('Margarina Mavesa 500g')
+);
+assert.ok(
+  scoreFuzzyProductSimilarity('mavesa margarina', 'Margarina Mavesa 1KG').exactFamilyMatch,
+  'Inverted word order must count as exact family match'
+);
+
+const margarinaExpenses: ExpenseItem[] = [
+  makeExpense({
+    id: 'm-1kg',
+    nombre: 'Margarina Mavesa 1KG',
+    proveedor: 'SATURNO',
+    cantidad: 1,
+    unidad: 'kg',
+    pesoOContenido: '1 kg',
+    costoUSD: 3.5,
+    costoBs: 3.5 * USD_RATE,
+    fecha: '2026-12-12',
+    createdAt: 1765540800000,
+  }),
+  makeExpense({
+    id: 'm-500g',
+    nombre: 'Margarina Mavesa 500g',
+    proveedor: 'MARAPLUS',
+    cantidad: 1,
+    unidad: 'g',
+    pesoOContenido: '500 g',
+    costoUSD: 2.3, // $4.60/kg vs $3.50/kg -> +31.4% (>15%)
+    costoBs: 2.3 * USD_RATE,
+    fecha: '2026-12-10',
+    createdAt: 1765368000000,
+  }),
+  makeExpense({
+    id: 'm-estancia',
+    nombre: 'Margarina La Estancia 1KG',
+    proveedor: 'FAMILIA',
+    cantidad: 1,
+    unidad: 'kg',
+    pesoOContenido: '1 kg',
+    costoUSD: 3.1,
+    costoBs: 3.1 * USD_RATE,
+    fecha: '2026-12-09',
+  }),
+];
+
+// Criterion a): "Donde compro la mavesa margarina?" -> resolves directly without clarification, AND shows both >15% divergent variants
+assert.equal(classifyTelegramMessageIntent('Donde compro la mavesa margarina?', [], false), 'query');
+const mavesaRes = analyzeIngredientQuery({
+  question: 'Donde compro la mavesa margarina?',
+  intent: { intencion: 'consulta_insumo', producto: 'mavesa margarina', confianza: 'alta' },
+  expenses: margarinaExpenses,
+  usdRate: USD_RATE,
+  todayDate: TODAY,
+});
+assert.equal(Boolean(mavesaRes.necesitaAclaracion), false, 'Same family Margarina Mavesa must NOT ask clarification');
+assert.equal(mavesaRes.encontrado, true);
+assert.equal(mavesaRes.rankingProveedores[0].proveedor, 'SATURNO');
+assert.ok(
+  mavesaRes.variantesMismaFamilia && mavesaRes.variantesMismaFamilia.length === 2,
+  'Variants differing by >15% in same family must both be reported'
+);
+const mavesaHtml = formatIngredientQueryHtml(mavesaRes);
+assert.ok(mavesaHtml.includes('Margarina Mavesa 1KG') && mavesaHtml.includes('Margarina Mavesa 500g'));
+
+// Criterion b): Clarification asked -> reply "1" -> resolves directly & NEVER repeats question
+const chatTestB = 'test-chat-b';
+clearPendingClarification(chatTestB);
+assert.equal(ambigRes.necesitaAclaracion, true);
+assert.ok(ambigRes.opcionesAclaracionDetalle && ambigRes.opcionesAclaracionDetalle.length === 2);
+
+setPendingClarification(chatTestB, {
+  intencionOriginal: 'consulta_insumo',
+  preguntaTexto: formatIngredientQueryHtml(ambigRes),
+  originalQuestion: '¿Cuál fue el costo de la leche?',
+  originalIntent: { intencion: 'consulta_insumo', producto: 'leche', confianza: 'alta' },
+  opciones: ambigRes.opcionesAclaracionDetalle!,
+});
+
+const resolvedByOrdinal = handlePendingClarificationTurn(chatTestB, '1');
+assert.equal(resolvedByOrdinal.action, 'resolved');
+if (resolvedByOrdinal.action === 'resolved') {
+  assert.equal(resolvedByOrdinal.matchedBy, 'ordinal');
+  assert.equal(resolvedByOrdinal.chosenOption.nombre, ambigRes.opcionesAclaracionDetalle![0].nombre);
+  const directFollowUp = analyzeIngredientQuery({
+    question: resolvedByOrdinal.originalQuestion,
+    intent: { ...resolvedByOrdinal.originalIntent, producto: resolvedByOrdinal.chosenOption.nombre },
+    expenses: ambigLecheExpenses,
+    usdRate: USD_RATE,
+    todayDate: TODAY,
+    resolvedCandidate: resolvedByOrdinal.chosenOption,
+  });
+  assert.equal(Boolean(directFollowUp.necesitaAclaracion), false, 'Must NEVER repeat clarification after resolving option 1');
+  assert.equal(directFollowUp.encontrado, true);
+}
+assert.equal(getPendingClarification(chatTestB), undefined, 'Pending clarification must clear once resolved');
+
+// Also test fuzzy name & ordinal "la segunda"
+setPendingClarification(chatTestB, {
+  intencionOriginal: 'consulta_insumo',
+  preguntaTexto: '¿Margarina 1KG o Mavesa?',
+  originalQuestion: '¿Cuánto salió?',
+  originalIntent: { intencion: 'consulta_insumo', confianza: 'baja' },
+  opciones: [
+    { id: 'id-1', nombre: 'MARGARINA LA ESTANCIA 1KG', tipo: 'insumo' },
+    { id: 'id-2', nombre: 'Margarina Mavesa', tipo: 'insumo' },
+  ],
+});
+const byName = handlePendingClarificationTurn(chatTestB, 'mavesa');
+assert.equal(byName.action, 'resolved');
+if (byName.action === 'resolved') {
+  assert.equal(byName.chosenOption.id, 'id-2');
+}
+
+// Test retry exhaustion (2 retries -> lists numbered options + /cancelar) and /cancelar
+setPendingClarification(chatTestB, {
+  intencionOriginal: 'consulta_insumo',
+  preguntaTexto: '¿Cuál leche?',
+  originalQuestion: '¿Costo leche?',
+  originalIntent: { intencion: 'consulta_insumo', confianza: 'alta' },
+  opciones: ambigRes.opcionesAclaracionDetalle!,
+});
+const r1 = handlePendingClarificationTurn(chatTestB, 'esa');
+assert.equal(r1.action, 'retry');
+const r2 = handlePendingClarificationTurn(chatTestB, 'hmm');
+assert.equal(r2.action, 'exhausted');
+if (r2.action === 'exhausted') {
+  assert.ok(r2.replyHtml.includes('/cancelar'));
+}
+const rCancel = handlePendingClarificationTurn(chatTestB, '/cancelar');
+assert.equal(rCancel.action, 'cancelled');
+assert.equal(getPendingClarification(chatTestB), undefined);
+
+// Criterion c): "¿Cuál fue el costo de la leche?" with ONLY ONE milk family (even 2 pack sizes) -> direct answer, NO clarification
+const singleFamilyMilkExpenses: ExpenseItem[] = [
+  makeExpense({
+    id: 'lm-1',
+    nombre: 'Leche Entera 1L',
+    proveedor: 'SATURNO',
+    cantidad: 1,
+    unidad: 'L',
+    pesoOContenido: '1 L',
+    costoUSD: 1.4,
+    costoBs: 1.4 * USD_RATE,
+    fecha: '2026-12-12',
+  }),
+  makeExpense({
+    id: 'lm-2',
+    nombre: 'Leche Entera 900ml',
+    proveedor: 'MARAPLUS',
+    cantidad: 1,
+    unidad: 'ml',
+    pesoOContenido: '900 ml',
+    costoUSD: 1.25,
+    costoBs: 1.25 * USD_RATE,
+    fecha: '2026-12-08',
+  }),
+];
+const singleMilkRes = analyzeIngredientQuery({
+  question: '¿Cuál fue el costo de la leche?',
+  intent: { intencion: 'consulta_insumo', producto: 'leche', confianza: 'alta' },
+  expenses: singleFamilyMilkExpenses,
+  usdRate: USD_RATE,
+  todayDate: TODAY,
+});
+assert.equal(Boolean(singleMilkRes.necesitaAclaracion), false, 'Single milk family must NEVER trigger clarification');
+assert.equal(singleMilkRes.encontrado, true);
+assert.equal(singleMilkRes.ultimaCompra?.proveedor, 'SATURNO');
+
+// Criterion d): Topic change mid-clarification ("¿cuánto vendí hoy?") -> clears pending state & lets new topic proceed
+const chatTestD = 'test-chat-d';
+setPendingClarification(chatTestD, {
+  intencionOriginal: 'consulta_insumo',
+  preguntaTexto: '¿Leche líquida o en polvo?',
+  originalQuestion: '¿Cuál fue el costo de la leche?',
+  originalIntent: { intencion: 'consulta_insumo', producto: 'leche', confianza: 'alta' },
+  opciones: ambigRes.opcionesAclaracionDetalle!,
+});
+const topicChangeRes = handlePendingClarificationTurn(chatTestD, '¿cuánto vendí hoy?');
+assert.equal(topicChangeRes.action, 'topic_changed');
+assert.equal(getPendingClarification(chatTestD), undefined, 'Topic change must clear pending clarification state');
+
+console.log('✅ All B0, B1.5 & B4-A regression checks passed!');
