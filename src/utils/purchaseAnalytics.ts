@@ -19,6 +19,9 @@ export interface ProductSupplierComparison {
   unidad: NormalizedUnit;
   ultimaFecha: string; // YYYY-MM-DD de la última compra con este proveedor
   nCompras: number;
+  presentacionLabel?: string; // ej. "1 kg", "900 g", "1 bolsa · 400g"
+  precioTotalBs?: number; // Monto total pagado en la última compra
+  precioTotalUSD?: number; // Monto total en USD de la última compra
 }
 
 export interface CheaperAlternative {
@@ -624,17 +627,42 @@ export function compararPorProducto(
       }
     }
 
-    const comparisons: ProductSupplierComparison[] = Array.from(bySupplier.values()).map((item) => ({
-      producto: productKey,
-      productoDisplay,
-      proveedor: item.proveedor,
-      proveedorKey: item.proveedorKey,
-      precioUnit: item.latestEntry.unitPrice.precioBs,
-      precioUnitUSD: item.latestEntry.unitPrice.precioUSD,
-      unidad: dominantUnit,
-      ultimaFecha: item.latestEntry.expense.fecha || '',
-      nCompras: item.nCompras,
-    }));
+    const comparisons: ProductSupplierComparison[] = Array.from(bySupplier.values()).map((item) => {
+      const exp = item.latestEntry.expense;
+      const totalBs =
+        exp.costoBs > 0
+          ? exp.costoBs
+          : exp.costoUSD > 0 && exp.tasaDolar > 0
+          ? exp.costoUSD * exp.tasaDolar
+          : item.latestEntry.unitPrice.precioBs;
+      const totalUSD =
+        exp.costoUSD > 0
+          ? exp.costoUSD
+          : exp.tasaDolar > 0
+          ? totalBs / exp.tasaDolar
+          : item.latestEntry.unitPrice.precioUSD;
+      const presentacionLabel = buildPresentationLabel(
+        exp.cantidad,
+        exp.unidad,
+        exp.pesoOContenido,
+        exp.nombre
+      );
+
+      return {
+        producto: productKey,
+        productoDisplay,
+        proveedor: item.proveedor,
+        proveedorKey: item.proveedorKey,
+        precioUnit: item.latestEntry.unitPrice.precioBs,
+        precioUnitUSD: item.latestEntry.unitPrice.precioUSD,
+        unidad: dominantUnit,
+        ultimaFecha: exp.fecha || '',
+        nCompras: item.nCompras,
+        presentacionLabel,
+        precioTotalBs: totalBs,
+        precioTotalUSD: totalUSD,
+      };
+    });
 
     comparisons.sort((a, b) => {
       if (Math.abs(a.precioUnit - b.precioUnit) > 0.0001) {
@@ -963,16 +991,46 @@ export interface CombinedSupplierPriceEntry {
   observedRecord?: SupplierObservedPrice;
 }
 
-function buildPresentationLabel(
+export function buildPresentationLabel(
   cantidad: number,
   unidad: string,
-  pesoOContenido?: string
+  pesoOContenido?: string,
+  nombre?: string
 ): string {
   const q = Number.isFinite(cantidad) && cantidad > 0 ? cantidad : 1;
   const u = (unidad || 'unidad').trim();
-  const cap = (pesoOContenido || '').trim();
+  let cap = (pesoOContenido || '').trim();
+
+  if (!cap && nombre) {
+    const normU = normalizeForParsing(u);
+    const isAlreadyMassOrVol =
+      normU === 'kg' ||
+      normU === 'g' ||
+      normU === 'gr' ||
+      normU === 'l' ||
+      normU === 'lt' ||
+      normU === 'ml' ||
+      normU.includes('kilo') ||
+      normU.includes('gramo') ||
+      normU.includes('litro') ||
+      normU.includes('mililitro');
+    if (!isAlreadyMassOrVol) {
+      const m = nombre.match(
+        /\b(\d+(?:[.,]\d+)?\s*(?:kg|kilos?|g|gr|gramos?|l|lt|lts|litros?|ml|mililitros?|lb|lbs|oz))\b/i
+      );
+      if (m?.[1]) {
+        cap = m[1].trim();
+      }
+    }
+  }
+
   if (cap) {
-    if (q > 1 || (u && u !== 'unidad')) {
+    const normCap = normalizeForParsing(cap).replace(/\s+/g, '');
+    const normQtyUnit = normalizeForParsing(`${q} ${u}`).replace(/\s+/g, '');
+    if (normCap === normQtyUnit) {
+      return `${q} ${u}`;
+    }
+    if (q > 1 || (u && !/^(?:unidad|unidades|u|ud|uds)$/i.test(u))) {
       return `${q} ${u} · ${cap}`;
     }
     return cap;
@@ -1010,10 +1068,12 @@ export function combinarPreciosRealesYObservados(
         proveedorKey: row.proveedorKey,
         precioUnitBs: row.precioUnit,
         precioUnitUSD: row.precioUnitUSD,
-        precioTotalBs: row.precioUnit,
-        precioTotalUSD: row.precioUnitUSD,
+        precioTotalBs: row.precioTotalBs ?? row.precioUnit,
+        precioTotalUSD: row.precioTotalUSD ?? row.precioUnitUSD,
         unidad: row.unidad,
-        presentacionLabel: `1 ${row.unidad === 'litro' ? 'L' : row.unidad === 'unidad' ? 'u' : 'kg'}`,
+        presentacionLabel:
+          row.presentacionLabel ||
+          `1 ${row.unidad === 'litro' ? 'L' : row.unidad === 'unidad' ? 'u' : 'kg'}`,
         ultimaFecha: row.ultimaFecha,
         fuenteTipo: 'compra_real',
         nCompras: row.nCompras,

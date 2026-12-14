@@ -6,6 +6,7 @@ export type AdvisorIntentType =
   | 'presupuesto_pedido'
   | 'costo_receta'
   | 'nueva_receta'
+  | 'consulta_insumo'
   | 'comparar_precios'
   | 'conviene_esta_compra'
   | 'anotar_precio_proveedor'
@@ -42,6 +43,7 @@ const VALID_INTENTS: AdvisorIntentType[] = [
   'presupuesto_pedido',
   'costo_receta',
   'nueva_receta',
+  'consulta_insumo',
   'comparar_precios',
   'conviene_esta_compra',
   'anotar_precio_proveedor',
@@ -193,17 +195,25 @@ function deterministicFallbackIntent(message: string): AdvisorIntentResult {
   const hasRecipeWord = /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho)\b/.test(
     norm
   );
+  const hasExplicitInlineVsOrPrices =
+    /\b(vs|versus|contra)\b/.test(norm) ||
+    /\$\s*\d+|\d+(?:[.,]\d+)?\s*(?:\$|usd|dolares?|dolar|bs|bolivares)\b/.test(norm) ||
+    /\bprecios?\s+(?:tengo|anotados?|guardados?|en)\b/.test(norm);
+
+  if (hasExplicitInlineVsOrPrices || /\b(compara|comparar|comparame|comparacion|comparativa)\b/.test(norm)) {
+    return { intencion: 'comparar_precios', confianza: 'media' };
+  }
 
   if (
-    /\b(compara|comparar|comparame|comparacion|comparativa|donde.*barato|donde.*conviene|mejor precio|quien.*barato|precios?\s+(?:tengo|anotados?|guardados?|en))\b/.test(
+    /\b(donde\s+(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat)|quien.*barato|mejor precio)\b/.test(
       norm
     ) ||
     (!hasRecipeWord &&
-      /\b(?:cual\s+es\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l)?|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale)|a\s+(?:cuanto|como)\s+esta)\b/.test(
+      /\b(?:cual\s+(?:es|fue)\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l|los|las)?|como\s+(?:estuvo|esta|salio)\s+(?:el\s+)?precio|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale)|a\s+(?:cuanto|como)\s+esta)\b/.test(
         norm
       ))
   ) {
-    return { intencion: 'comparar_precios', confianza: 'media' };
+    return { intencion: 'consulta_insumo', confianza: 'media' };
   }
 
   if (/\b(deja mas ganancia|dejan mas ganancia|mas rentable|menos rentable|tendencia|(?:a?\s*donde|adonde) se va (?:la plata|el dinero)|analisis|margenes.*mes|mas dinero)\b/.test(norm)) {
@@ -295,15 +305,16 @@ Devuelve EXCLUSIVAMENTE un objeto JSON válido con la intención detectada y sus
 
 INTENCIONES PERMITIDAS:
 1. "presupuesto_pedido": Pide calcular el presupuesto/costo de un pedido personalizado por ingredientes ("lleva X, Y, Z...") o escalar una receta existente ("presupuesto de torta de 1 kilo con nevado", "¿cuánto cobrar por...?").
-2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una RECETA, TORTA o POSTRE terminado ("¿Cuánto me cuesta hacer la torta de vainilla?"). Si pregunta por el precio o costo de un INGREDIENTE, INSUMO o MARCA DE PRODUCTO (ej. leche, leche en polvo catatumbo, harina, azúcar, huevos), usa SIEMPRE "comparar_precios", NUNCA "costo_receta".
+2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una RECETA, TORTA o POSTRE terminado ("¿Cuánto me cuesta hacer la torta de vainilla?", "¿Cuánto me cuesta la torta de piña con 12 pedazos?"). Si pregunta por el precio, costo o proveedor de un INGREDIENTE, INSUMO o MARCA DE PRODUCTO (ej. leche, azúcar, huevos, harina, leche en polvo catatumbo), usa SIEMPRE "consulta_insumo", NUNCA "costo_receta".
 3. "nueva_receta": Pide guardar/crear/registrar una nueva receta dictando sus ingredientes.
-4. "comparar_precios": Pregunta por el precio o costo de un insumo/producto (aunque sea de un solo dato o sin decir "comparar": "¿Cuál es el precio de la leche?", "Cuál es el costo de la leche en polvo catatumbo", "¿Cuánto me salió la leche?"), compara precios entre proveedores O pregunta qué precios hay guardados en un proveedor ("¿Dónde me conviene comprar la harina?", "compara azúcar en Saturno vs Familia", "¿Qué precios tengo anotados en Saturno?").
-5. "conviene_esta_compra": Está en la tienda/supermercado evaluando si comprar un producto a un precio dado (texto o foto+caption: "Estoy en el super, el azúcar está a 3.50, ¿la compro?").
-6. "anotar_precio_proveedor": Pide ANOTAR, GUARDAR o SUBIR un precio visto en un proveedor/comercio SIN comprarlo y SIN sumarlo a gastos/costos ("Anota precio: lata de maíz 300g en Saturno a 280 Bs", "Guarda sin comprar la mantequilla 500g en Maraplus a $4.50", "/anotarprecio ..."). NUNCA es un gasto real.
-7. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
-8. "analisis_negocio": Pide análisis profundo o ranking: cuál torta deja más ganancia, tendencias de insumos, dónde se va la plata, márgenes bajando.
-9. "ayuda": Pide saber qué hace el bot o comandos (/ayuda).
-10. "otro": Saludo simple, tema ajeno al negocio o mensaje que no encaja arriba.
+4. "consulta_insumo": Pregunta por el costo, último precio, mejor precio, historial o dónde comprar/conviene un INSUMO o PRODUCTO específico ("¿Cuál fue el costo de la leche?", "¿Dónde compro el azúcar?", "¿Dónde compré la leche más barata?", "¿Cómo estuvo el precio de los huevos?", "Cuál es el costo de la leche en polvo catatumbo", "¿Cuánto me salió la leche?").
+5. "comparar_precios": Compara ofertas explícitas con precios escritos en el mensaje ("compara harina a $1.20 vs 1kg a $1.40") O pide listar qué precios anotados hay guardados dentro de un proveedor específico ("¿Qué precios tengo anotados en Saturno?").
+6. "conviene_esta_compra": Está en la tienda/supermercado evaluando si comprar un producto a un precio dado (texto o foto+caption: "Estoy en el super, el azúcar está a 3.50, ¿la compro?").
+7. "anotar_precio_proveedor": Pide ANOTAR, GUARDAR o SUBIR un precio visto en un proveedor/comercio SIN comprarlo y SIN sumarlo a gastos/costos ("Anota precio: lata de maíz 300g en Saturno a 280 Bs", "Guarda sin comprar la mantequilla 500g en Maraplus a $4.50", "/anotarprecio ..."). NUNCA es un gasto real.
+8. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
+9. "analisis_negocio": Pide análisis profundo o ranking: cuál torta deja más ganancia, tendencias de insumos, dónde se va la plata, márgenes bajando.
+10. "ayuda": Pide saber qué hace el bot o comandos (/ayuda).
+11. "otro": Saludo simple, tema ajeno al negocio o mensaje que no encaja arriba.
 
 DATOS REALES DE REFERENCIA EN FIREBASE (úsalos para reconocer nombres exactos si coinciden):
 - Recetas registradas: [${recipeNames || 'ninguna'}]
@@ -315,18 +326,30 @@ EJEMPLOS FEW-SHOT REALES:
   -> {"intencion":"presupuesto_pedido","receta":"torta tres leches","ingredientes":[{"nombre":"fresa"},{"nombre":"azúcar","cantidad":500,"unidad":"g"},{"nombre":"leche","cantidad":400,"unidad":"ml"},{"nombre":"harina","cantidad":400,"unidad":"g"}],"adicionales":["nevado"],"confianza":"alta"}
 - "¿Cuánto me cuesta hacer la torta de vainilla?"
   -> {"intencion":"costo_receta","receta":"torta de vainilla","confianza":"alta"}
+- "¿Cuánto me cuesta la torta de piña con 12 pedazos?"
+  -> {"intencion":"costo_receta","receta":"torta de piña","cantidad":12,"unidad":"porciones","confianza":"alta"}
 - "Crea nueva receta torta de zanahoria: 300g harina, 250g azúcar, 4 huevos"
   -> {"intencion":"nueva_receta","receta":"torta de zanahoria","ingredientes":[{"nombre":"harina","cantidad":300,"unidad":"g"},{"nombre":"azúcar","cantidad":250,"unidad":"g"},{"nombre":"huevos","cantidad":4,"unidad":"unidad"}],"confianza":"alta"}
+- "¿Cuál fue el costo de la leche?"
+  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
+- "¿Dónde compro el azúcar?"
+  -> {"intencion":"consulta_insumo","producto":"azúcar","confianza":"alta"}
+- "¿Dónde compré la leche más barata?"
+  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
+- "¿Cómo estuvo el precio de los huevos?"
+  -> {"intencion":"consulta_insumo","producto":"huevos","confianza":"alta"}
 - "¿Dónde me conviene comprar la harina?"
-  -> {"intencion":"comparar_precios","producto":"harina","confianza":"alta"}
+  -> {"intencion":"consulta_insumo","producto":"harina","confianza":"alta"}
 - "Cuál es el precio de la leche"
-  -> {"intencion":"comparar_precios","producto":"leche","confianza":"alta"}
+  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
 - "Cuál es el costo de la leche en polvo catatumbo"
-  -> {"intencion":"comparar_precios","producto":"leche en polvo catatumbo","confianza":"alta"}
+  -> {"intencion":"consulta_insumo","producto":"leche en polvo catatumbo","confianza":"alta"}
 - "¿Cuánto me salió la leche?"
-  -> {"intencion":"comparar_precios","producto":"leche","confianza":"alta"}
+  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
 - "¿Qué precios tengo anotados en Saturno?"
   -> {"intencion":"comparar_precios","proveedorOferta":"Saturno","confianza":"alta"}
+- "Compara harina 900g a $1.20 vs 1kg a $1.40"
+  -> {"intencion":"comparar_precios","producto":"harina","confianza":"alta"}
 - "Estoy en el super, el azúcar está a 3.50, ¿la compro?"
   -> {"intencion":"conviene_esta_compra","producto":"azúcar","cantidad":1,"unidad":"kg","precioOferta":3.5,"monedaOferta":"USD","confianza":"alta"}
 - "Anota precio sin comprar: lata de maíz 300g en Saturno a 280 Bs"
@@ -342,7 +365,7 @@ EJEMPLOS FEW-SHOT REALES:
 
 REGLAS CRÍTICAS DE CONFIANZA:
 - Si el mensaje es ambiguo o le falta el sujeto principal y NO se deduce del historial reciente, marca "confianza": "baja" y redacta UNA sola "preguntaAclaracion" corta y directa en español criollo. Nunca adivines.
-- Si es un follow-up corto (ej. "¿y con nevado?") y el historial reciente aclara la receta/pedido, hereda el sujeto con confianza "media" o "alta".`;
+- Si es un follow-up corto (ej. "¿y con nevado?", "en polvo", "líquida") y el historial reciente aclara la receta/insumo, hereda el sujeto con confianza "media" o "alta".`;
 
   const responseSchema = {
     type: Type.OBJECT,
@@ -350,7 +373,7 @@ REGLAS CRÍTICAS DE CONFIANZA:
       intencion: {
         type: Type.STRING,
         description:
-          'presupuesto_pedido | costo_receta | nueva_receta | comparar_precios | conviene_esta_compra | anotar_precio_proveedor | consultar_dato | analisis_negocio | ayuda | otro',
+          'presupuesto_pedido | costo_receta | nueva_receta | consulta_insumo | comparar_precios | conviene_esta_compra | anotar_precio_proveedor | consultar_dato | analisis_negocio | ayuda | otro',
       },
       receta: { type: Type.STRING, description: 'Nombre de la receta si aplica.' },
       ingredientes: {

@@ -51,6 +51,7 @@ export interface RecipeCostAdvisorResult {
     margenPct: number;
     diagnosticoMargen: string;
   };
+  pesoFinalGramos?: number;
   topIngredientesCostosos: Array<{
     nombre: string;
     cantidad: number;
@@ -58,11 +59,28 @@ export interface RecipeCostAdvisorResult {
     costoUSD: number;
     porcentajeDelCosto: number;
   }>;
+  ingredientesCompletos?: Array<{
+    nombre: string;
+    cantidad: number;
+    unidad: string;
+    categoria: string;
+    costoRefUSD: number;
+    unidadRef: string;
+    costoUSD: number;
+    costoBs: number;
+    porcentajeDelCosto: number;
+    origenPrecio?: string;
+  }>;
   cortesPedazos?: Array<{
     pedazos: number;
+    pesoPorPorcionGramos?: number;
     costoPedazoUSD: number;
+    costoPedazoBs: number;
     precioPedazoUSD: number;
     precioPedazoBs: number;
+    costoTotalTandaUSD?: number;
+    precioTotalTandaUSD?: number;
+    gananciaTotalTandaUSD?: number;
     margenPct: number;
   }>;
   escenariosPrecio?: Array<{
@@ -220,15 +238,31 @@ export function computeRecipeCostBreakdown(params: {
   }
 
   const baseForPct = totalUSD > 0 ? totalUSD : 1;
-  const topIngredientesCostosos = [...(matched.ingredientes || [])]
-    .sort((a, b) => (b.costoTotalUSD || 0) - (a.costoTotalUSD || 0))
-    .slice(0, 4)
-    .map((ing) => ({
+  const ingredientesCompletos = (matched.ingredientes || []).map((ing) => {
+    const ingUsd = Number((ing.costoTotalUSD || 0).toFixed(2));
+    return {
       nombre: ing.nombreInsumo,
       cantidad: ing.cantidadConsumo,
       unidad: ing.unidadConsumo,
-      costoUSD: Number((ing.costoTotalUSD || 0).toFixed(2)),
+      categoria: ing.categoriaItem || 'materia_prima',
+      costoRefUSD: Number((ing.costoCompraUSD || 0).toFixed(2)),
+      unidadRef: ing.unidadCompraReferencia || ing.unidadConsumo,
+      costoUSD: ingUsd,
+      costoBs: Math.round(ingUsd * safeUsd),
       porcentajeDelCosto: Number((((ing.costoTotalUSD || 0) / baseForPct) * 100).toFixed(1)),
+      origenPrecio: ing.origenPrecio,
+    };
+  });
+
+  const topIngredientesCostosos = [...ingredientesCompletos]
+    .sort((a, b) => b.costoUSD - a.costoUSD)
+    .slice(0, 4)
+    .map((ing) => ({
+      nombre: ing.nombre,
+      cantidad: ing.cantidad,
+      unidad: ing.unidad,
+      costoUSD: ing.costoUSD,
+      porcentajeDelCosto: ing.porcentajeDelCosto,
     }));
 
   const advertencias: string[] = [];
@@ -242,19 +276,24 @@ export function computeRecipeCostBreakdown(params: {
   }
 
   const tasaReceta = matched.tasaCambioAplicada && matched.tasaCambioAplicada > 0 ? matched.tasaCambioAplicada : safeEur;
+  const requestedSlices = Array.from(
+    new Set(
+      Array.from(
+        normalizeText(question).matchAll(
+          /\b(\d{1,2})\s*(?:pedazos?|porciones?)\b|\b(?:pico|divido|corto|parto)\s+(?:en\s+)?(\d{1,2})(?:\s*(?:o|y|,)\s*(?:en\s+)?(\d{1,2}))?/g
+        )
+      )
+        .flatMap((m) => [m[1], m[2], m[3]].filter(Boolean).map((x) => parseInt(x, 10)))
+        .filter((n) => n >= 2 && n <= 32)
+    )
+  );
   const isCakeLike =
-    porciones === 1 || /torta|tarta|ponque|quesillo/i.test(`${matched.nombre} ${matched.tipo || ''}`);
+    porciones === 1 ||
+    requestedSlices.length > 0 ||
+    /torta|tarta|ponque|quesillo/i.test(`${matched.nombre} ${matched.tipo || ''}`);
 
   let cortesPedazos: RecipeCostAdvisorResult['cortesPedazos'] = undefined;
   if (isCakeLike) {
-    const requestedSlices = Array.from(
-      new Set(
-        Array.from(normalizeText(question).matchAll(/\b(\d{1,2})\s*(?:pedazos?|porciones?)\b|\b(?:pico|divido|corto|parto)\s+(?:en\s+)?(\d{1,2})(?:\s*(?:o|y|,)\s*(?:en\s+)?(\d{1,2}))?/g))
-          .flatMap((m) => [m[1], m[2], m[3]].filter(Boolean).map((x) => parseInt(x, 10)))
-          .filter((n) => n >= 2 && n <= 32)
-      )
-    );
-
     const standardCuts = computeCakePortionProjections({
       subtotalMateriaPrimaUSD: mpUSD,
       costoEmpaqueUSD: empUSD,
@@ -272,29 +311,68 @@ export function computeRecipeCostBreakdown(params: {
         if (hit) {
           return {
             pedazos: hit.portions,
+            pesoPorPorcionGramos: hit.pesoPorPorcionGramos || undefined,
             costoPedazoUSD: hit.costoPorPorcionUSD,
+            costoPedazoBs: Math.round(hit.costoPorPorcionUSD * safeUsd),
             precioPedazoUSD: hit.precioPorcionUSD,
             precioPedazoBs: Math.round(hit.precioPorcionUSD * safeUsd),
+            costoTotalTandaUSD: hit.costoTotalTandaUSD,
+            precioTotalTandaUSD: hit.precioTotalTandaUSD,
+            gananciaTotalTandaUSD: hit.gananciaTotalTandaUSD,
             margenPct: hit.margenPct,
           };
         }
-        const costoSlice = Number((totalUSD / n).toFixed(2));
-        const precioSlice = precioUSD > 0 ? Number((precioUSD / n).toFixed(2)) : Number((costoSlice / 0.5).toFixed(2));
-        const margenSlice = precioSlice > 0 ? Number((((precioSlice - costoSlice) / precioSlice) * 100).toFixed(1)) : 0;
+
+        // Calcular exactamente igual al motor de la web para N pedazos personalizados (ej. 12 pedazos)
+        const precioSliceUSD =
+          precioUSD > 0
+            ? Number((precioUSD / n).toFixed(2))
+            : Number(((totalUSD / n) / 0.5).toFixed(2));
+        const customProj = computePriceScenarioProjections({
+          scenarios: [
+            {
+              id: `cut-${n}`,
+              label: `${n} pedazos`,
+              unidadesVenta: n,
+              precioUnitarioUSD: precioSliceUSD,
+              esBase: true,
+            },
+          ],
+          subtotalMateriaPrimaUSD: mpUSD,
+          costoEmpaqueUSD: empUSD,
+          serviciosPorcentaje: servPct,
+          manoObraUSD: moUSD,
+          precioVentaActualUSD: precioUSD,
+          tasaCambio: tasaReceta,
+        })[0];
+
         return {
           pedazos: n,
-          costoPedazoUSD: costoSlice,
-          precioPedazoUSD: precioSlice,
-          precioPedazoBs: Math.round(precioSlice * safeUsd),
-          margenPct: margenSlice,
+          pesoPorPorcionGramos:
+            matched.pesoFinalGramos && matched.pesoFinalGramos > 0
+              ? Math.round(matched.pesoFinalGramos / n)
+              : undefined,
+          costoPedazoUSD: customProj.costoPorUnidadUSD,
+          costoPedazoBs: Math.round(customProj.costoPorUnidadUSD * safeUsd),
+          precioPedazoUSD: customProj.precioUnitarioUSD,
+          precioPedazoBs: Math.round(customProj.precioUnitarioUSD * safeUsd),
+          costoTotalTandaUSD: customProj.costoTotalUSD,
+          precioTotalTandaUSD: customProj.precioTotalVentaUSD,
+          gananciaTotalTandaUSD: customProj.gananciaUSD,
+          margenPct: customProj.margenPct,
         };
       });
     } else {
       cortesPedazos = standardCuts.map((c) => ({
         pedazos: c.portions,
+        pesoPorPorcionGramos: c.pesoPorPorcionGramos || undefined,
         costoPedazoUSD: c.costoPorPorcionUSD,
+        costoPedazoBs: Math.round(c.costoPorPorcionUSD * safeUsd),
         precioPedazoUSD: c.precioPorcionUSD,
         precioPedazoBs: Math.round(c.precioPorcionUSD * safeUsd),
+        costoTotalTandaUSD: c.costoTotalTandaUSD,
+        precioTotalTandaUSD: c.precioTotalTandaUSD,
+        gananciaTotalTandaUSD: c.gananciaTotalTandaUSD,
         margenPct: c.margenPct,
       }));
     }
@@ -327,6 +405,7 @@ export function computeRecipeCostBreakdown(params: {
     rinde: `${porciones} ${porciones === 1 ? 'unidad entera' : 'porciones'}`,
     tasaDolarBCV: safeUsd,
     tasaEuroBCV: safeEur,
+    pesoFinalGramos: matched.pesoFinalGramos || undefined,
     costos: {
       materiaPrimaUSD: mpUSD,
       empaqueUSD: empUSD,
@@ -348,6 +427,7 @@ export function computeRecipeCostBreakdown(params: {
       diagnosticoMargen,
     },
     topIngredientesCostosos,
+    ingredientesCompletos,
     cortesPedazos,
     escenariosPrecio,
     advertencias,
@@ -400,7 +480,7 @@ export function formatRecipeCostDeterministicHtml(res: RecipeCostAdvisorResult):
     lines.push('\n🍰 <b>Si la picas por pedazos:</b>');
     for (const cut of res.cortesPedazos) {
       lines.push(
-        `• <b>${cut.pedazos} pedazos:</b> costo <b>$${formatVe(cut.costoPedazoUSD)}</b> • sug. <b>$${formatVe(cut.precioPedazoUSD)}</b> (<code>${formatVe(cut.precioPedazoBs, 0)} Bs</code>, margen ${cut.margenPct}%)`
+        `• <b>${cut.pedazos} pedazos:</b> costo <b>$${formatVe(cut.costoPedazoUSD)}</b> (<code>${formatVe(cut.costoPedazoBs, 0)} Bs</code>) • venta <b>$${formatVe(cut.precioPedazoUSD)}</b> (<code>${formatVe(cut.precioPedazoBs, 0)} Bs</code>, margen ${cut.margenPct}%)`
       );
     }
   } else if (res.escenariosPrecio && res.escenariosPrecio.length > 0) {
@@ -428,9 +508,17 @@ export async function formatRecipeCostWithGeminiOrFallback(
     return deterministic;
   }
 
+  const contextJson = JSON.stringify(res);
+  console.log('[RecipeAdvisor B0] Contexto completo receta enviado a Gemini:', {
+    receta: res.recetaNombre,
+    ingredientesCompletos: res.ingredientesCompletos?.length || 0,
+    cortesPedazos: res.cortesPedazos?.map((c) => c.pedazos) || [],
+    contextChars: contextJson.length,
+  });
+
   const systemInstruction = `Eres el ASESOR ADMINISTRATIVO INTERNO de "Canelia" (pastelería artesanal venezolana).
 Hablas de TÚ a TÚ al dueño de Canelia (directo, franco, criollo, breve). Nunca uses lenguaje de atención al cliente.
-REGLA ABSOLUTA: PROHIBIDO calcular ni inventar números. Usa EXACTAMENTE las cifras ya cerradas en el JSON.
+REGLA ABSOLUTA: PROHIBIDO calcular, dividir, multiplicar o inventar números. Usa EXACTAMENTE las cifras ya cerradas en el JSON (incluyendo costoPedazoUSD y costoPedazoBs dentro de "cortesPedazos").
 Muestra montos en $ USD y en Bolívares BCV cuando apliquen. Usa SOLO HTML simple de Telegram (<b>, <i>, <code>) y viñetas "•".`;
 
   try {
@@ -438,7 +526,7 @@ Muestra montos en $ USD y en Bolívares BCV cuando apliquen. Usa SOLO HTML simpl
     const out = await withTimeout(
       ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `Pregunta del dueño: "${question}"\n\nJSON cerrado de la receta:\n${JSON.stringify(res)}`,
+        contents: `Pregunta del dueño: "${question}"\n\nFicha completa cerrada de la receta:\n${contextJson}`,
         config: {
           systemInstruction,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },

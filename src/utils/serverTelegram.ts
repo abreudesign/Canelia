@@ -95,9 +95,11 @@ import {
   formatRecipeCostWithGeminiOrFallback,
 } from './serverTelegramRecipesAdvisor.js';
 import {
+  analyzeIngredientQuery,
   analyzeSupplierPriceComparison,
   evaluateAndBuildObservedPrice,
   evaluateSupermarketOffer,
+  formatIngredientQueryHtml,
   formatObservedPriceSavedHtml,
   formatSupplierComparisonHtml,
   formatSupermarketVerdictHtml,
@@ -1382,16 +1384,48 @@ async function processQueryAndReplyOnTelegram(params: {
     ]);
 
     const chatKey = String(chatId);
-    let detectedIntent =
-      preDetectedIntent ||
-      (await detectAdvisorIntentWithGemini({
-        message: question,
-        recipes,
-        addOns: cachedAddOns,
-        catalog: cachedCatalog,
-        recentHistory: getRecentChatHistory(chatKey),
-        followUpState: getChatFollowUpState(chatKey),
-      }));
+    const followUpState = getChatFollowUpState(chatKey);
+    let effectiveQuestion = question;
+
+    // Resolver aclaración corta tras pregunta de consulta_insumo (ej. bot: "¿Leche líquida o leche en polvo?", dueño: "en polvo")
+    const normRawQ = normalizeText(question);
+    const isShortIngredientClarification =
+      !preDetectedIntent &&
+      followUpState?.lastIntent === 'consulta_insumo' &&
+      Boolean(followUpState.lastProducto) &&
+      normRawQ.split(/\s+/).length <= 5 &&
+      !/\b(receta|torta|tartas?|quesillo|vendi|ventas?|gaste|gastos?|presupuesto|cotiz|deben|deudor|tasa|bcv|euro|dolar|rentab|compar|anota|guarda|hola|ayuda|precio|costo|donde)\b/.test(
+        normRawQ
+      );
+
+    let detectedIntent: AdvisorIntentResult;
+    if (isShortIngredientClarification && followUpState?.lastProducto) {
+      const cleanedChoice = question
+        .trim()
+        .replace(/^(?:la|el|los|las|de)\s+/i, '')
+        .trim();
+      const baseProd = followUpState.lastProducto.trim();
+      const combinedProduct = normalizeText(cleanedChoice).includes(normalizeText(baseProd))
+        ? cleanedChoice
+        : `${baseProd} ${cleanedChoice}`.trim();
+      effectiveQuestion = combinedProduct;
+      detectedIntent = {
+        intencion: 'consulta_insumo',
+        producto: combinedProduct,
+        confianza: 'alta',
+      };
+    } else {
+      detectedIntent =
+        preDetectedIntent ||
+        (await detectAdvisorIntentWithGemini({
+          message: question,
+          recipes,
+          addOns: cachedAddOns,
+          catalog: cachedCatalog,
+          recentHistory: getRecentChatHistory(chatKey),
+          followUpState,
+        }));
+    }
 
     if (
       !preDetectedIntent &&
@@ -1420,21 +1454,22 @@ async function processQueryAndReplyOnTelegram(params: {
         );
       });
       if (!hasExplicitRecipeWord && (!matchesKnownRecipe || detectedIntent.confianza === 'baja')) {
-        const compProbe = analyzeSupplierPriceComparison({
+        const ingProbe = analyzeIngredientQuery({
           question,
           intent: {
             ...detectedIntent,
-            intencion: 'comparar_precios',
+            intencion: 'consulta_insumo',
             producto: detectedIntent.producto || detectedIntent.receta,
           },
           expenses,
           observedPrices,
           usdRate: rates.usd,
+          todayDate: getCaracasTodayDate(),
         });
-        if (compProbe.encontrado || /\b(precio|salio|cuesta|vale|costo)\b/.test(normQ)) {
+        if (ingProbe.encontrado || ingProbe.necesitaAclaracion || /\b(precio|salio|cuesta|vale|costo)\b/.test(normQ)) {
           detectedIntent = {
             ...detectedIntent,
-            intencion: 'comparar_precios',
+            intencion: 'consulta_insumo',
             producto: detectedIntent.producto || detectedIntent.receta,
             confianza: 'alta',
             preguntaAclaracion: undefined,
@@ -1706,6 +1741,33 @@ async function processQueryAndReplyOnTelegram(params: {
           [{ text: '🗑️ Borrar borrador', callback_data: `rd:${built.draftRecipe.id}` }],
         ],
       });
+      state.lastProcessedAt = Date.now();
+      state.lastError = null;
+      return;
+    }
+
+    // TAREA B4-A — Handler estrella: consulta_insumo (última compra 90d, mejor histórico, veredicto % o ranking de proveedores)
+    if (detectedIntent.intencion === 'consulta_insumo') {
+      const ingRes = analyzeIngredientQuery({
+        question: effectiveQuestion,
+        intent: detectedIntent,
+        expenses,
+        observedPrices,
+        usdRate: rates.usd,
+        todayDate: getCaracasTodayDate(),
+      });
+      const answerHtml = formatIngredientQueryHtml(ingRes);
+      console.log(
+        `[TelegramAdvisor B4-A] consulta_insumo buscado="${ingRes.productoBuscado}" resuelto="${ingRes.productoResuelto || ''}" modo=${ingRes.modo} compras90d=${ingRes.totalComprasEnVentana} proveedores=${ingRes.rankingProveedores.length} aclaracion=${Boolean(ingRes.necesitaAclaracion)}`
+      );
+      pushChatHistory(chatKey, question, answerHtml);
+      setChatFollowUpState(chatKey, {
+        lastIntent: 'consulta_insumo',
+        lastProducto: ingRes.necesitaAclaracion
+          ? ingRes.productoBuscado
+          : ingRes.productoResuelto || detectedIntent.producto || ingRes.productoBuscado,
+      });
+      await deliverReply(answerHtml);
       state.lastProcessedAt = Date.now();
       state.lastError = null;
       return;

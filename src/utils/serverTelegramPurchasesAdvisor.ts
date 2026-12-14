@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { ExpenseItem, Recipe, Supplier, SupplierObservedPrice } from '../types.js';
 import { getCaracasTodayDate } from './calculations.js';
 import {
+  buildPresentationLabel,
   calcularPrecioUnitarioObservado,
   combinarPreciosRealesYObservados,
   CombinedSupplierPriceEntry,
@@ -30,6 +31,8 @@ export interface PriceComparisonAdvisorResult {
     nCompras: number;
     fuenteTipo: 'compra_real' | 'observado';
     presentacionLabel?: string;
+    precioTotalBs?: number;
+    precioTotalUSD?: number;
     diferenciaVsMejorBs: number;
     diferenciaVsMejorUSD: number;
     diferenciaVsMejorPct: number;
@@ -107,6 +110,7 @@ export interface SupermarketOfferEvaluation {
     fecha: string;
     precioUnitUSD: number;
     precioUnitBs: number;
+    presentacionLabel?: string;
     fuenteTipo?: 'compra_real' | 'observado';
   };
   ultimoHistorico?: {
@@ -189,14 +193,15 @@ function cleanProductSearchHint(rawQuery: string, explicitProduct?: string): str
     return explicitProduct.trim();
   }
   const stop = new Set([
-    'donde', 'me', 'conviene', 'comprar', 'compro', 'la', 'el', 'los', 'las', 'un', 'una',
+    'donde', 'me', 'conviene', 'comprar', 'compro', 'compre', 'la', 'el', 'los', 'las', 'un', 'una',
     'unos', 'unas', 'compara', 'comparar', 'comparame', 'comparacion', 'comparativa',
     'precios', 'precio', 'costo', 'costos', 'valor', 'cual', 'cuales', 'que', 'es', 'son',
-    'era', 'fue', 'esta', 'estaba', 'tiene', 'tengo', 'hay', 'cuanto', 'cuesta', 'sale',
+    'era', 'fue', 'esta', 'estaba', 'estuvo', 'tiene', 'tengo', 'hay', 'cuanto', 'cuesta', 'sale',
     'salio', 'vale', 'valio', 'como', 'entre', 'contra', 'vs', 'versus', 'mas', 'barato',
     'barata', 'caro', 'cara', 'mejor', 'estoy', 'en', 'super', 'supermercado', 'a', 'si',
     'vale', 'pena', 'de', 'del', 'para', 'por', 'con', 'sin', 'al', 'nos', 'se', 'dime',
     'pasame', 'muestrame', 'indicame', 'calcula', 'calculame', 'sabes', 'quiero', 'saber',
+    'pague', 'pagando', 'consigo', 'vende', 'venden',
     'proveedor', 'proveedores', 'saturno', 'maraplus', 'familia', 'makro', 'farmatodo',
     'canta', 'claro', 'candido', 'mundo', 'dulce',
   ]);
@@ -327,8 +332,12 @@ export function analyzeSupplierPriceComparison(params: {
       if (!obs || !suppliersMatch(obs.proveedor, supplierHint)) continue;
       resolvedSupplierName = obs.proveedor.trim();
       const unitRes = calcularPrecioUnitarioObservado(obs);
-      const presentacion =
-        obs.pesoOContenido?.trim() || `${obs.cantidad || 1} ${obs.unidad || 'unidad'}`;
+      const presentacion = buildPresentationLabel(
+        obs.cantidad,
+        obs.unidad,
+        obs.pesoOContenido,
+        obs.nombre
+      );
       entradas.push({
         producto: obs.nombre,
         presentacion,
@@ -361,7 +370,12 @@ export function analyzeSupplierPriceComparison(params: {
       const up = precioUnitario(exp);
       entradas.push({
         producto: exp.nombre,
-        presentacion: exp.pesoOContenido?.trim() || `${exp.cantidad || 1} ${exp.unidad || 'unidad'}`,
+        presentacion: buildPresentationLabel(
+          exp.cantidad,
+          exp.unidad,
+          exp.pesoOContenido,
+          exp.nombre
+        ),
         precioTotalBs: Math.round(exp.costoBs),
         precioTotalUSD: Number((exp.costoUSD || exp.costoBs / safeUsd).toFixed(2)),
         precioUnitBs: up ? Number(up.precioBs.toFixed(2)) : undefined,
@@ -434,7 +448,12 @@ export function analyzeSupplierPriceComparison(params: {
       const totalUSD = obs.precioUSD > 0 ? obs.precioUSD : totalBs / safeUsd;
       out.push({
         nombre: obs.nombre.trim(),
-        presentacion: obs.pesoOContenido?.trim() || `${obs.cantidad || 1} ${obs.unidad || 'unidad'}`,
+        presentacion: buildPresentationLabel(
+          obs.cantidad,
+          obs.unidad,
+          obs.pesoOContenido,
+          obs.nombre
+        ),
         precioTotalUSD: Number(totalUSD.toFixed(2)),
         precioTotalBs: Math.round(totalBs),
         precioUnitUSD: up ? Number((up.precioUSD > 0 ? up.precioUSD : up.precioBs / safeUsd).toFixed(2)) : undefined,
@@ -459,7 +478,12 @@ export function analyzeSupplierPriceComparison(params: {
       const totalUSD = exp.costoUSD > 0 ? exp.costoUSD : totalBs / safeUsd;
       out.push({
         nombre: exp.nombre.trim(),
-        presentacion: exp.pesoOContenido?.trim() || `${exp.cantidad || 1} ${exp.unidad || 'unidad'}`,
+        presentacion: buildPresentationLabel(
+          exp.cantidad,
+          exp.unidad,
+          exp.pesoOContenido,
+          exp.nombre
+        ),
         precioTotalUSD: Number(totalUSD.toFixed(2)),
         precioTotalBs: Math.round(totalBs),
         precioUnitUSD: up ? Number((up.precioUSD > 0 ? up.precioUSD : up.precioBs / safeUsd).toFixed(2)) : undefined,
@@ -506,10 +530,16 @@ export function analyzeSupplierPriceComparison(params: {
       if (!best) continue;
       const uTag = best.unidad === 'litro' ? 'L' : best.unidad === 'unidad' ? 'u' : 'kg';
       const bestUSD = best.precioUnitUSD > 0 ? best.precioUnitUSD : best.precioUnitBs / safeUsd;
+      const totalUSD = best.precioTotalUSD > 0 ? best.precioTotalUSD : best.precioTotalBs / safeUsd;
+      const hasPackDetail =
+        best.presentacionLabel &&
+        Math.abs(totalUSD - bestUSD) >= 0.02;
       vars.push({
         nombre: best.productoDisplay,
         proveedor: best.proveedor,
-        precioResumen: `$${formatVe(bestUSD)}/${uTag}`,
+        precioResumen: hasPackDetail
+          ? `$${formatVe(totalUSD)} (${best.presentacionLabel}) · $${formatVe(bestUSD)}/${uTag}`
+          : `$${formatVe(bestUSD)}/${uTag}${best.presentacionLabel ? ` · ${best.presentacionLabel}` : ''}`,
         fecha: best.ultimaFecha,
         fuenteTipo: best.fuenteTipo,
       });
@@ -527,6 +557,8 @@ export function analyzeSupplierPriceComparison(params: {
     const proveedores = sorted.map((row) => {
       const rowUSD = row.precioUnitUSD > 0 ? row.precioUnitUSD : row.precioUnitBs / safeUsd;
       const bestUSD = best.precioUnitUSD > 0 ? best.precioUnitUSD : best.precioUnitBs / safeUsd;
+      const rowTotalBs = row.precioTotalBs > 0 ? row.precioTotalBs : row.precioUnitBs;
+      const rowTotalUSD = row.precioTotalUSD > 0 ? row.precioTotalUSD : rowTotalBs / safeUsd;
       const diffBs = Math.max(0, row.precioUnitBs - best.precioUnitBs);
       const diffUSD = Math.max(0, rowUSD - bestUSD);
       const diffPct = best.precioUnitBs > 0 ? (diffBs / best.precioUnitBs) * 100 : 0;
@@ -539,6 +571,8 @@ export function analyzeSupplierPriceComparison(params: {
         nCompras: row.nCompras,
         fuenteTipo: row.fuenteTipo,
         presentacionLabel: row.presentacionLabel,
+        precioTotalBs: Number(rowTotalBs.toFixed(2)),
+        precioTotalUSD: Number(rowTotalUSD.toFixed(2)),
         diferenciaVsMejorBs: Number(diffBs.toFixed(2)),
         diferenciaVsMejorUSD: Number(diffUSD.toFixed(2)),
         diferenciaVsMejorPct: Number(diffPct.toFixed(1)),
@@ -724,9 +758,24 @@ export function formatSupplierComparisonHtml(res: PriceComparisonAdvisorResult):
         : ' <i>(empate)</i>';
     const obsTag = p.fuenteTipo === 'observado' ? ' · <b>anotado</b>' : '';
     const dateNote = p.ultimaFecha ? ` · ${escapeTelegramHtml(p.ultimaFecha)}` : '';
-    lines.push(
-      `${badge} <b>${escapeTelegramHtml(p.proveedor)}</b>: <b>$${formatVe(p.precioUnitUSD)}/${unitTag}</b> (<code>${formatVe(p.precioUnitBs, 0)} Bs</code>)${diffNote}${obsTag}${dateNote}`
-    );
+    const pres = p.presentacionLabel?.trim();
+    const hasDistinctPackTotal =
+      Boolean(pres) &&
+      typeof p.precioTotalUSD === 'number' &&
+      p.precioTotalUSD > 0 &&
+      (Math.abs(p.precioTotalUSD - p.precioUnitUSD) >= 0.02 ||
+        (pres && !new RegExp(`^1\\s*${unitTag}$`, 'i').test(pres)));
+
+    if (hasDistinctPackTotal && pres && typeof p.precioTotalUSD === 'number' && typeof p.precioTotalBs === 'number') {
+      lines.push(
+        `${badge} <b>${escapeTelegramHtml(p.proveedor)}</b>: <b>$${formatVe(p.precioTotalUSD)}</b> (<code>${formatVe(p.precioTotalBs, 0)} Bs</code> · <i>${escapeTelegramHtml(pres)}</i>) → <b>$${formatVe(p.precioUnitUSD)}/${unitTag}</b> (<code>${formatVe(p.precioUnitBs, 0)} Bs/${unitTag}</code>)${diffNote}${obsTag}${dateNote}`
+      );
+    } else {
+      const presTag = pres ? ` · <i>${escapeTelegramHtml(pres)}</i>` : '';
+      lines.push(
+        `${badge} <b>${escapeTelegramHtml(p.proveedor)}</b>: <b>$${formatVe(p.precioUnitUSD)}/${unitTag}</b> (<code>${formatVe(p.precioUnitBs, 0)} Bs</code>${presTag})${diffNote}${obsTag}${dateNote}`
+      );
+    }
   });
 
   if (res.proveedores.length === 1) {
@@ -762,6 +811,741 @@ export function formatSupplierComparisonHtml(res: PriceComparisonAdvisorResult):
   }
 
   return lines.slice(0, 8).join('\n').trim();
+}
+
+export interface IngredientQueryResult {
+  encontrado: boolean;
+  necesitaAclaracion?: boolean;
+  preguntaAclaracion?: string;
+  opcionesAclaracion?: string[];
+  productoBuscado: string;
+  productoResuelto?: string;
+  modo: 'costo_historial' | 'ranking_proveedores' | 'solo_observado' | 'no_encontrado' | 'aclaracion';
+  unidadNormalizada?: NormalizedUnit;
+  unitTag?: 'kg' | 'L' | 'u';
+  ventanaDias: number;
+  incluyoFueraDeVentana?: boolean;
+  totalComprasEnVentana: number;
+  ultimaCompra?: {
+    fecha: string;
+    fechaCorta: string;
+    proveedor: string;
+    presentacion: string;
+    precioTotalUSD: number;
+    precioTotalBs: number;
+    precioUnitUSD: number;
+    precioUnitBs: number;
+  };
+  mejorHistorico?: {
+    fecha: string;
+    haceDias: number;
+    proveedor: string;
+    presentacion: string;
+    precioUnitUSD: number;
+    precioUnitBs: number;
+  };
+  veredicto?: {
+    diferenciaPct: number;
+    diferenciaUSD: number;
+    esMasCaraQueMejor: boolean;
+  };
+  rankingProveedores: Array<{
+    proveedor: string;
+    precioUnitUSD: number;
+    precioUnitBs: number;
+    presentacion: string;
+    ultimaFecha: string;
+    nCompras: number;
+    fuenteTipo: 'compra_real' | 'observado';
+  }>;
+  ahorroMejorVsPeorUSD?: number;
+  ahorroMejorVsPeorBs?: number;
+  observadosReferencia?: Array<{
+    nombre: string;
+    proveedor: string;
+    presentacion: string;
+    precioTotalUSD: number;
+    precioTotalBs: number;
+    precioUnitUSD?: number;
+    precioUnitBs?: number;
+    unitTag?: string;
+    fecha: string;
+  }>;
+  variantesRelacionadas?: Array<{
+    nombre: string;
+    precioResumen: string;
+    proveedor?: string;
+  }>;
+  delegatedSupplierList?: PriceComparisonAdvisorResult;
+  tasaDolarBCV: number;
+}
+
+function pickIngredientEmoji(name: string): string {
+  const n = normalizeText(name || '');
+  if (/\bleche\b/.test(n)) return '🥛';
+  if (/\bazucar\b/.test(n)) return '🍬';
+  if (/\bhuevos?\b/.test(n)) return '🥚';
+  if (/\bharina\b/.test(n)) return '🌾';
+  if (/\b(mantequilla|margarina)\b/.test(n)) return '🧈';
+  if (/\b(cacao|chocolate|nutella)\b/.test(n)) return '🍫';
+  if (/\bpina\b/.test(n)) return '🍍';
+  if (/\bfresa\b/.test(n)) return '🍓';
+  if (/\b(queso|crema|chantilly|ricotta)\b/.test(n)) return '🧀';
+  if (/\baceite\b/.test(n)) return '🫒';
+  if (/\bmaiz\b/.test(n)) return '🌽';
+  if (/\bvainilla\b/.test(n)) return '🌼';
+  if (/\bcanela\b/.test(n)) return '🪵';
+  return '📦';
+}
+
+function formatShortDateDDMM(isoDate: string): string {
+  const clean = (isoDate || '').trim();
+  const m = clean.match(/^\d{4}-(\d{2})-(\d{2})/);
+  if (m) return `${m[2]}/${m[1]}`;
+  return clean || 's/f';
+}
+
+function formatDaysAgoLabel(days: number): string {
+  if (days <= 0) return 'hoy';
+  if (days === 1) return 'ayer';
+  return `hace ${days} días`;
+}
+
+/**
+ * TAREA B4-A — Handler "consulta de insumo":
+ * Calcula en código todo sobre compras reales (últimos 90 días) + ranking de proveedores +
+ * desambiguación cuando hay 2+ variantes distintas sin coincidencia exacta.
+ */
+export function analyzeIngredientQuery(params: {
+  question: string;
+  intent: AdvisorIntentResult;
+  expenses: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
+  usdRate: number;
+  todayDate?: string;
+}): IngredientQueryResult {
+  const { question, intent, expenses, observedPrices = [], usdRate, todayDate } = params;
+  const safeUsd = usdRate > 0 ? usdRate : 928.55;
+  const refDate = todayDate || getCaracasTodayDate();
+  const todayTs = Date.parse(`${refDate.slice(0, 10)}T12:00:00Z`) || Date.now();
+  const cutoff90Ts = todayTs - 90 * 24 * 60 * 60 * 1000;
+  const normQ = normalizeText(question);
+
+  // Si preguntaron sin insumo por los precios de un proveedor específico ("¿Qué precios tengo en Saturno?")
+  if (intent.proveedorOferta && !intent.producto) {
+    const supplierComp = analyzeSupplierPriceComparison({
+      question,
+      intent,
+      expenses,
+      observedPrices,
+      usdRate: safeUsd,
+    });
+    if (supplierComp.porProveedor) {
+      return {
+        encontrado: supplierComp.encontrado,
+        productoBuscado: supplierComp.productoConsultado,
+        modo: 'ranking_proveedores',
+        ventanaDias: 90,
+        totalComprasEnVentana: 0,
+        rankingProveedores: [],
+        delegatedSupplierList: supplierComp,
+        tasaDolarBCV: safeUsd,
+      };
+    }
+  }
+
+  const productoBuscado = cleanProductSearchHint(question, intent.producto) || 'insumo';
+  const normTarget = normalizarProducto(productoBuscado);
+  const targetTokens = normTarget
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
+
+  const isSupplierRankingQuery =
+    /\b(donde\s+(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat[oa])|mas\s+barat[oa]|ranking|donde\s+me\s+conviene|quien\s+tiene.*barat[oa])\b/.test(
+      normQ
+    );
+
+  type NormalizedExpenseRecord = {
+    exp: ExpenseItem;
+    ts: number;
+    productKey: string;
+    displayName: string;
+    proveedor: string;
+    hasValidSupplier: boolean;
+    supplierKey: string;
+    presentacion: string;
+    totalBs: number;
+    totalUSD: number;
+    unitRes: ReturnType<typeof precioUnitario>;
+  };
+
+  const scoreProductKey = (pk: string): { exact: boolean; score: number } => {
+    if (!pk || !normTarget) return { exact: false, score: 0 };
+    if (pk === normTarget) return { exact: true, score: 1000 };
+    if (pk.startsWith(`${normTarget} `) || pk.includes(normTarget) || (pk.length >= 4 && normTarget.includes(pk))) {
+      return { exact: false, score: 120 - Math.min(20, Math.abs(pk.length - normTarget.length) * 0.3) };
+    }
+    const pkTokens = pk.split(/\s+/).filter((t) => t.length >= 2 && !MATCH_STOP_WORDS.has(t));
+    let hits = 0;
+    for (const tt of targetTokens) {
+      if (pkTokens.some((kt) => kt === tt || (tt.length >= 4 && kt.startsWith(tt)) || (kt.length >= 4 && tt.startsWith(kt)))) {
+        hits++;
+      }
+    }
+    const minRequired = targetTokens.length >= 2 ? 2 : 1;
+    if (hits < minRequired) return { exact: false, score: 0 };
+    return {
+      exact: false,
+      score: hits * 18 + (hits === targetTokens.length ? 35 : 0) - Math.max(0, pkTokens.length - hits) * 2,
+    };
+  };
+
+  const allMatchingRecords: NormalizedExpenseRecord[] = [];
+  for (const exp of expenses || []) {
+    if (!exp || !exp.nombre || (exp.costoBs <= 0 && exp.costoUSD <= 0)) continue;
+    const productKey = normalizarProducto(exp.nombre);
+    if (!productKey) continue;
+    const sc = scoreProductKey(productKey);
+    if (sc.score <= 0) continue;
+
+    const ts = Date.parse(`${(exp.fecha || '').slice(0, 10)}T12:00:00Z`) || exp.createdAt || 0;
+    const rawProv = (exp.proveedor || '').trim();
+    const hasValidSupplier =
+      rawProv.length > 0 && !/^(?:sin proveedor|n\/a|na)$/i.test(rawProv);
+    const totalBs = exp.costoBs > 0 ? exp.costoBs : exp.costoUSD * safeUsd;
+    const totalUSD = exp.costoUSD > 0 ? exp.costoUSD : totalBs / safeUsd;
+
+    allMatchingRecords.push({
+      exp,
+      ts,
+      productKey,
+      displayName: exp.nombre.trim(),
+      proveedor: hasValidSupplier ? rawProv : 'Sin proveedor',
+      hasValidSupplier,
+      supplierKey: hasValidSupplier ? normalizeText(rawProv) : 'sin_proveedor',
+      presentacion: buildPresentationLabel(
+        exp.cantidad,
+        exp.unidad,
+        exp.pesoOContenido,
+        exp.nombre
+      ),
+      totalBs,
+      totalUSD,
+      unitRes: precioUnitario(exp),
+    });
+  }
+
+  type Bucket = {
+    key: string;
+    exact: boolean;
+    score: number;
+    records90: NormalizedExpenseRecord[];
+    recordsAll: NormalizedExpenseRecord[];
+    displayName: string;
+    units: Set<NormalizedUnit>;
+  };
+
+  const bucketsMap = new Map<string, Bucket>();
+  for (const rec of allMatchingRecords) {
+    const sc = scoreProductKey(rec.productKey);
+    let b = bucketsMap.get(rec.productKey);
+    if (!b) {
+      b = {
+        key: rec.productKey,
+        exact: sc.exact,
+        score: sc.score,
+        records90: [],
+        recordsAll: [],
+        displayName: rec.displayName,
+        units: new Set<NormalizedUnit>(),
+      };
+      bucketsMap.set(rec.productKey, b);
+    }
+    b.recordsAll.push(rec);
+    if (rec.ts >= cutoff90Ts) {
+      b.records90.push(rec);
+    }
+    if (rec.unitRes) {
+      b.units.add(rec.unitRes.unidad);
+    }
+  }
+
+  for (const b of bucketsMap.values()) {
+    b.recordsAll.sort((a, b2) => b2.ts - a.ts || (b2.exp.createdAt || 0) - (a.exp.createdAt || 0));
+    b.records90.sort((a, b2) => b2.ts - a.ts || (b2.exp.createdAt || 0) - (a.exp.createdAt || 0));
+    b.displayName = b.recordsAll[0]?.displayName || b.displayName;
+  }
+
+  const buckets = Array.from(bucketsMap.values()).sort(
+    (a, b) =>
+      Number(b.exact) - Number(a.exact) ||
+      b.score - a.score ||
+      b.records90.length - a.records90.length ||
+      b.recordsAll.length - a.recordsAll.length
+  );
+
+  // Filtrar también precios observados relacionados (sin compra)
+  const matchingObserved = (observedPrices || [])
+    .filter((obs) => obs?.nombre && scoreProductKey(normalizarProducto(obs.nombre)).score > 0)
+    .map((obs) => {
+      const up = calcularPrecioUnitarioObservado(obs);
+      const totalBs = obs.precioBs > 0 ? obs.precioBs : obs.precioUSD * safeUsd;
+      const totalUSD = obs.precioUSD > 0 ? obs.precioUSD : totalBs / safeUsd;
+      const unitTag = up?.unidad === 'litro' ? 'L' : up?.unidad === 'unidad' ? 'u' : up ? 'kg' : undefined;
+      return {
+        obs,
+        score: scoreProductKey(normalizarProducto(obs.nombre)).score,
+        exact: scoreProductKey(normalizarProducto(obs.nombre)).exact,
+        unitRes: up,
+        unitTag,
+        totalBs,
+        totalUSD,
+        presentacion: buildPresentationLabel(obs.cantidad, obs.unidad, obs.pesoOContenido, obs.nombre),
+      };
+    })
+    .sort((a, b) => b.score - a.score || (b.obs.createdAt || 0) - (a.obs.createdAt || 0));
+
+  if (buckets.length === 0) {
+    if (matchingObserved.length > 0) {
+      const obsRows = matchingObserved.slice(0, 4).map((o) => ({
+        nombre: o.obs.nombre,
+        proveedor: o.obs.proveedor,
+        presentacion: o.presentacion,
+        precioTotalUSD: Number(o.totalUSD.toFixed(2)),
+        precioTotalBs: Math.round(o.totalBs),
+        precioUnitUSD: o.unitRes
+          ? Number((o.unitRes.precioUSD > 0 ? o.unitRes.precioUSD : o.unitRes.precioBs / safeUsd).toFixed(2))
+          : undefined,
+        precioUnitBs: o.unitRes ? Number(o.unitRes.precioBs.toFixed(2)) : undefined,
+        unitTag: o.unitTag,
+        fecha: o.obs.fecha || '',
+      }));
+
+      return {
+        encontrado: true,
+        productoBuscado,
+        productoResuelto: matchingObserved[0].obs.nombre,
+        modo: 'solo_observado',
+        ventanaDias: 90,
+        totalComprasEnVentana: 0,
+        rankingProveedores: matchingObserved
+          .filter((o) => o.unitRes)
+          .slice(0, 4)
+          .map((o) => ({
+            proveedor: o.obs.proveedor,
+            precioUnitUSD: Number(
+              (o.unitRes!.precioUSD > 0 ? o.unitRes!.precioUSD : o.unitRes!.precioBs / safeUsd).toFixed(2)
+            ),
+            precioUnitBs: Number(o.unitRes!.precioBs.toFixed(2)),
+            presentacion: o.presentacion,
+            ultimaFecha: o.obs.fecha || '',
+            nCompras: 0,
+            fuenteTipo: 'observado' as const,
+          })),
+        observadosReferencia: obsRows,
+        tasaDolarBCV: safeUsd,
+      };
+    }
+
+    return {
+      encontrado: false,
+      productoBuscado,
+      modo: 'no_encontrado',
+      ventanaDias: 90,
+      totalComprasEnVentana: 0,
+      rankingProveedores: [],
+      tasaDolarBCV: safeUsd,
+    };
+  }
+
+  // Paso 1: Si NO hay coincidencia exacta con el nombre buscado y existen 2+ variantes distintas -> UNA aclaración
+  const exactBucket = buckets.find((b) => b.exact);
+  let chosenBucket = exactBucket || buckets[0];
+
+  if (!exactBucket && buckets.length >= 2) {
+    const distinctBuckets = buckets.slice(0, 4);
+    const hasMultipleUnits = new Set(
+      distinctBuckets.flatMap((b) => Array.from(b.units))
+    ).size >= 2;
+    const distinctDescriptorCount = distinctBuckets.length;
+
+    const shouldClarify =
+      distinctDescriptorCount >= 2 &&
+      (hasMultipleUnits ||
+        distinctBuckets.every((b) => b.key !== normTarget && b.key.split(/\s+/).length > targetTokens.length));
+
+    if (shouldClarify) {
+      const names = distinctBuckets.map((b) => b.displayName);
+      const hasLiquid = names.some((n) => /\b(liquida|entera|fresca)\b/i.test(n)) || distinctBuckets.some((b) => b.units.has('litro'));
+      const hasPowder = names.some((n) => /\bpolvo\b/i.test(n));
+      let preguntaAclaracion = '';
+      if (names.length === 2 && /\bleche\b/i.test(normTarget) && hasLiquid && hasPowder) {
+        preguntaAclaracion = '¿Leche líquida o leche en polvo?';
+      } else if (names.length === 2) {
+        preguntaAclaracion = `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?`;
+      } else {
+        preguntaAclaracion = `Tengo varias opciones registradas para <b>${escapeTelegramHtml(productoBuscado)}</b> (${names.slice(0, 3).map(escapeTelegramHtml).join(', ')}). ¿Cuál quieres consultar?`;
+      }
+
+      return {
+        encontrado: false,
+        necesitaAclaracion: true,
+        preguntaAclaracion,
+        opcionesAclaracion: names,
+        productoBuscado,
+        modo: 'aclaracion',
+        ventanaDias: 90,
+        totalComprasEnVentana: 0,
+        rankingProveedores: [],
+        tasaDolarBCV: safeUsd,
+      };
+    }
+  }
+
+  // Variantes relacionadas (si había coincidencia exacta pero también otros subproductos)
+  const otherBuckets = buckets.filter((b) => b.key !== chosenBucket.key).slice(0, 3);
+  const variantesRelacionadas = otherBuckets
+    .map((b) => {
+      const latest = b.records90[0] || b.recordsAll[0];
+      if (!latest) return null;
+      const uTag =
+        latest.unitRes?.unidad === 'litro'
+          ? 'L'
+          : latest.unitRes?.unidad === 'unidad'
+          ? 'u'
+          : latest.unitRes
+          ? 'kg'
+          : undefined;
+      const unitUSD = latest.unitRes
+        ? latest.unitRes.precioUSD > 0
+          ? latest.unitRes.precioUSD
+          : latest.unitRes.precioBs / safeUsd
+        : undefined;
+      return {
+        nombre: b.displayName,
+        proveedor: latest.hasValidSupplier ? latest.proveedor : undefined,
+        precioResumen:
+          unitUSD && uTag
+            ? `$${formatVe(unitUSD)}/${uTag} (${latest.presentacion})`
+            : `$${formatVe(latest.totalUSD)} (${latest.presentacion})`,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  // Paso 2: Historial de últimos 90 días (con fallback a histórico completo si no hay en 90d)
+  const incluyoFueraDeVentana = chosenBucket.records90.length === 0;
+  const rawWindowRecords =
+    chosenBucket.records90.length > 0 ? chosenBucket.records90 : chosenBucket.recordsAll;
+
+  // Normalizar unidades: determinar unidad dominante para comparar en la MISMA unidad
+  const parsedWindow = rawWindowRecords.filter((r) => Boolean(r.unitRes));
+  let dominantUnit: NormalizedUnit | undefined;
+  if (parsedWindow.length > 0) {
+    const counts: Record<NormalizedUnit, number> = { kg: 0, litro: 0, unidad: 0 };
+    for (const r of parsedWindow) {
+      counts[r.unitRes!.unidad] += 1;
+    }
+    dominantUnit = (['kg', 'litro', 'unidad'] as NormalizedUnit[]).sort(
+      (a, b) => counts[b] - counts[a]
+    )[0];
+  }
+
+  const comparableRecords = dominantUnit
+    ? parsedWindow.filter((r) => r.unitRes!.unidad === dominantUnit)
+    : rawWindowRecords;
+
+  const workingRecords = comparableRecords.length > 0 ? comparableRecords : rawWindowRecords;
+  const newestFirst = [...workingRecords].sort(
+    (a, b) => b.ts - a.ts || (b.exp.createdAt || 0) - (a.exp.createdAt || 0)
+  );
+  const latestRec = newestFirst[0];
+
+  const getUnitUSD = (rec: NormalizedExpenseRecord): number => {
+    if (rec.unitRes) {
+      return rec.unitRes.precioUSD > 0 ? rec.unitRes.precioUSD : rec.unitRes.precioBs / safeUsd;
+    }
+    return rec.totalUSD;
+  };
+  const getUnitBs = (rec: NormalizedExpenseRecord): number => {
+    return rec.unitRes ? rec.unitRes.precioBs : rec.totalBs;
+  };
+
+  const cheapestRec = [...newestFirst].sort((a, b) => {
+    const diff = getUnitBs(a) - getUnitBs(b);
+    if (Math.abs(diff) > 0.01) return diff;
+    return b.ts - a.ts;
+  })[0];
+
+  const latestUnitUSD = Number(getUnitUSD(latestRec).toFixed(2));
+  const latestUnitBs = Number(getUnitBs(latestRec).toFixed(2));
+  const bestUnitUSD = Number(getUnitUSD(cheapestRec).toFixed(2));
+  const bestUnitBs = Number(getUnitBs(cheapestRec).toFixed(2));
+  const haceDias = Math.max(0, Math.round((todayTs - cheapestRec.ts) / (24 * 60 * 60 * 1000)));
+  const diffPct =
+    bestUnitBs > 0 ? Number((((latestUnitBs - bestUnitBs) / bestUnitBs) * 100).toFixed(1)) : 0;
+  const diffUSD = Number((latestUnitUSD - bestUnitUSD).toFixed(2));
+
+  // Paso 2d: Ranking de proveedores (último precio por proveedor + nCompras)
+  const supplierMap = new Map<
+    string,
+    {
+      latest: NormalizedExpenseRecord;
+      nCompras: number;
+    }
+  >();
+
+  for (const rec of newestFirst) {
+    if (!rec.hasValidSupplier) continue;
+    const prev = supplierMap.get(rec.supplierKey);
+    if (!prev) {
+      supplierMap.set(rec.supplierKey, { latest: rec, nCompras: 1 });
+    } else {
+      prev.nCompras += 1;
+    }
+  }
+
+  const rankingProveedores: IngredientQueryResult['rankingProveedores'] = Array.from(
+    supplierMap.values()
+  ).map(({ latest, nCompras }) => ({
+    proveedor: latest.proveedor,
+    precioUnitUSD: Number(getUnitUSD(latest).toFixed(2)),
+    precioUnitBs: Number(getUnitBs(latest).toFixed(2)),
+    presentacion: latest.presentacion,
+    ultimaFecha: latest.exp.fecha || '',
+    nCompras,
+    fuenteTipo: 'compra_real',
+  }));
+
+  // Agregar precios anotados sin compra para proveedores sin compras reales en la misma unidad
+  const obsSameBucket = matchingObserved.filter(
+    (o) => normalizarProducto(o.obs.nombre) === chosenBucket.key
+  );
+  const obsRefList: NonNullable<IngredientQueryResult['observadosReferencia']> = [];
+  for (const o of obsSameBucket) {
+    const supKey = normalizeText(o.obs.proveedor || '');
+    obsRefList.push({
+      nombre: o.obs.nombre,
+      proveedor: o.obs.proveedor,
+      presentacion: o.presentacion,
+      precioTotalUSD: Number(o.totalUSD.toFixed(2)),
+      precioTotalBs: Math.round(o.totalBs),
+      precioUnitUSD: o.unitRes
+        ? Number((o.unitRes.precioUSD > 0 ? o.unitRes.precioUSD : o.unitRes.precioBs / safeUsd).toFixed(2))
+        : undefined,
+      precioUnitBs: o.unitRes ? Number(o.unitRes.precioBs.toFixed(2)) : undefined,
+      unitTag: o.unitTag,
+      fecha: o.obs.fecha || '',
+    });
+
+    if (
+      supKey &&
+      !supplierMap.has(supKey) &&
+      o.unitRes &&
+      (!dominantUnit || o.unitRes.unidad === dominantUnit) &&
+      !rankingProveedores.some((r) => normalizeText(r.proveedor) === supKey)
+    ) {
+      rankingProveedores.push({
+        proveedor: o.obs.proveedor.trim(),
+        precioUnitUSD: Number(
+          (o.unitRes.precioUSD > 0 ? o.unitRes.precioUSD : o.unitRes.precioBs / safeUsd).toFixed(2)
+        ),
+        precioUnitBs: Number(o.unitRes.precioBs.toFixed(2)),
+        presentacion: o.presentacion,
+        ultimaFecha: o.obs.fecha || '',
+        nCompras: 0,
+        fuenteTipo: 'observado',
+      });
+    }
+  }
+
+  rankingProveedores.sort((a, b) => a.precioUnitBs - b.precioUnitBs);
+
+  const ahorroMejorVsPeorUSD =
+    rankingProveedores.length >= 2
+      ? Number(
+          Math.max(
+            0,
+            rankingProveedores[rankingProveedores.length - 1].precioUnitUSD -
+              rankingProveedores[0].precioUnitUSD
+          ).toFixed(2)
+        )
+      : undefined;
+  const ahorroMejorVsPeorBs =
+    rankingProveedores.length >= 2
+      ? Math.round(
+          Math.max(
+            0,
+            rankingProveedores[rankingProveedores.length - 1].precioUnitBs -
+              rankingProveedores[0].precioUnitBs
+          )
+        )
+      : undefined;
+
+  const unitTag: 'kg' | 'L' | 'u' | undefined = dominantUnit
+    ? dominantUnit === 'litro'
+      ? 'L'
+      : dominantUnit === 'unidad'
+      ? 'u'
+      : 'kg'
+    : undefined;
+
+  return {
+    encontrado: true,
+    productoBuscado,
+    productoResuelto: chosenBucket.displayName,
+    modo: isSupplierRankingQuery ? 'ranking_proveedores' : 'costo_historial',
+    unidadNormalizada: dominantUnit,
+    unitTag,
+    ventanaDias: 90,
+    incluyoFueraDeVentana,
+    totalComprasEnVentana: newestFirst.length,
+    ultimaCompra: {
+      fecha: latestRec.exp.fecha || '',
+      fechaCorta: formatShortDateDDMM(latestRec.exp.fecha || ''),
+      proveedor: latestRec.proveedor,
+      presentacion: latestRec.presentacion,
+      precioTotalUSD: Number(latestRec.totalUSD.toFixed(2)),
+      precioTotalBs: Math.round(latestRec.totalBs),
+      precioUnitUSD: latestUnitUSD,
+      precioUnitBs: latestUnitBs,
+    },
+    mejorHistorico: {
+      fecha: cheapestRec.exp.fecha || '',
+      haceDias,
+      proveedor: cheapestRec.proveedor,
+      presentacion: cheapestRec.presentacion,
+      precioUnitUSD: bestUnitUSD,
+      precioUnitBs: bestUnitBs,
+    },
+    veredicto: {
+      diferenciaPct: diffPct,
+      diferenciaUSD: diffUSD,
+      esMasCaraQueMejor: diffPct >= 0.5,
+    },
+    rankingProveedores,
+    ahorroMejorVsPeorUSD,
+    ahorroMejorVsPeorBs,
+    observadosReferencia: obsRefList.length > 0 ? obsRefList.slice(0, 3) : undefined,
+    variantesRelacionadas: variantesRelacionadas.length > 0 ? variantesRelacionadas : undefined,
+    tasaDolarBCV: safeUsd,
+  };
+}
+
+export function formatIngredientQueryHtml(res: IngredientQueryResult): string {
+  if (res.delegatedSupplierList) {
+    return formatSupplierComparisonHtml(res.delegatedSupplierList);
+  }
+
+  if (res.necesitaAclaracion && res.preguntaAclaracion) {
+    return `🤔 ${res.preguntaAclaracion}`;
+  }
+
+  if (!res.encontrado) {
+    return (
+      `🔍 No tengo compras registradas de <b>${escapeTelegramHtml(res.productoBuscado)}</b>. ` +
+      `Regístralo (foto de factura o mensaje de gasto) y te lo comparo desde la primera compra.`
+    );
+  }
+
+  const title = res.productoResuelto || res.productoBuscado;
+  const emoji = pickIngredientEmoji(title);
+  const unitSuffix = res.unitTag ? `/${res.unitTag}` : '';
+
+  if (res.modo === 'solo_observado' && res.observadosReferencia?.length) {
+    const lines: string[] = [
+      `${emoji} <b>${escapeTelegramHtml(title)}</b> — solo precios anotados (sin compras):`,
+    ];
+    for (const item of res.observadosReferencia.slice(0, 4)) {
+      const unitPart =
+        item.precioUnitUSD && item.unitTag
+          ? ` (<b>$${formatVe(item.precioUnitUSD)}/${escapeTelegramHtml(item.unitTag)}</b>)`
+          : '';
+      lines.push(
+        `• <b>${escapeTelegramHtml(item.proveedor)}</b>: <b>$${formatVe(item.precioTotalUSD)}</b> (<code>${formatVe(item.precioTotalBs, 0)} Bs</code> · <i>${escapeTelegramHtml(item.presentacion)}</i>)${unitPart} · ${escapeTelegramHtml(formatShortDateDDMM(item.fecha))}`
+      );
+    }
+    return lines.slice(0, 6).join('\n').trim();
+  }
+
+  if (res.modo === 'ranking_proveedores' && res.rankingProveedores.length > 0) {
+    const lines: string[] = [
+      `${emoji} <b>${escapeTelegramHtml(title)}</b> — dónde te conviene:`,
+    ];
+    const shown = res.rankingProveedores.slice(0, 4);
+    shown.forEach((p, idx) => {
+      const unitStr = unitSuffix
+        ? `<b>$${formatVe(p.precioUnitUSD)}${unitSuffix}</b> (<code>${formatVe(p.precioUnitBs, 0)} Bs${unitSuffix}</code>`
+        : `<b>$${formatVe(p.precioUnitUSD)}</b> (<code>${formatVe(p.precioUnitBs, 0)} Bs</code>`;
+      const presStr = p.presentacion ? ` · <i>${escapeTelegramHtml(p.presentacion)}</i>)` : ')';
+      const note =
+        p.fuenteTipo === 'observado'
+          ? ' <i>(anotado sin compra)</i>'
+          : idx === 0
+          ? ` (tu mejor precio, ${p.nCompras} ${p.nCompras === 1 ? 'compra' : 'compras'})`
+          : p.nCompras > 1
+          ? ` (${p.nCompras} compras)`
+          : '';
+      lines.push(`${idx + 1}. <b>${escapeTelegramHtml(p.proveedor)}</b> — ${unitStr}${presStr}${note}`);
+    });
+
+    if (shown.length >= 2 && res.ahorroMejorVsPeorUSD && res.ahorroMejorVsPeorUSD >= 0.01) {
+      lines.push(
+        `👉 En <b>${escapeTelegramHtml(shown[0].proveedor)}</b> ahorras <b>$${formatVe(res.ahorroMejorVsPeorUSD)}${unitSuffix}</b> (<code>${formatVe(res.ahorroMejorVsPeorBs || 0, 0)} Bs${unitSuffix}</code>) vs el más caro.`
+      );
+    } else if (res.ultimaCompra) {
+      lines.push(
+        `📌 Última compra: ${escapeTelegramHtml(res.ultimaCompra.fechaCorta)}, ${escapeTelegramHtml(res.ultimaCompra.presentacion)} a <b>$${formatVe(res.ultimaCompra.precioTotalUSD)}</b>.`
+      );
+    }
+    return lines.slice(0, 6).join('\n').trim();
+  }
+
+  // Formato costo_historial (ej. "¿Cuál fue el costo de la leche?")
+  const ult = res.ultimaCompra!;
+  const best = res.mejorHistorico!;
+  const lines: string[] = [];
+
+  const unitLabel = unitSuffix
+    ? `<b>$${formatVe(ult.precioUnitUSD)}${unitSuffix}</b> · <code>${formatVe(ult.precioUnitBs, 0)} Bs${unitSuffix}</code>`
+    : `<b>$${formatVe(ult.precioTotalUSD)}</b>`;
+  const bestUnitLabel = unitSuffix
+    ? `<b>$${formatVe(best.precioUnitUSD)}${unitSuffix}</b> (<code>${formatVe(best.precioUnitBs, 0)} Bs${unitSuffix}</code>)`
+    : `<b>$${formatVe(best.precioUnitUSD)}</b> (<code>${formatVe(best.precioUnitBs, 0)} Bs</code>)`;
+
+  lines.push(
+    `${emoji} <b>${escapeTelegramHtml(title)}</b> — Última compra: ${escapeTelegramHtml(ult.fechaCorta)}, <b>${escapeTelegramHtml(ult.proveedor)}</b>, <i>${escapeTelegramHtml(ult.presentacion)}</i> a <b>$${formatVe(ult.precioTotalUSD)}</b> (${unitLabel}).`
+  );
+
+  lines.push(
+    `Tu mejor precio: ${bestUnitLabel} en <b>${escapeTelegramHtml(best.proveedor)}</b> (${formatDaysAgoLabel(best.haceDias)}).`
+  );
+
+  if (res.totalComprasEnVentana <= 1) {
+    lines.push(
+      res.incluyoFueraDeVentana
+        ? `📌 Única compra registrada (anterior a los últimos 90 días).`
+        : `📌 Es la única compra registrada en los últimos 90 días.`
+    );
+  } else if (res.veredicto?.esMasCaraQueMejor) {
+    lines.push(
+      `👉 La última te salió <b>${formatVe(res.veredicto.diferenciaPct, 1)}% más cara</b> que tu mejor compra.`
+    );
+  } else {
+    lines.push(`✅ La última fue <b>tu mejor precio</b> en los últimos 90 días.`);
+  }
+
+  if (res.variantesRelacionadas && res.variantesRelacionadas.length > 0 && lines.length < 6) {
+    const varsStr = res.variantesRelacionadas
+      .slice(0, 2)
+      .map(
+        (v) =>
+          `${escapeTelegramHtml(v.nombre)} (${escapeTelegramHtml(v.precioResumen)}${v.proveedor ? ` en ${escapeTelegramHtml(v.proveedor)}` : ''})`
+      )
+      .join(' · ');
+    lines.push(`💡 <i>Otras variantes: ${varsStr}</i>`);
+  }
+
+  return lines.slice(0, 6).join('\n').trim();
 }
 
 async function extractSupermarketOfferFromPhoto(params: {
@@ -1028,6 +1812,7 @@ export async function evaluateSupermarketOffer(params: {
         fecha: bestRow.ultimaFecha,
         precioUnitUSD: Number(bestUSD.toFixed(2)),
         precioUnitBs: Number(bestRow.precioUnitBs.toFixed(2)),
+        presentacionLabel: bestRow.presentacionLabel,
         fuenteTipo: bestRow.fuenteTipo,
       };
       const latestRow = [...sameUnitRows].sort((a, b) => b.ultimaFecha.localeCompare(a.ultimaFecha))[0];
@@ -1060,6 +1845,12 @@ export async function evaluateSupermarketOffer(params: {
         fecha: best.e.fecha || '',
         precioUnitUSD: Number(bestUSD.toFixed(2)),
         precioUnitBs: Number(best.up!.precioBs.toFixed(2)),
+        presentacionLabel: buildPresentationLabel(
+          best.e.cantidad,
+          best.e.unidad,
+          best.e.pesoOContenido,
+          best.e.nombre
+        ),
         fuenteTipo: 'compra_real',
       };
     }
@@ -1164,10 +1955,11 @@ export function formatSupermarketVerdictHtml(ev: SupermarketOfferEvaluation): st
   }
 
   const refTypeNote = best.fuenteTipo === 'observado' ? ' · <i>anotado sin compra</i>' : '';
+  const refPresNote = best.presentacionLabel ? ` · <i>${escapeTelegramHtml(best.presentacionLabel)}</i>` : '';
   const lines: string[] = [
     headline,
     `• Oferta actual${storeTag} (${escapeTelegramHtml(ev.presentacionLabel)}${assumption}): <b>$${formatVe(ev.ofertaUnitUSD)}/${unitTag}</b> (<code>${formatVe(ev.ofertaUnitBs, 0)} Bs</code>)`,
-    `• Tu mejor ref: <b>$${formatVe(best.precioUnitUSD)}/${unitTag}</b> en <b>${escapeTelegramHtml(best.proveedor)}</b>${best.fecha ? ` (${escapeTelegramHtml(best.fecha)})` : ''}${refTypeNote}`,
+    `• Tu mejor ref: <b>$${formatVe(best.precioUnitUSD)}/${unitTag}</b> en <b>${escapeTelegramHtml(best.proveedor)}</b>${refPresNote}${best.fecha ? ` (${escapeTelegramHtml(best.fecha)})` : ''}${refTypeNote}`,
     `💬 ${advice}`,
   ];
 

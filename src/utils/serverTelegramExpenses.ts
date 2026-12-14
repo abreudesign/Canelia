@@ -243,7 +243,8 @@ export function classifyTelegramMessageIntent(
     /\b(tendencias?|mas\s+rentable|menos\s+rentable|rentabilidad|deja\s+mas\s+ganancia|dejan\s+mas\s+ganancia|(?:a?\s*donde|adonde)\s+se\s+va\s+(?:la\s+plata|el\s+dinero)|analisis\s+del?\s+negocio|top\s+(?:productos|tortas|ventas)|productos?\s+mas\s+vendidos?)\b/,
     /\b(estoy\s+en\s+el\s+super|la\s+compro|lo\s+compro|me\s+conviene|vale\s+la\s+pena\s+comprar)\b/,
     /\b(?:torta|tarta|receta|ponque|quesillo|marquesa)\b[^.!?\n]*\blleva\b\s+[^.!?\n]*\d+\s*(?:g|gr|gramos?|kg|ml|l|litros?|huevos?|u)\b/,
-    /\b(sale\s+mejor|sale\s+mas\s+barato|es\s+mas\s+barat[oa]|cuesta\s+menos|cual\s+(?:conviene|es\s+mejor)|cuales?\s+(?:convienen|son\s+mejores)|mejor\s+precio|mejores\s+precios|donde\s+(?:es|sale|esta)\s+mas\s+barat[oa])\b/,
+    /\b(sale\s+mejor|sale\s+mas\s+barato|es\s+mas\s+barat[oa]|cuesta\s+menos|cual\s+(?:conviene|es\s+mejor)|cuales?\s+(?:convienen|son\s+mejores)|mejor\s+precio|mejores\s+precios|donde\s+(?:es|sale|esta)\s+mas\s+barat[oa]|donde\s+(?:compro|compre|comprar|conviene|consigo|venden|se\s+consigue))\b/,
+    /\bcomo\s+(?:estuvo|esta|salio|anda|va)\s+(?:el\s+)?(?:precio|costo|valor)\b/,
     /\b(vs\.?|versus|contra\s+(?:los?\s+)?(?:gastos?|insumos?|recetas?|proveedores?|precios?))\b/,
     /\b(en cuanto|a cuanto|a como|cuanto)\s+(puedo|debo|deberia|se puede|seria|vendo|vender|cobrar|poner|sale|salio|cuesta|costo|esta|estaba)\b/,
     /\bcuanto\s+(?:me\s+|nos\s+|se\s+)?(cuesta|costo|sale|salio|vale|valio|gano|ganaria|deberia|puedo\s+cobrar|seria|es\s+el\s+costo|es\s+el\s+precio|es\s+la\s+tasa|vendi|vendimos|se\s+vendio|he\s+vendido|gaste|gastamos|he\s+gastado|llevo|llevamos|deben|me\s+ahorro|ahorro)\b/,
@@ -277,7 +278,9 @@ export function classifyTelegramMessageIntent(
     hasRecentContext &&
     !isExplicitTransactionLog &&
     !hasMoneyBeforeFollowUp &&
-    /^(?:y\s+|pero\s+|entonces\s+|o\s+(?:si\s+)?|y\s+si\s+|con\s+|sin\s+|tambien\s+)/.test(norm)
+    (/^(?:y\s+|pero\s+|entonces\s+|o\s+(?:si\s+)?|y\s+si\s+|con\s+|sin\s+|tambien\s+)/.test(norm) ||
+      (!/\b(gaste|gasto|compre|compra|pague|factura|recibo|ticket|boleta|pedido|encargo|vendi|vendio|anota|anotar|registra|registrar)\b/.test(norm) &&
+        norm.split(/\s+/).length <= 5))
   ) {
     return 'query';
   }
