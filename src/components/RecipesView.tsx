@@ -82,7 +82,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       
       const matchesType = 
         selectedType === 'all' 
-          ? true 
+          ? !isPreparationRecipe(rec) 
           : selectedType === 'anadido' 
           ? isPreparationRecipe(rec) 
           : rec.tipo === selectedType && !isPreparationRecipe(rec);
