@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CakePortionConfig, MoldProjectionConfig, PriceScenarioConfig, Recipe } from '../types';
+import { CakePortionConfig, MoldProjectionConfig, PriceScenarioConfig, Recipe, RecipeAgregadoSelection } from '../types';
 import {
   computeRecipeEscandalloSummary,
   DEFAULT_BOREK_PRICE_SCENARIOS,
   DEFAULT_GALLETAS_PRICE_SCENARIOS,
   DEFAULT_ROLES_PRICE_SCENARIOS,
   isPackagingItem,
+  isPreparationRecipe,
   normalizeText,
 } from '../utils/recipeCostEngine';
 import { MoldProjectionTable } from './MoldProjectionTable';
@@ -23,7 +24,8 @@ import {
   Trash2,
   Sparkles,
   Calendar,
-  Save
+  Save,
+  Plus
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
@@ -32,6 +34,7 @@ interface RecipeDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   recipe: Recipe | null;
+  allRecipes?: Recipe[];
   onEdit: (recipe: Recipe) => void;
   onDelete?: (recipe: Recipe) => void;
   onUpdateRecipe?: (recipe: Recipe) => void;
@@ -42,11 +45,19 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   isOpen,
   onClose,
   recipe,
+  allRecipes = [],
   onEdit,
   onDelete,
   onUpdateRecipe,
   tasaCambio,
 }) => {
+  const [agregados, setAgregados] = useState<RecipeAgregadoSelection[]>(recipe?.agregados || []);
+  const [selectedAnadidoId, setSelectedAnadidoId] = useState('');
+
+  useEffect(() => {
+    setAgregados(recipe?.agregados || []);
+    setSelectedAnadidoId('');
+  }, [recipe?.id, recipe?.agregados]);
   const isCookieRecipe = Boolean(
     recipe &&
       (recipe.id === 'rec-galletas-craqueladas-22' ||
@@ -251,8 +262,67 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   const costoServiciosUSD = recipe.costoServiciosUSD ?? computed.costoServiciosUSD;
   const manoObraUSD = recipe.manoObraUSD ?? computed.manoObraUSD;
   const manoObraPorcentaje = recipe.manoObraPorcentaje ?? computed.manoObraPorcentaje;
-  const totalUSD = recipe.costoTotalProduccionUSD ?? computed.costoTotalProduccionUSD;
-  const totalBs = recipe.costoTotalProduccionBs ?? computed.costoTotalProduccionBs;
+  const baseTotalUSD = recipe.costoTotalProduccionUSD ?? computed.costoTotalProduccionUSD;
+
+  const availableAnadidos = (allRecipes || []).filter(
+    (r) => (r.tipo === 'anadido' || isPreparationRecipe(r)) && r.id !== recipe.id
+  );
+
+  const totalAgregadosUSD = agregados.reduce((acc, ag) => {
+    const found = (allRecipes || []).find((r) => r.id === ag.refId);
+    const unitCost = found ? found.costoTotalProduccionUSD : (ag.costoUnitarioUSD || 0);
+    return acc + (unitCost * (ag.multiplicador ?? 1));
+  }, 0);
+
+  const totalUSD = Number((baseTotalUSD + totalAgregadosUSD).toFixed(2));
+  const totalBs = Math.round(totalUSD * appliedTasa);
+
+  const ventaUSD = recipe.precioVentaUSD || 0;
+  const gananciaNetaUSD = Number((ventaUSD - totalUSD).toFixed(2));
+  const margenFinalPct = ventaUSD > 0 ? Number(((gananciaNetaUSD / ventaUSD) * 100).toFixed(1)) : 0;
+
+  const persistAgregados = (nextAgregados: RecipeAgregadoSelection[]) => {
+    setAgregados(nextAgregados);
+    if (!onUpdateRecipe) return;
+    const updatedRecipe: Recipe = {
+      ...recipe,
+      agregados: nextAgregados,
+      updatedAt: Date.now(),
+    };
+    onUpdateRecipe(updatedRecipe);
+    setHasPendingProjectionSave(false);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handleAddAgregado = () => {
+    if (!selectedAnadidoId) return;
+    const found = availableAnadidos.find((r) => r.id === selectedAnadidoId);
+    if (!found) return;
+
+    const newSelection: RecipeAgregadoSelection = {
+      id: `ag-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      nombre: found.nombre.replace(/^PREPARACIÓN:\s*/i, ''),
+      fuente: 'receta',
+      refId: found.id,
+      multiplicador: 1,
+      costoUnitarioUSD: found.costoTotalProduccionUSD,
+    };
+    const next = [...agregados, newSelection];
+    persistAgregados(next);
+    setSelectedAnadidoId('');
+  };
+
+  const handleUpdateAgregadoMulti = (idx: number, mul: number) => {
+    const next = [...agregados];
+    next[idx] = { ...next[idx], multiplicador: Math.max(0.1, Number(mul) || 1) };
+    persistAgregados(next);
+  };
+
+  const handleRemoveAgregado = (idx: number) => {
+    const next = agregados.filter((_, i) => i !== idx);
+    persistAgregados(next);
+  };
 
   return (
     <div
@@ -397,6 +467,94 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
             </div>
           </div>
 
+          {/* Añadidos, Rellenos y Toppings Section */}
+          <div className="p-4 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40 space-y-3 print:hidden">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-amber-900 dark:text-amber-200 uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-amber-500" />
+                  ✨ Sección Añadidos (Rellenos, Nevado, Toppings)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Selecciona añadidos o preparaciones para sumarlas automáticamente al costo total de producción de esta torta.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <select
+                  value={selectedAnadidoId}
+                  onChange={(e) => setSelectedAnadidoId(e.target.value)}
+                  className="text-xs px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500 flex-1 sm:flex-none"
+                >
+                  <option value="">Agregar añadido...</option>
+                  {availableAnadidos.map((an) => (
+                    <option key={an.id} value={an.id}>
+                      {an.nombre.replace(/^PREPARACIÓN:\s*/i, '')} (${an.costoTotalProduccionUSD.toFixed(2)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddAgregado}
+                  disabled={!selectedAnadidoId}
+                  className="btn-primary px-3 py-1.5 text-xs rounded-lg flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Agregar
+                </button>
+              </div>
+            </div>
+
+            {agregados.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-amber-200/60 dark:border-amber-900/40">
+                {agregados.map((ag, idx) => {
+                  const found = (allRecipes || []).find((r) => r.id === ag.refId);
+                  const unitCost = found ? found.costoTotalProduccionUSD : (ag.costoUnitarioUSD || 0);
+                  const subTotal = unitCost * (ag.multiplicador ?? 1);
+                  return (
+                    <div
+                      key={ag.id || idx}
+                      className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate">{ag.nombre}</span>
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">(${unitCost.toFixed(2)} base)</span>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-600 dark:text-slate-300 text-[11px]">Factor:</span>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0.1"
+                            max="5"
+                            value={ag.multiplicador}
+                            onChange={(e) => handleUpdateAgregadoMulti(idx, parseFloat(e.target.value) || 1)}
+                            className="w-16 px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center font-mono font-bold"
+                          />
+                        </div>
+
+                        <div className="text-right font-mono font-black text-amber-600 dark:text-amber-400 min-w-[70px]">
+                          +${subTotal.toFixed(2)}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAgregado(idx)}
+                          className="p-1 text-slate-400 hover:text-rose-500 rounded transition-colors"
+                          title="Quitar añadido"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Ingredients Table */}
           <div className="space-y-3">
             <h3 className="text-sm font-bold text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-2">
@@ -517,6 +675,22 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
                       {manoObraPorcentaje.toFixed(1)}%
                     </td>
                   </tr>
+                  {totalAgregadosUSD > 0 && (
+                    <tr className="border-b border-slate-200/70 dark:border-slate-700/70 bg-amber-50/40 dark:bg-amber-950/20">
+                      <td colSpan={4} className="py-2 px-3 text-right font-medium text-amber-800 dark:text-amber-300">
+                        ✨ Añadidos / Rellenos / Cubiertas seleccionados:
+                      </td>
+                      <td className="py-2 px-3 text-right font-bold text-amber-700 dark:text-amber-300 font-mono">
+                        +${totalAgregadosUSD.toFixed(2)}
+                      </td>
+                      <td className="py-2 px-3 text-right text-amber-700 dark:text-amber-300 font-mono">
+                        +{Math.round(totalAgregadosUSD * appliedTasa).toLocaleString('es-VE')} Bs.
+                      </td>
+                      <td className="py-2 px-3 text-right text-amber-600 dark:text-amber-400 font-mono font-semibold">
+                        Añadido
+                      </td>
+                    </tr>
+                  )}
                   <tr className="font-bold">
                     <td colSpan={4} className="py-3 px-3 text-right uppercase text-slate-600 dark:text-slate-300">
                       Costo Total de Producción:

@@ -8,10 +8,14 @@ import {
   SupplierObservedPrice,
 } from '../types.js';
 import { calculateAddOnDerivedCost } from './addOns.js';
+import { scoreFuzzyProductSimilarity, singularizeSpanishWord } from './fuzzyProductMatcher.js';
 import {
   analyzeExpenseUnitCost,
   calculateIngredientCost,
+  computeRecipeEscandalloSummary,
   findCheapestExpenseForIngredient,
+  isPackagingItem,
+  isPreparationRecipe,
   normalizeText,
   recalculateAllRecipes,
   UnitCostAnalysis,
@@ -19,11 +23,23 @@ import {
 import { escapeTelegramHtml } from './serverTelegramExpenses.js';
 import type { AdvisorIntentResult, ParsedIntentIngredient } from './serverTelegramAdvisorIntents.js';
 
+export interface CanonicalCakeSizeSpec {
+  key: '1/4 kilo' | '1/2 kilo' | '1 kilo';
+  label: string;
+  porcionesEquivalentes: number;
+}
+
+export const CANONICAL_CAKE_SIZES: CanonicalCakeSizeSpec[] = [
+  { key: '1/4 kilo', label: '1/4 kilo', porcionesEquivalentes: 3 },
+  { key: '1/2 kilo', label: 'medio kilo', porcionesEquivalentes: 6 },
+  { key: '1 kilo', label: '1 kilo', porcionesEquivalentes: 12 },
+];
+
 export interface BudgetIngredientBreakdown {
   nombreSolicitado: string;
   cantidad?: number;
   unidad?: string;
-  estado: 'calculado' | 'falta_cantidad' | 'falta_precio' | 'unidad_incompatible';
+  estado: 'calculado' | 'falta_cantidad' | 'falta_precio' | 'unidad_incompatible' | 'no_identificado';
   insumoEncontrado?: string;
   proveedor?: string;
   fechaCompra?: string;
@@ -65,6 +81,10 @@ export interface CustomOrderBudgetCalculation {
   titulo: string;
   recetaBaseNombre?: string;
   escalaDescripcion?: string;
+  tamanoResueltoLabel?: string;
+  necesitaAclaracionTamano?: boolean;
+  tamanoNoReconocido?: string;
+  opcionesTamano?: CanonicalCakeSizeSpec[];
   factorEscala: number;
   porcionesEvaluadas?: number;
   tasaDolarBCV: number;
@@ -72,6 +92,17 @@ export interface CustomOrderBudgetCalculation {
   ingredientes: BudgetIngredientBreakdown[];
   adicionales: BudgetAddOnBreakdown[];
   desgloseRecetaBase?: {
+    baseMateriaPrimaUSD: number;
+    baseEmpaqueUSD: number;
+    baseManoObraUSD: number;
+    baseServiciosUSD: number;
+    porcionesBase: number;
+    porcionesPedidas: number;
+    tamanoLabel?: string;
+    empaqueDetalleLabel?: string;
+    manoObraSinConfigurar: boolean;
+    empaqueRevisar: boolean;
+    empaqueAlertas?: string[];
     materiaPrimaUSD: number;
     empaqueUSD: number;
     manoObraUSD: number;
@@ -173,6 +204,63 @@ export function mapConsumptionUnit(rawUnit?: string): ConsumptionUnit {
   return 'unidad';
 }
 
+function normalizeKeepingSlashes(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/[^a-z0-9./\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Discards question/sales/pricing fragments (e.g., "¿en cuánto las vendo?") so they never leak as phantom ingredients.
+ */
+export function isQuestionOrSalesFragment(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return true;
+  if (raw.includes('?') || raw.includes('¿') || raw.startsWith('¿')) return true;
+  const norm = normalizeText(raw);
+  if (!norm) return true;
+  return /\b(cuanto|cuantos|cuanta|cuantas|vendo|vender|venta|vendes|precio|precios|cuesta|cuestan|cobro|cobrar|vale|valen|sale|salen|saldria|ganancia|margen|cotiz\w*|presupuest\w*|calcul\w*|dime|indicame|en\s+cuanto|a\s+como|cuanto\s+pido|me\s+sale|la\s+vendo|las\s+vendo|lo\s+vendo)\b/.test(
+    norm
+  );
+}
+
+/**
+ * Detects standalone cake sizes / portion descriptors (e.g., "1 kilo", "medio kilo", "1/4 kilo", "12 porciones")
+ * so they are never treated as custom ingredients.
+ */
+export function isCakeSizeFragment(text: string): boolean {
+  const s = normalizeKeepingSlashes(text)
+    .replace(/^(?:de|torta\s+de|torta|tamano)\s+/i, '')
+    .trim();
+  if (!s) return false;
+  return (
+    /^(?:1\/4|un\s+cuarto|cuarto)(?:\s+de)?\s*(?:kg|kilos?|kilogramos?)?$/.test(s) ||
+    /^(?:1\/2|medio|media|0\.5)(?:\s+de)?\s*(?:kg|kilos?|kilogramos?)$/.test(s) ||
+    /^3\/4(?:\s+de)?\s*(?:kg|kilos?|kilogramos?)$/.test(s) ||
+    /^(?:un|una)?\s*\d*(?:\.\d+)?\s*(?:kg|kilos?|kilogramos?|porciones?|pedazos?|rebanadas?|tortas?)$/.test(
+      s
+    ) ||
+    /^(?:grande|mediana|mediano|pequena|pequeno|gigante|mega|familiar|mini)$/.test(s)
+  );
+}
+
+export function stripQuestionClauses(text: string): string {
+  return (text || '')
+    .replace(/¿[^?]*\??/g, ' ')
+    .replace(/[^.!,\n]*\?/g, ' ')
+    .replace(
+      /,?\s*(?:y\s+)?(?:en\s+cuanto|cuanto|a\s+como|cual\s+es\s+el\s+precio|como\s+(?:la|lo|las|los)\s+vendo|que\s+precio)\b.*$/i,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function matchActiveAddOns(
   question: string,
   intentAddOns: string[] | undefined,
@@ -218,12 +306,57 @@ function isAddOnToken(name: string, activeAddOns: AddOn[]): AddOn | undefined {
   });
 }
 
+function hasFuzzyCatalogOrIngredientMatch(
+  name: string,
+  catalog: ProductCatalogItem[],
+  recipes: Recipe[],
+  expenses: ExpenseItem[],
+  observedPrices: SupplierObservedPrice[]
+): boolean {
+  const normTarget = normalizeText(name);
+  if (!normTarget || normTarget.length < 2) return false;
+
+  const candidates: string[] = [];
+  for (const c of catalog || []) {
+    if (c?.nombre) candidates.push(c.nombre);
+  }
+  for (const r of recipes || []) {
+    for (const ing of r.ingredientes || []) {
+      if (ing?.nombreInsumo) candidates.push(ing.nombreInsumo);
+    }
+  }
+  for (const e of expenses || []) {
+    if (e?.nombre) candidates.push(e.nombre);
+  }
+  for (const o of observedPrices || []) {
+    if (o?.nombre) candidates.push(o.nombre);
+  }
+
+  for (const cand of candidates) {
+    const normCand = normalizeText(cand);
+    if (!normCand) continue;
+    if (
+      normCand === normTarget ||
+      normCand.includes(normTarget) ||
+      (normTarget.length >= 4 && normTarget.includes(normCand))
+    ) {
+      return true;
+    }
+    if (scoreFuzzyProductSimilarity(name, cand).score >= 0.45) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function fallbackParseIngredientsFromText(
   question: string,
   activeAddOns: AddOn[]
 ): ParsedIntentIngredient[] {
-  const clean = question.replace(/(\d),(\d)/g, '$1.$2');
-  const bodyMatch = clean.match(/(?::|\blleva\b|\bcon\b(?=\s+\d|\s+[a-z]+,)|\bingredientes\b:?)\s*(.+)$/i);
+  const cleanedQ = stripQuestionClauses(question).replace(/(\d),(\d)/g, '$1.$2');
+  const bodyMatch = cleanedQ.match(
+    /(?::|\blleva\b|\bingredientes\b:?|\bcon\b(?=\s+\d+(?:\.\d+)?\s*(?:kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdas?|cucharadas?|tazas?|unidades?|u|huevos?)))\s*(.+)$/i
+  );
   const body = bodyMatch?.[1] || '';
   if (!body) return [];
 
@@ -234,31 +367,41 @@ export function fallbackParseIngredientsFromText(
 
   const parsed: ParsedIntentIngredient[] = [];
   for (const seg of segments) {
+    if (isQuestionOrSalesFragment(seg)) continue;
+
     const withoutFiller = seg
       .replace(/^(?:lleva|con|de|un|una|unos|unas)\s+/i, '')
       .trim();
-    if (!withoutFiller) continue;
+    if (!withoutFiller || isQuestionOrSalesFragment(withoutFiller) || isCakeSizeFragment(withoutFiller)) {
+      continue;
+    }
 
-    // Skip if this token without quantity is an active add-on
     const qtyUnitMatch = withoutFiller.match(
       /^(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdas?|cucharadas?|tazas?|unidades?|unid\.?|u|huevos?|pzas?|rodajas?)\s+(?:de\s+)?(.+)$/i
     );
     if (qtyUnitMatch) {
-      parsed.push({
-        cantidad: parseFloat(qtyUnitMatch[1]),
-        unidad: qtyUnitMatch[2],
-        nombre: qtyUnitMatch[3].trim(),
-      });
+      const itemName = qtyUnitMatch[3].trim();
+      if (!isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(itemName)) {
+        const isEggUnit = /^huevos?$/i.test(qtyUnitMatch[2]);
+        parsed.push({
+          cantidad: parseFloat(qtyUnitMatch[1]),
+          unidad: isEggUnit ? 'unidad' : qtyUnitMatch[2],
+          nombre: isEggUnit ? `${qtyUnitMatch[2]} ${itemName}`.trim() : itemName,
+        });
+      }
       continue;
     }
 
     const bareNumMatch = withoutFiller.match(/^(\d+(?:\.\d+)?)\s+(.+)$/);
     if (bareNumMatch) {
-      parsed.push({
-        cantidad: parseFloat(bareNumMatch[1]),
-        unidad: 'unidad',
-        nombre: bareNumMatch[2].trim(),
-      });
+      const itemName = bareNumMatch[2].trim();
+      if (!isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(withoutFiller)) {
+        parsed.push({
+          cantidad: parseFloat(bareNumMatch[1]),
+          unidad: 'unidad',
+          nombre: itemName,
+        });
+      }
       continue;
     }
 
@@ -391,63 +534,335 @@ export function findFallbackObservedIngredientPrice(
   return best ? best.analysis : null;
 }
 
+/**
+ * Matches a recipe prioritizing main Recetario cakes/products over auxiliary PREPARACIÓN entries.
+ * Preparations only become primary if the user explicitly asks solely about them (e.g. "¿cuánto cuesta el nevado solo?")
+ * or when no main recipe matches.
+ */
 export function matchExistingRecipeForBudget(
   recetaHint: string | undefined,
   question: string,
-  recipes: Recipe[]
+  recipes: Recipe[],
+  activeAddOns: AddOn[] = []
 ): Recipe | null {
   if (!recipes || recipes.length === 0) return null;
 
   const stop = new Set([
     'necesito', 'presupuesto', 'presupuestar', 'presupuestame', 'cotizacion', 'cotizar',
-    'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una',
-    'por', 'kilo', 'kilos', 'kg', 'gramos', 'gr', 'medio', 'cuarto', 'porciones', 'pedazos',
-    'unidad', 'unidades', 'tortas', 'lleva', 'hacer', 'cuanto', 'cuesta', 'sale', 'cobrar',
+    'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una', 'unos',
+    'unas', 'por', 'kilo', 'kilos', 'kg', 'gramos', 'gr', 'medio', 'cuarto', 'porciones', 'pedazos',
+    'unidad', 'unidades', 'tortas', 'lleva', 'hacer', 'cuanto', 'cuesta', 'sale', 'cobrar', 'vendo',
+    'vender', 'precio', 'solo', 'sola', 'solamente', 'unicamente', 'preparacion',
   ]);
 
-  const rawQuery = normalizeText(recetaHint || question);
-  const queryTokens = rawQuery
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !stop.has(w) && !/^\d+$/.test(w));
-
-  let bestRecipe: Recipe | null = null;
-  let bestScore = 0;
-
-  for (const rec of recipes) {
-    const normRec = normalizeText(rec.nombre);
-    const recTokens = normRec.split(/\s+/).filter((w) => w.length >= 2);
-    let score = 0;
-
-    if (recetaHint && normRec === normalizeText(recetaHint)) {
-      score += 20;
-    } else if (recetaHint && normRec.includes(normalizeText(recetaHint))) {
-      score += 10;
-    }
-
-    for (const qt of queryTokens) {
-      if (recTokens.some((rt) => rt === qt || (qt.length >= 4 && rt.startsWith(qt)))) {
-        score += qt === 'torta' ? 1 : 4;
+  const activeAddOnTokens = new Set<string>();
+  for (const a of activeAddOns || []) {
+    if (!a?.activo || !a?.nombre) continue;
+    for (const tok of normalizeText(a.nombre).split(/\s+/)) {
+      if (tok.length >= 3) {
+        activeAddOnTokens.add(singularizeSpanishWord(tok));
       }
-    }
-
-    // Penalize generic "torta"-only match when the flavor word doesn't match at all
-    const flavorTokens = queryTokens.filter((t) => t !== 'torta' && t !== 'grande' && t !== 'pequena');
-    if (flavorTokens.length > 0) {
-      const matchedFlavor = flavorTokens.some((ft) =>
-        recTokens.some((rt) => rt === ft || (ft.length >= 4 && rt.startsWith(ft)))
-      );
-      if (!matchedFlavor && !normRec.includes(flavorTokens.join(' '))) {
-        score = Math.min(score, 1);
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestRecipe = rec;
     }
   }
 
-  return bestScore >= 3 ? bestRecipe : null;
+  const scoreAgainstPool = (
+    pool: Recipe[],
+    textQuery: string,
+    hint: string | undefined,
+    stripAddOnTokens: boolean
+  ): { recipe: Recipe | null; score: number } => {
+    const combinedRaw = [textQuery, hint].filter(Boolean).join(' ');
+    const normQuery = normalizeText(combinedRaw);
+    const queryTokens = normQuery
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !stop.has(w) && !/^\d+$/.test(w))
+      .filter((w) => !stripAddOnTokens || !activeAddOnTokens.has(singularizeSpanishWord(w)));
+
+    const normHint = hint ? normalizeText(hint) : '';
+    let bestRecipe: Recipe | null = null;
+    let bestScore = 0;
+
+    for (const rec of pool) {
+      const normRec = normalizeText(rec.nombre);
+      const recTokens = normRec.split(/\s+/).filter((w) => w.length >= 2);
+      const recSingTokens = recTokens.map(singularizeSpanishWord);
+      let score = 0;
+
+      if (normHint && normRec === normHint) {
+        score += 20;
+      } else if (normHint && normHint.length >= 4 && normRec.includes(normHint)) {
+        score += 10;
+      }
+
+      for (const qt of queryTokens) {
+        const sQt = singularizeSpanishWord(qt);
+        const matched = recTokens.some(
+          (rt, idx) =>
+            rt === qt ||
+            recSingTokens[idx] === sQt ||
+            (qt.length >= 4 && rt.startsWith(qt)) ||
+            (sQt.length >= 4 && recSingTokens[idx].startsWith(sQt))
+        );
+        if (matched) {
+          score += qt === 'torta' ? 1 : 4;
+        }
+      }
+
+      const flavorTokens = queryTokens.filter(
+        (t) => t !== 'torta' && t !== 'grande' && t !== 'pequena' && t !== 'mediana'
+      );
+      if (flavorTokens.length > 0) {
+        const matchedFlavor = flavorTokens.some((ft) => {
+          const sFt = singularizeSpanishWord(ft);
+          return recTokens.some(
+            (rt, idx) =>
+              rt === ft ||
+              recSingTokens[idx] === sFt ||
+              (ft.length >= 4 && rt.startsWith(ft)) ||
+              (sFt.length >= 4 && recSingTokens[idx].startsWith(sFt))
+          );
+        });
+        if (!matchedFlavor && !normRec.includes(flavorTokens.join(' '))) {
+          score = Math.min(score, 1);
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestRecipe = rec;
+      }
+    }
+
+    return { recipe: bestScore >= 3 ? bestRecipe : null, score: bestScore };
+  };
+
+  const mainRecipes = recipes.filter((r) => !isPreparationRecipe(r));
+  const prepRecipes = recipes.filter((r) => isPreparationRecipe(r));
+
+  const normQuestion = normalizeText(question);
+  const hintLooksPrep = Boolean(
+    recetaHint &&
+      prepRecipes.some((p) => {
+        const np = normalizeText(p.nombre);
+        const nh = normalizeText(recetaHint);
+        return nh && (np === nh || np.includes(nh) || (nh.length >= 4 && nh.includes(np.replace(/^preparacion\s+/, ''))));
+      })
+  );
+  const safeHintForMain = hintLooksPrep ? undefined : recetaHint;
+
+  const mainQuestionHit = scoreAgainstPool(mainRecipes, question, safeHintForMain, true);
+  const prepHit = scoreAgainstPool(prepRecipes, question || recetaHint || '', recetaHint, false);
+
+  const explicitSolePrep =
+    Boolean(prepHit.recipe) &&
+    /\b(solo|sola|solamente|unicamente|puro|pura)\b/.test(normQuestion);
+
+  if (explicitSolePrep && prepHit.recipe) {
+    return prepHit.recipe;
+  }
+
+  if (mainQuestionHit.recipe) {
+    return mainQuestionHit.recipe;
+  }
+
+  if (safeHintForMain) {
+    const mainHintHit = scoreAgainstPool(mainRecipes, safeHintForMain, safeHintForMain, false);
+    if (mainHintHit.recipe) return mainHintHit.recipe;
+  }
+
+  return prepHit.recipe;
+}
+
+type DetectedCakeSize =
+  | {
+      kind: 'canonical';
+      canonical: CanonicalCakeSizeSpec;
+      porcionesPedidas: number;
+      porcionesEvaluadas?: number;
+    }
+  | {
+      kind: 'weight_numeric';
+      grams: number;
+      porcionesPedidas: number;
+      label: string;
+      porcionesEvaluadas?: number;
+    }
+  | {
+      kind: 'portions';
+      porcionesPedidas: number;
+      cutWholeCake: boolean;
+      label: string;
+    }
+  | {
+      kind: 'units';
+      units: number;
+      label: string;
+    }
+  | {
+      kind: 'unrecognized';
+      rawLabel: string;
+    }
+  | {
+      kind: 'default';
+    };
+
+function detectCakeSizeRequest(
+  question: string,
+  intent: AdvisorIntentResult,
+  matchedRecipe: Recipe
+): DetectedCakeSize {
+  const normQSlashes = normalizeKeepingSlashes(stripQuestionClauses(question) || question);
+  const unitHint = normalizeKeepingSlashes(intent.unidad || '');
+  const searchSources = [unitHint, normQSlashes].filter(Boolean);
+
+  // Detect optional explicit slice split alongside weight (e.g. "1 kilo picada en 12 pedazos")
+  const sliceMatch = normQSlashes.match(
+    /\b(?:pico|divido|corto|parto|picada|dividida|cortada|partida)\s+(?:en\s+)?(\d{1,2})\s*(?:pedazos?|porciones?)?\b/
+  );
+  const sliceCountFromCut = sliceMatch?.[1] ? parseInt(sliceMatch[1], 10) : undefined;
+
+  for (const src of searchSources) {
+    if (
+      /\b1\/4\s*(?:de\s+)?(?:kg|kilos?|kilogramos?)\b/.test(src) ||
+      /\b(?:un\s+)?cuarto\s+(?:de\s+)?(?:kg|kilos?|kilogramos?)\b/.test(src) ||
+      /\b0\.25\s*(?:kg|kilos?)\b/.test(src) ||
+      /\b250\s*(?:g|gr|gramos?)\b/.test(src)
+    ) {
+      return {
+        kind: 'canonical',
+        canonical: CANONICAL_CAKE_SIZES[0],
+        porcionesPedidas: 3,
+        porcionesEvaluadas: sliceCountFromCut,
+      };
+    }
+
+    if (
+      /\b1\/2\s*(?:de\s+)?(?:kg|kilos?|kilogramos?)\b/.test(src) ||
+      /\bmedi[oa]\s*(?:kg|kilos?|kilogramos?)\b/.test(src) ||
+      /\b0\.5\s*(?:kg|kilos?)\b/.test(src) ||
+      /\b500\s*(?:g|gr|gramos?)\b/.test(src)
+    ) {
+      return {
+        kind: 'canonical',
+        canonical: CANONICAL_CAKE_SIZES[1],
+        porcionesPedidas: 6,
+        porcionesEvaluadas: sliceCountFromCut,
+      };
+    }
+
+    if (
+      /\b1\s*(?:kg|kilos?|kilogramos?)\b/.test(src) ||
+      /\bun\s+(?:kg|kilo|kilogramo)\b/.test(src) ||
+      /\b1000\s*(?:g|gr|gramos?)\b/.test(src)
+    ) {
+      return {
+        kind: 'canonical',
+        canonical: CANONICAL_CAKE_SIZES[2],
+        porcionesPedidas: 12,
+        porcionesEvaluadas: sliceCountFromCut,
+      };
+    }
+  }
+
+  // Explicit portion/slice count when not matched as canonical weight
+  if (intent.cantidad && intent.cantidad > 0 && /^(?:porcion|porciones|pedazo|pedazos|rebanada|rebanadas)$/.test(normalizeText(intent.unidad || ''))) {
+    return {
+      kind: 'portions',
+      porcionesPedidas: intent.cantidad,
+      cutWholeCake: Boolean(sliceCountFromCut),
+      label: `${intent.cantidad} porciones`,
+    };
+  }
+
+  // Check numeric weight / portions / units from intent or question
+  let reqQty = intent.cantidad && intent.cantidad > 0 ? intent.cantidad : 0;
+  let reqUnit = normalizeText(intent.unidad || '');
+
+  if (reqQty <= 0) {
+    const m = normQSlashes.match(
+      /(\d+(?:\.\d+)?)\s*(kg|kilos?|kilogramos?|g|gr|gramos?|porciones?|pedazos?|rebanadas?|tortas?|unidades?)\b/
+    );
+    if (m) {
+      reqQty = parseFloat(m[1]);
+      reqUnit = normalizeText(m[2]);
+    }
+  }
+
+  if (reqQty > 0) {
+    if (/^(?:kg|kilo|kilos|kilogramos?)$/.test(reqUnit)) {
+      if (Math.abs(reqQty - 0.25) < 0.01) {
+        return { kind: 'canonical', canonical: CANONICAL_CAKE_SIZES[0], porcionesPedidas: 3 };
+      }
+      if (Math.abs(reqQty - 0.5) < 0.01) {
+        return { kind: 'canonical', canonical: CANONICAL_CAKE_SIZES[1], porcionesPedidas: 6 };
+      }
+      if (Math.abs(reqQty - 1) < 0.01) {
+        return { kind: 'canonical', canonical: CANONICAL_CAKE_SIZES[2], porcionesPedidas: 12 };
+      }
+      const kgLabel = `${Number(reqQty.toFixed(2)).toString().replace('.', ',')} kilos`;
+      return {
+        kind: 'weight_numeric',
+        grams: reqQty * 1000,
+        porcionesPedidas: Math.max(1, Math.round(reqQty * 12)),
+        label: kgLabel,
+        porcionesEvaluadas: sliceCountFromCut,
+      };
+    }
+    if (/^(?:g|gr|gramos?)$/.test(reqUnit)) {
+      return {
+        kind: 'weight_numeric',
+        grams: reqQty,
+        porcionesPedidas: Math.max(1, Math.round((reqQty / 1000) * 12)),
+        label: `${reqQty} g`,
+        porcionesEvaluadas: sliceCountFromCut,
+      };
+    }
+    if (/^(?:porcion|porciones|pedazo|pedazos|rebanada|rebanadas)$/.test(reqUnit)) {
+      return {
+        kind: 'portions',
+        porcionesPedidas: reqQty,
+        cutWholeCake: Boolean(sliceCountFromCut),
+        label: `${reqQty} porciones`,
+      };
+    }
+    return {
+      kind: 'units',
+      units: reqQty,
+      label: `${reqQty} × ${matchedRecipe.nombre}`,
+    };
+  }
+
+  // Unrecognized qualitative size check (ignore words present in the matched recipe name itself, like "grande" or "pequeña")
+  const normRecName = normalizeText(matchedRecipe.nombre || '');
+  const unrecognizedMatches = [
+    unitHint,
+    normQSlashes,
+  ]
+    .filter(Boolean)
+    .map((src) =>
+      src.match(
+        /\b(gigante|mega|super|extra\s+grande|extra|mini|micro|xl|xxl|familiar|mediana|mediano|tres\s+cuartos|3\/4\s*(?:de\s+)?(?:kg|kilos?)?|(?:media\s+)?libra|\d+\s*pisos?)\b/
+      )
+    )
+    .find(Boolean);
+
+  if (unrecognizedMatches?.[1]) {
+    const rawLabel = unrecognizedMatches[1].trim();
+    if (!normRecName.includes(normalizeText(rawLabel))) {
+      return { kind: 'unrecognized', rawLabel };
+    }
+  }
+
+  // If unitHint itself has a non-empty non-canonical size word not in recipe name or unit enum
+  if (
+    unitHint &&
+    !/^(?:unidad|unidades|porcion|porciones|pedazo|pedazos|torta|tortas|tanda|tandas)$/.test(unitHint) &&
+    !normRecName.includes(normalizeText(unitHint))
+  ) {
+    return { kind: 'unrecognized', rawLabel: intent.unidad || unitHint };
+  }
+
+  return { kind: 'default' };
 }
 
 function buildPriceOption(params: {
@@ -494,8 +909,8 @@ function buildPriceOption(params: {
 }
 
 /**
- * Pure deterministic calculator for TAREA B2 (presupuesto_pedido).
- * Computes ALL costs, margins, totals, and add-ons in TypeScript using live Firebase data.
+ * Pure deterministic calculator for `presupuesto_pedido`.
+ * Computes ALL costs, scaling formulas, margins, and add-ons in TypeScript using `recipeCostEngine.ts` + live Firebase data.
  */
 export function computeOrderBudgetFromFirebase(params: {
   question: string;
@@ -527,16 +942,41 @@ export function computeOrderBudgetFromFirebase(params: {
   const matchedAddOns = matchActiveAddOns(question, intent.adicionales, activeAddOns);
   const matchedAddOnIds = new Set(matchedAddOns.map((a) => a.id));
 
+  // Match main recipe with cake > preparation priority FIRST so spurious recipe echoes/size items can be filtered cleanly
+  const matchedRecipeCandidate = matchExistingRecipeForBudget(
+    intent.receta,
+    question,
+    recalculatedRecipes,
+    activeAddOns
+  );
+
   // Build ingredient list (combining Gemini extracted ingredients + fallback only when Gemini omitted them)
-  let rawIngredients: ParsedIntentIngredient[] =
+  const rawIngredients: ParsedIntentIngredient[] =
     intent.ingredientes && intent.ingredientes.length > 0
       ? [...intent.ingredientes]
       : fallbackParseIngredientsFromText(question, activeAddOns);
 
-  // Move any ingredient that is actually an active add-on without raw weight/volume into matchedAddOns
-  const filteredIngredients: ParsedIntentIngredient[] = [];
+  // Clean & classify parsed ingredients
+  const normMatchedRecName = matchedRecipeCandidate ? normalizeText(matchedRecipeCandidate.nombre) : '';
+  const normHintRecName = intent.receta ? normalizeText(intent.receta) : '';
+
+  const filteredIngredients: Array<ParsedIntentIngredient & { noIdentificado?: boolean }> = [];
   for (const ing of rawIngredients) {
-    const addOnHit = isAddOnToken(ing.nombre, activeAddOns);
+    const rawName = (ing?.nombre || '').trim();
+    if (!rawName) continue;
+
+    // 1. Discard question / sales / pricing fragments ("¿en cuánto las vendo?", "precio?", etc.)
+    if (isQuestionOrSalesFragment(rawName)) {
+      continue;
+    }
+
+    // 2. Discard standalone cake size items ("1 kilo", "medio kilo", "1/4 kilo", "12 porciones")
+    if (isCakeSizeFragment(rawName)) {
+      continue;
+    }
+
+    // 3. Move active add-on tokens without raw weight/volume into matchedAddOns
+    const addOnHit = isAddOnToken(rawName, activeAddOns);
     if (addOnHit && (ing.cantidad === undefined || ing.cantidad <= 0)) {
       if (!matchedAddOnIds.has(addOnHit.id)) {
         matchedAddOns.push(addOnHit);
@@ -544,8 +984,39 @@ export function computeOrderBudgetFromFirebase(params: {
       }
       continue;
     }
-    filteredIngredients.push(ing);
+
+    // 4. If a main recipe matched and item without quantity echoes the recipe name itself, skip it
+    const normItem = normalizeText(rawName);
+    if (
+      matchedRecipeCandidate &&
+      (ing.cantidad === undefined || ing.cantidad <= 0) &&
+      (normItem === normMatchedRecName ||
+        normItem === normHintRecName ||
+        (normItem.length >= 4 && normMatchedRecName.includes(normItem)))
+    ) {
+      continue;
+    }
+
+    const hasQtyUnit = Boolean(ing.cantidad !== undefined && ing.cantidad > 0 && ing.unidad && ing.unidad.trim());
+    const hasFuzzyMatch = hasFuzzyCatalogOrIngredientMatch(
+      rawName,
+      catalog,
+      recalculatedRecipes,
+      expenses,
+      observedPrices
+    );
+
+    if (!hasQtyUnit && !hasFuzzyMatch) {
+      filteredIngredients.push({ ...ing, noIdentificado: true });
+    } else {
+      filteredIngredients.push(ing);
+    }
   }
+
+  const hasAnyValidCustomIngredient = filteredIngredients.some((i) => !i.noIdentificado);
+  const useCustomIngredientsMode =
+    filteredIngredients.length > 0 &&
+    (hasAnyValidCustomIngredient || !matchedRecipeCandidate);
 
   const faltantes: string[] = [];
   const advertencias: string[] = [];
@@ -569,7 +1040,7 @@ export function computeOrderBudgetFromFirebase(params: {
         nombre: addon.nombre,
         fuente: addon.fuente,
         origen: derived.sourceName,
-        multiplicador: multiplier,
+        multiplicador: Number(multiplier.toFixed(2)),
         costoPorcionUSD: costoUnitUSD,
         costoTotalUSD,
         costoTotalBs: Math.round(costoTotalUSD * safeUsd),
@@ -582,14 +1053,26 @@ export function computeOrderBudgetFromFirebase(params: {
   // ═══════════════════════════════════════════════════════
   // CASO 1 — Pedido descrito ingrediente por ingrediente
   // ═══════════════════════════════════════════════════════
-  if (filteredIngredients.length > 0) {
-    const matchedBaseRecipe = intent.receta
-      ? matchExistingRecipeForBudget(intent.receta, question, recalculatedRecipes)
-      : null;
-
+  if (useCustomIngredientsMode) {
     const ingredientRows: BudgetIngredientBreakdown[] = [];
 
     for (const ing of filteredIngredients) {
+      if (ing.noIdentificado) {
+        ingredientRows.push({
+          nombreSolicitado: ing.nombre,
+          cantidad: ing.cantidad,
+          unidad: ing.unidad,
+          estado: 'no_identificado',
+          costoUSD: 0,
+          costoBs: 0,
+          nota: 'No identificado (sin coincidencia en catálogo ni formato cantidad + unidad)',
+        });
+        faltantes.push(
+          `${ing.nombre}: no identificado en tu catálogo ni tiene formato cantidad + unidad (no sumado al costo)`
+        );
+        continue;
+      }
+
       const cheapest =
         findCheapestExpenseForIngredient(ing.nombre, expenses) ||
         findFallbackIngredientPriceInRecipes(ing.nombre, recalculatedRecipes) ||
@@ -631,7 +1114,12 @@ export function computeOrderBudgetFromFirebase(params: {
       }
 
       const cleanUnit = mapConsumptionUnit(ing.unidad);
-      const isWeightCons = cleanUnit === 'g' || cleanUnit === 'kg' || cleanUnit === 'cucharada' || cleanUnit === 'taza' || cleanUnit === 'pizca';
+      const isWeightCons =
+        cleanUnit === 'g' ||
+        cleanUnit === 'kg' ||
+        cleanUnit === 'cucharada' ||
+        cleanUnit === 'taza' ||
+        cleanUnit === 'pizca';
       const isLiquidCons = cleanUnit === 'ml' || cleanUnit === 'l';
       const isUnitCons = cleanUnit === 'unidad' || cleanUnit === 'rodaja';
       const isPowderedMilk =
@@ -736,14 +1224,14 @@ export function computeOrderBudgetFromFirebase(params: {
 
     const tituloBase = intent.receta
       ? `Presupuesto: ${intent.receta}`
-      : matchedBaseRecipe
-      ? `Presupuesto personalizado (${matchedBaseRecipe.nombre})`
+      : matchedRecipeCandidate
+      ? `Presupuesto personalizado (${matchedRecipeCandidate.nombre})`
       : 'Presupuesto de pedido personalizado';
 
     return {
       modo: 'custom_ingredients',
       titulo: tituloBase,
-      recetaBaseNombre: matchedBaseRecipe?.nombre,
+      recetaBaseNombre: matchedRecipeCandidate?.nombre,
       factorEscala: 1,
       tasaDolarBCV: safeUsd,
       tasaEuroBCV: safeEur,
@@ -764,9 +1252,9 @@ export function computeOrderBudgetFromFirebase(params: {
   }
 
   // ═══════════════════════════════════════════════════════
-  // CASO 2 — Receta existente (con posible escalado + adicionales)
+  // CASO 2 — Receta existente (mismo motor que recipeCostEngine.ts + escalado lineal + adicionales)
   // ═══════════════════════════════════════════════════════
-  const matchedRecipe = matchExistingRecipeForBudget(intent.receta, question, recalculatedRecipes);
+  const matchedRecipe = matchedRecipeCandidate;
 
   if (!matchedRecipe) {
     return {
@@ -793,74 +1281,128 @@ export function computeOrderBudgetFromFirebase(params: {
     };
   }
 
-  const normQ = normalizeText(question);
-  let requestedQty = intent.cantidad && intent.cantidad > 0 ? intent.cantidad : 0;
-  let requestedUnit = normalizeText(intent.unidad || '');
-
-  if (requestedQty <= 0) {
-    if (/\bmedio\s+kilo\b/.test(normQ)) {
-      requestedQty = 0.5;
-      requestedUnit = 'kg';
-    } else if (/\bun\s+cuarto\s+de\s+kilo\b/.test(normQ)) {
-      requestedQty = 0.25;
-      requestedUnit = 'kg';
-    } else {
-      const m = question
-        .replace(/(\d),(\d)/g, '$1.$2')
-        .match(/(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|gramos?|porciones?|pedazos?|tortas?|unidades?)\b/i);
-      if (m) {
-        requestedQty = parseFloat(m[1]);
-        requestedUnit = normalizeText(m[2]);
-      }
-    }
-  }
+  const porcionesBase = matchedRecipe.rendimientoPorciones > 0 ? matchedRecipe.rendimientoPorciones : 1;
+  const sizeReq = detectCakeSizeRequest(question, intent, matchedRecipe);
 
   let factorEscala = 1;
   let addOnMultiplier = 1;
-  let escalaDescripcion = `1 tanda base (${matchedRecipe.rendimientoPorciones === 1 ? '1 unidad entera' : `${matchedRecipe.rendimientoPorciones} porciones`})`;
+  let porcionesPedidas = porcionesBase;
   let porcionesEvaluadas: number | undefined = undefined;
+  let tamanoResueltoLabel: string | undefined = undefined;
+  let necesitaAclaracionTamano = false;
+  let tamanoNoReconocido: string | undefined = undefined;
+  let escalaDescripcion = `Receta base: 1 tanda (${porcionesBase === 1 ? '1 unidad entera' : `${porcionesBase} porciones`}) → factor ${formatVe(1)}`;
 
-  const isWeightUnit = /^(?:kg|kilo|kilos|kilogramos?|g|gr|gramos?)$/.test(requestedUnit);
-  const isPortionUnit = /^(?:porcion|porciones|pedazo|pedazos|rebanada|rebanadas)$/.test(requestedUnit);
-
-  if (requestedQty > 0 && isWeightUnit) {
-    const reqGrams = /^(?:kg|kilo)/.test(requestedUnit) ? requestedQty * 1000 : requestedQty;
-    if (matchedRecipe.pesoFinalGramos && matchedRecipe.pesoFinalGramos > 0) {
+  if (sizeReq.kind === 'unrecognized') {
+    necesitaAclaracionTamano = true;
+    tamanoNoReconocido = sizeReq.rawLabel;
+    escalaDescripcion = `Tamaño "${sizeReq.rawLabel}" no reconocido — elige un tamaño estándar`;
+    faltantes.push(
+      `No reconocí el tamaño "${sizeReq.rawLabel}". Elige 1/4 kilo (≈3 porciones), 1/2 kilo / medio kilo (≈6 porciones) o 1 kilo (≈12 porciones).`
+    );
+  } else if (sizeReq.kind === 'canonical') {
+    if (porcionesBase > 1) {
+      porcionesPedidas = sizeReq.porcionesPedidas;
+      factorEscala = Number((porcionesPedidas / porcionesBase).toFixed(4));
+      escalaDescripcion = `Receta base: 1 tanda (${porcionesBase} porciones) → pediste ${sizeReq.canonical.label} (≈${porcionesPedidas} porciones) → factor ${formatVe(factorEscala)}`;
+    } else if (matchedRecipe.pesoFinalGramos && matchedRecipe.pesoFinalGramos > 0) {
+      const reqGrams = (sizeReq.porcionesPedidas / 12) * 1000;
       factorEscala = Number((reqGrams / matchedRecipe.pesoFinalGramos).toFixed(4));
-      escalaDescripcion = `${reqGrams >= 1000 ? `${(reqGrams / 1000).toFixed(2).replace(/\.00$/, '')} kg` : `${reqGrams} g`} (escala ${factorEscala.toFixed(2)}x vs receta base de ${matchedRecipe.pesoFinalGramos} g)`;
+      escalaDescripcion = `Receta base: 1 tanda (${matchedRecipe.pesoFinalGramos} g) → pediste ${sizeReq.canonical.label} (${Math.round(reqGrams)} g) → factor ${formatVe(factorEscala)}`;
+    } else {
+      porcionesPedidas = sizeReq.porcionesPedidas;
+      factorEscala = Number((porcionesPedidas / 12).toFixed(4));
+      escalaDescripcion = `Receta base: 1 tanda (equiv. 12 porciones) → pediste ${sizeReq.canonical.label} (≈${porcionesPedidas} porciones) → factor ${formatVe(factorEscala)}`;
+    }
+    tamanoResueltoLabel = sizeReq.canonical.key;
+    porcionesEvaluadas = sizeReq.porcionesEvaluadas;
+    addOnMultiplier = factorEscala;
+  } else if (sizeReq.kind === 'weight_numeric') {
+    if (porcionesBase <= 1 && matchedRecipe.pesoFinalGramos && matchedRecipe.pesoFinalGramos > 0) {
+      factorEscala = Number((sizeReq.grams / matchedRecipe.pesoFinalGramos).toFixed(4));
+      escalaDescripcion = `Receta base: 1 tanda (${matchedRecipe.pesoFinalGramos} g) → pediste ${sizeReq.label} (${sizeReq.grams} g) → factor ${formatVe(factorEscala)}`;
+    } else {
+      const baseRefPortions = porcionesBase > 1 ? porcionesBase : 12;
+      porcionesPedidas = sizeReq.porcionesPedidas;
+      factorEscala = Number((porcionesPedidas / baseRefPortions).toFixed(4));
+      escalaDescripcion = `Receta base: 1 tanda (${baseRefPortions} porciones) → pediste ${sizeReq.label} (≈${porcionesPedidas} porciones) → factor ${formatVe(factorEscala)}`;
+    }
+    tamanoResueltoLabel = sizeReq.label;
+    porcionesEvaluadas = sizeReq.porcionesEvaluadas;
+    addOnMultiplier = factorEscala;
+  } else if (sizeReq.kind === 'portions') {
+    porcionesPedidas = sizeReq.porcionesPedidas;
+    porcionesEvaluadas = sizeReq.porcionesPedidas;
+    if (porcionesBase > 1 && !sizeReq.cutWholeCake) {
+      factorEscala = Number((porcionesPedidas / porcionesBase).toFixed(4));
+      escalaDescripcion = `Receta base: 1 tanda (${porcionesBase} porciones) → pediste ${porcionesPedidas} porciones → factor ${formatVe(factorEscala)}`;
+      addOnMultiplier = factorEscala;
     } else {
       factorEscala = 1;
-      escalaDescripcion = `1 receta base (sin peso registrado para escalar a ${requestedQty} ${requestedUnit})`;
-      advertencias.push(
-        `La receta "${matchedRecipe.nombre}" no tiene peso final en gramos registrado en el recetario; usé la tanda base completa sin adivinar el escalado.`
-      );
+      escalaDescripcion = `Receta base: 1 torta (${porcionesBase === 1 ? '1 unidad entera' : `${porcionesBase} porciones`}) dividida en ${porcionesPedidas} pedazos → factor ${formatVe(1)}`;
+      addOnMultiplier = 1;
     }
-  } else if (requestedQty > 0 && isPortionUnit) {
-    if (matchedRecipe.rendimientoPorciones > 1) {
-      factorEscala = Number((requestedQty / matchedRecipe.rendimientoPorciones).toFixed(4));
-      addOnMultiplier = Math.max(1, requestedQty);
-      porcionesEvaluadas = requestedQty;
-      escalaDescripcion = `${requestedQty} porciones (${factorEscala.toFixed(2)}x de tanda de ${matchedRecipe.rendimientoPorciones})`;
-    } else {
-      factorEscala = 1;
-      porcionesEvaluadas = requestedQty;
-      escalaDescripcion = `1 torta dividida en ${requestedQty} pedazos`;
-    }
-  } else if (requestedQty > 0) {
-    factorEscala = requestedQty;
-    addOnMultiplier = requestedQty;
-    escalaDescripcion = `${requestedQty} × ${matchedRecipe.nombre}`;
+    tamanoResueltoLabel = sizeReq.label;
+  } else if (sizeReq.kind === 'units') {
+    factorEscala = sizeReq.units;
+    addOnMultiplier = sizeReq.units;
+    porcionesPedidas = porcionesBase * sizeReq.units;
+    tamanoResueltoLabel = sizeReq.label;
+    escalaDescripcion = `Receta base: 1 tanda (${porcionesBase} porciones) → pediste ${sizeReq.units} tandas (${porcionesPedidas} porciones) → factor ${formatVe(factorEscala)}`;
   }
 
-  const mpUSD = Number(((matchedRecipe.subtotalMateriaPrimaUSD || 0) * factorEscala).toFixed(2));
-  const empUSD = Number(((matchedRecipe.costoEmpaqueUSD || 0) * factorEscala).toFixed(2));
-  const moUSD = Number(((matchedRecipe.manoObraUSD || 0) * factorEscala).toFixed(2));
-  const servPct = matchedRecipe.serviciosPorcentaje || 0;
+  // Same single source of truth as web Recetario (`recipeCostEngine.ts`)
+  const baseSummary = computeRecipeEscandalloSummary({
+    ingredientes: matchedRecipe.ingredientes || [],
+    precioVentaUSD: matchedRecipe.precioVentaUSD || 0,
+    rendimientoPorciones: porcionesBase,
+    serviciosPorcentaje: matchedRecipe.serviciosPorcentaje ?? 0,
+    manoObraUSD: matchedRecipe.manoObraUSD ?? 0,
+    tasaCambio: safeEur,
+  });
+
+  const baseMP = baseSummary.subtotalMateriaPrimaUSD;
+  let validBaseEmpUSD = 0;
+  let empaqueRevisar = false;
+  const empaqueAlertas: string[] = [];
+  const validEmpNames: string[] = [];
+  const absurdEmpIngredientIds = new Set<string>();
+
+  for (const ing of matchedRecipe.ingredientes || []) {
+    if (!isPackagingItem(ing)) continue;
+    const ingCost = ing.costoTotalUSD || 0;
+    const isAbsurd =
+      baseMP > 0 &&
+      ingCost > baseMP * 0.20 &&
+      (ing.origenPrecio !== 'manual' || ingCost >= 5.0);
+    if (isAbsurd) {
+      empaqueRevisar = true;
+      absurdEmpIngredientIds.add(ing.id);
+      const pct = Math.round((ingCost / baseMP) * 100);
+      const alertMsg = `⚠️ Revisar dato de empaque ("${ing.nombreInsumo}": $${formatVe(ingCost)} equivale a ${pct}% de materia prima > 20%) — no lo sumé.`;
+      empaqueAlertas.push(alertMsg);
+      advertencias.push(alertMsg);
+    } else {
+      validBaseEmpUSD += ingCost;
+      validEmpNames.push(ing.nombreInsumo);
+    }
+  }
+  validBaseEmpUSD = Number(validBaseEmpUSD.toFixed(2));
+
+  const baseMO = baseSummary.manoObraUSD;
+  const manoObraSinConfigurar = baseMO <= 0;
+  const servPct = baseSummary.serviciosPorcentaje;
+  const baseServUSD = baseSummary.costoServiciosUSD;
+
+  // Apply linear factor to ALL breakdown lines
+  const mpUSD = Number((baseMP * factorEscala).toFixed(2));
+  const empUSD = Number((validBaseEmpUSD * factorEscala).toFixed(2));
+  const moUSD = Number((baseMO * factorEscala).toFixed(2));
   const precioCatalogoEscaladoUSD = Number(((matchedRecipe.precioVentaUSD || 0) * factorEscala).toFixed(2));
   const serviciosUSD =
     precioCatalogoEscaladoUSD > 0
       ? Number((precioCatalogoEscaladoUSD * (servPct / 100)).toFixed(2))
-      : Number(((matchedRecipe.costoServiciosUSD || 0) * factorEscala).toFixed(2));
+      : Number((baseServUSD * factorEscala).toFixed(2));
   const subtotalRecetaUSD = Number((mpUSD + empUSD + moUSD + serviciosUSD).toFixed(2));
 
   const addOnRows = computeAddOnsSummary(addOnMultiplier);
@@ -887,7 +1429,9 @@ export function computeOrderBudgetFromFirebase(params: {
       ? Number((precioCatalogoConAdicionalesUSD - costoTotalCalculadoUSD).toFixed(2))
       : undefined;
   const margenCatalogoPct =
-    precioCatalogoConAdicionalesUSD !== undefined && precioCatalogoConAdicionalesUSD > 0 && gananciaCatalogoUSD !== undefined
+    precioCatalogoConAdicionalesUSD !== undefined &&
+    precioCatalogoConAdicionalesUSD > 0 &&
+    gananciaCatalogoUSD !== undefined
       ? Number(((gananciaCatalogoUSD / precioCatalogoConAdicionalesUSD) * 100).toFixed(1))
       : undefined;
 
@@ -895,6 +1439,9 @@ export function computeOrderBudgetFromFirebase(params: {
     advertencias.push(
       `Ojo: al precio de catálogo actual el margen real queda en ${margenCatalogoPct}%, por debajo del 40%. Considera ajustar el precio.`
     );
+  }
+  if (manoObraSinConfigurar) {
+    advertencias.push('MO: sin configurar — mírala en el Recetario.');
   }
 
   const opcionesPrecioSugerido: BudgetPriceOption[] = [
@@ -928,16 +1475,19 @@ export function computeOrderBudgetFromFirebase(params: {
   ];
 
   const scaledIngredients: BudgetIngredientBreakdown[] = (matchedRecipe.ingredientes || []).map((ing) => {
+    const isFlaggedEmp = absurdEmpIngredientIds.has(ing.id);
     const scaledQty = Number(((ing.cantidadConsumo || 0) * factorEscala).toFixed(2));
-    const costoUSD = Number(((ing.costoTotalUSD || 0) * factorEscala).toFixed(2));
+    const rawScaledCost = Number(((ing.costoTotalUSD || 0) * factorEscala).toFixed(2));
+    const costoUSD = isFlaggedEmp ? 0 : rawScaledCost;
     return {
       nombreSolicitado: ing.nombreInsumo,
       cantidad: scaledQty,
       unidad: ing.unidadConsumo,
-      estado: 'calculado',
+      estado: isFlaggedEmp ? 'falta_precio' : 'calculado',
       insumoEncontrado: ing.insumoGastoDetalle,
       costoUSD,
       costoBs: Math.round(costoUSD * safeUsd),
+      ...(isFlaggedEmp ? { nota: '⚠️ revisar dato de empaque (>20% de materia prima, no sumado)' } : {}),
     };
   });
 
@@ -946,6 +1496,10 @@ export function computeOrderBudgetFromFirebase(params: {
     titulo: `Presupuesto: ${matchedRecipe.nombre}`,
     recetaBaseNombre: matchedRecipe.nombre,
     escalaDescripcion,
+    tamanoResueltoLabel,
+    necesitaAclaracionTamano,
+    tamanoNoReconocido,
+    ...(necesitaAclaracionTamano ? { opcionesTamano: CANONICAL_CAKE_SIZES } : {}),
     factorEscala,
     porcionesEvaluadas,
     tasaDolarBCV: safeUsd,
@@ -953,6 +1507,17 @@ export function computeOrderBudgetFromFirebase(params: {
     ingredientes: scaledIngredients,
     adicionales: addOnRows,
     desgloseRecetaBase: {
+      baseMateriaPrimaUSD: baseMP,
+      baseEmpaqueUSD: validBaseEmpUSD,
+      baseManoObraUSD: baseMO,
+      baseServiciosUSD: baseServUSD,
+      porcionesBase,
+      porcionesPedidas,
+      tamanoLabel: tamanoResueltoLabel,
+      empaqueDetalleLabel: validEmpNames[0],
+      manoObraSinConfigurar,
+      empaqueRevisar,
+      empaqueAlertas: empaqueAlertas.length > 0 ? empaqueAlertas : undefined,
       materiaPrimaUSD: mpUSD,
       empaqueUSD: empUSD,
       manoObraUSD: moUSD,
@@ -962,7 +1527,7 @@ export function computeOrderBudgetFromFirebase(params: {
       precioCatalogoEscaladoUSD,
     },
     resumenTotales: {
-      costoInsumosCalculadosUSD: mpUSD + empUSD,
+      costoInsumosCalculadosUSD: Number((mpUSD + empUSD).toFixed(2)),
       costoAdicionalesUSD,
       costoTotalCalculadoUSD,
       costoTotalCalculadoBs,
@@ -1007,6 +1572,10 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
         lines.push(
           `• <b>${escapeTelegramHtml(ing.nombreSolicitado)}</b> (${ing.cantidad} ${escapeTelegramHtml(ing.unidad || '')}): <b>$${formatVe(ing.costoUSD)}</b> (<code>${formatVe(ing.costoBs, 0)} Bs</code>)`
         );
+      } else if (ing.estado === 'no_identificado') {
+        lines.push(
+          `• ❓ <b>${escapeTelegramHtml(ing.nombreSolicitado)}</b>: <i>no identificado (no se sumó al costo)</i>`
+        );
       } else if (ing.estado === 'falta_cantidad') {
         lines.push(
           `• ⚠️ <b>${escapeTelegramHtml(ing.nombreSolicitado)}</b>: falta cantidad <i>(ref: ${escapeTelegramHtml(ing.precioReferenciaLabel || '')})</i>`
@@ -1023,20 +1592,63 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
     }
   } else if (budget.desgloseRecetaBase) {
     const d = budget.desgloseRecetaBase;
-    lines.push('\n📦 <b>Costos de producción escalados:</b>');
-    lines.push(`• Materia prima: <b>$${formatVe(d.materiaPrimaUSD)}</b>`);
-    lines.push(`• Empaque: <b>$${formatVe(d.empaqueUSD)}</b>`);
-    lines.push(`• Mano de obra: <b>$${formatVe(d.manoObraUSD)}</b>`);
-    if (d.serviciosUSD > 0) {
-      lines.push(`• Servicios (${d.serviciosPorcentaje}%): <b>$${formatVe(d.serviciosUSD)}</b>`);
+    const fStr = formatVe(budget.factorEscala);
+    lines.push('\n📦 <b>Desglose de costos (cuentas explícitas):</b>');
+    lines.push(
+      `• Materia prima: $${formatVe(d.baseMateriaPrimaUSD)} × ${fStr} = <b>$${formatVe(d.materiaPrimaUSD)}</b>`
+    );
+    if (d.empaqueRevisar) {
+      lines.push(
+        `• Empaque: ⚠️ <b>revisar dato de empaque</b> (&gt;20% de materia prima, no sumado)${d.empaqueUSD > 0 ? ` — resto válido: <b>$${formatVe(d.empaqueUSD)}</b>` : ''}`
+      );
+    } else if (d.baseEmpaqueUSD > 0 || d.empaqueUSD > 0) {
+      const empLabel = d.empaqueDetalleLabel ? ` (${escapeTelegramHtml(d.empaqueDetalleLabel)})` : '';
+      lines.push(
+        `• Empaque${empLabel}: $${formatVe(d.baseEmpaqueUSD)} × ${fStr} = <b>$${formatVe(d.empaqueUSD)}</b>`
+      );
+    } else {
+      lines.push('• Empaque: <i>sin empaque configurado en la receta</i>');
+    }
+
+    if (d.manoObraSinConfigurar) {
+      lines.push('• <b>MO: sin configurar — mírala en el Recetario</b>');
+    } else {
+      lines.push(
+        `• Mano de obra: $${formatVe(d.baseManoObraUSD)} × ${fStr} = <b>$${formatVe(d.manoObraUSD)}</b>`
+      );
+    }
+
+    if (d.serviciosPorcentaje > 0 || d.serviciosUSD > 0) {
+      lines.push(
+        `• Servicios (${d.serviciosPorcentaje}%): $${formatVe(d.baseServiciosUSD)} × ${fStr} = <b>$${formatVe(d.serviciosUSD)}</b>`
+      );
+    }
+
+    if (budget.ingredientes.length > 0) {
+      lines.push(`\n🥣 <b>Ingredientes (×${fStr}):</b>`);
+      for (const ing of budget.ingredientes.slice(0, 12)) {
+        if (ing.nota && ing.nota.includes('revisar dato de empaque')) {
+          lines.push(
+            `• ${escapeTelegramHtml(ing.nombreSolicitado)}: ⚠️ <i>revisar dato de empaque</i>`
+          );
+        } else {
+          lines.push(
+            `• ${escapeTelegramHtml(ing.nombreSolicitado)} (${ing.cantidad ?? ''} ${escapeTelegramHtml(ing.unidad || '')}): <b>$${formatVe(ing.costoUSD)}</b>`
+          );
+        }
+      }
+      if (budget.ingredientes.length > 12) {
+        lines.push(`• <i>… y ${budget.ingredientes.length - 12} ingredientes más</i>`);
+      }
     }
   }
 
   if (budget.adicionales.length > 0) {
     lines.push('\n✨ <b>Adicionales incluidos:</b>');
     for (const add of budget.adicionales) {
+      const multNote = Math.abs(add.multiplicador - 1) > 0.01 ? ` (×${formatVe(add.multiplicador)})` : '';
       lines.push(
-        `• <b>${escapeTelegramHtml(add.nombre)}</b>${add.multiplicador > 1 ? ` (×${add.multiplicador})` : ''}: costo <b>$${formatVe(add.costoTotalUSD)}</b> • venta <b>$${formatVe(add.precioVentaTotalUSD)}</b> (<code>${formatVe(add.precioVentaTotalBs, 0)} Bs</code>)`
+        `• <b>${escapeTelegramHtml(add.nombre)}</b>${multNote}: costo <b>$${formatVe(add.costoTotalUSD)}</b> • venta <b>$${formatVe(add.precioVentaTotalUSD)}</b> (<code>${formatVe(add.precioVentaTotalBs, 0)} Bs</code>)`
       );
     }
   }
@@ -1094,7 +1706,7 @@ export async function formatOrderBudgetWithGeminiOrFallback(
 ): Promise<string> {
   const deterministicHtml = formatOrderBudgetDeterministicHtml(budget);
 
-  if (budget.modo === 'receta_no_encontrada' || !process.env.GEMINI_API_KEY) {
+  if (budget.modo === 'receta_no_encontrada' || budget.necesitaAclaracionTamano || !process.env.GEMINI_API_KEY) {
     return deterministicHtml;
   }
 
@@ -1104,16 +1716,20 @@ Hablas de TÚ a TÚ al emprendedor/dueño de Canelia: tono venezolano directo, f
 REGLA DE ORO (PROHIBIDO CALCULAR):
 - Todos los números ya fueron calculados en código dentro del JSON cerrado.
 - PROHIBIDO sumar, multiplicar, redondear distinto, inventar precios o completar datos faltantes.
-- Si "faltantes" tiene elementos, dilo claramente (qué falta y por qué no se sumó).
+- Si existe "escalaDescripcion", muéstrala LITERALMENTE para que se vea la fórmula de escalado.
+- Muestra las cuentas explícitas por partida (ej. "Materia prima: $X × factor = $Y").
+- Si "desgloseRecetaBase.manoObraSinConfigurar" es true, di LITERALMENTE: "MO: sin configurar — mírala en el Recetario".
+- Si "desgloseRecetaBase.empaqueRevisar" es true, di LITERALMENTE: "⚠️ revisar dato de empaque".
+- Muestra el desglose compacto de ingredientes escalados y adicionales cuando existan.
+- Si "faltantes" tiene elementos, dilo claramente (qué falta o qué quedó como "no identificado" y por qué no se sumó).
 - Muestra SIEMPRE las cifras en $ USD y en Bolívares BCV tal como vienen en el JSON.
 - Respuesta concisa (ideal para leer en el teléfono), usando SOLO HTML simple de Telegram (<b>, <i>, <code>) y viñetas "•". Cero Markdown (** o ###).`;
 
-  // Send compact closed payload (omit massive ingredient lists if > 15 items on CASO 2)
   const compactPayload = {
     ...budget,
     ingredientes:
-      budget.modo === 'existing_recipe' && budget.ingredientes.length > 10
-        ? budget.ingredientes.slice(0, 8)
+      budget.modo === 'existing_recipe' && budget.ingredientes.length > 12
+        ? budget.ingredientes.slice(0, 10)
         : budget.ingredientes,
   };
 

@@ -94,6 +94,10 @@ import {
   buildAdvisorClarificationMessage,
   buildAdvisorInternalHelpHtml,
   buildAdvisorOtherMessage,
+  buildCanonicalSizeClarificationOptions,
+  buildClarificationInlineKeyboard,
+  buildResolvedClarificationDispatch,
+  collectCloseRecipeCandidates,
   detectAdvisorIntentWithGemini,
 } from './serverTelegramAdvisorIntents.js';
 import {
@@ -1580,7 +1584,8 @@ async function processQueryAndReplyOnTelegram(params: {
         });
       }
 
-      await deliverReply(clarMsg);
+      const clarKb = buildClarificationInlineKeyboard(chatKey, clarOptions);
+      await deliverReply(clarMsg, clarKb);
       pushChatHistory(String(chatId), question, clarMsg);
       state.lastProcessedAt = Date.now();
       state.lastError = null;
@@ -1697,12 +1702,38 @@ async function processQueryAndReplyOnTelegram(params: {
           eurRate: rates.eur,
         });
 
+      if (budget.necesitaAclaracionTamano) {
+        const sizeOptions = buildCanonicalSizeClarificationOptions();
+        const sizeClarHtml = formatNumberedClarificationHtml(
+          sizeOptions,
+          `🤔 No reconocí el tamaño "<b>${escapeTelegramHtml(budget.tamanoNoReconocido || detectedIntent.unidad || '')}</b>" para <b>${escapeTelegramHtml(budget.recetaBaseNombre || 'la torta')}</b>. ¿Qué tamaño estándar quieres?`
+        );
+        setPendingClarification(chatKey, {
+          intencionOriginal: 'presupuesto_pedido',
+          preguntaTexto: sizeClarHtml,
+          originalQuestion: question,
+          originalIntent: {
+            ...detectedIntent,
+            receta: budget.recetaBaseNombre || detectedIntent.receta,
+          },
+          opciones: sizeOptions,
+        });
+        await deliverReply(sizeClarHtml, buildClarificationInlineKeyboard(chatKey, sizeOptions));
+        pushChatHistory(chatKey, question, sizeClarHtml);
+        state.lastProcessedAt = Date.now();
+        state.lastError = null;
+        return;
+      }
+
       const answerHtml = await formatOrderBudgetWithGeminiOrFallback(budget, question);
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, {
         lastIntent: 'presupuesto_pedido',
         lastReceta: budget.recetaBaseNombre || detectedIntent.receta,
         lastAdicionales: budget.adicionales.map((a) => a.nombre),
+        lastTamano: budget.tamanoResueltoLabel || detectedIntent.unidad,
+        lastCantidad: detectedIntent.cantidad,
+        lastUnidad: budget.tamanoResueltoLabel || detectedIntent.unidad,
       });
 
       if (budget.modo !== 'receta_no_encontrada') {
@@ -1769,7 +1800,23 @@ async function processQueryAndReplyOnTelegram(params: {
         };
         await saveExpenseDraftToFirestore(quoteDraft);
       } else {
-        await deliverReply(answerHtml);
+        const closeRecOpts = collectCloseRecipeCandidates(detectedIntent.receta || question, recipes).slice(0, 5);
+        if (closeRecOpts.length > 0) {
+          const clarHtml = formatNumberedClarificationHtml(
+            closeRecOpts,
+            '🤔 No conseguí esa receta exacta en tu recetario. Elige una por número, toca un botón o pásame los ingredientes con cantidades:'
+          );
+          setPendingClarification(chatKey, {
+            intencionOriginal: 'presupuesto_pedido',
+            preguntaTexto: clarHtml,
+            originalQuestion: question,
+            originalIntent: detectedIntent,
+            opciones: closeRecOpts,
+          });
+          await deliverReply(clarHtml, buildClarificationInlineKeyboard(chatKey, closeRecOpts));
+        } else {
+          await deliverReply(answerHtml);
+        }
       }
 
       state.lastProcessedAt = Date.now();
@@ -1805,15 +1852,12 @@ async function processQueryAndReplyOnTelegram(params: {
         });
 
       let answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
+      let recipeClarKb: TelegramInlineKeyboardMarkup | undefined;
       if (!costRes.encontrada && recipes.length > 0) {
-        const recipeOpts: PendingClarificationOption[] = recipes.slice(0, 5).map((r) => ({
-          id: r.id,
-          nombre: r.nombre,
-          tipo: 'receta',
-        }));
+        const recipeOpts = collectCloseRecipeCandidates(detectedIntent.receta || question, recipes).slice(0, 5);
         answerHtml = formatNumberedClarificationHtml(
           recipeOpts,
-          '🤔 No ubiqué esa receta exacta. Elige cuál quieres revisar por número o nombre:'
+          '🤔 No ubiqué esa receta exacta. Elige cuál quieres revisar por número, nombre o botón:'
         );
         setPendingClarification(chatKey, {
           intencionOriginal: 'costo_receta',
@@ -1822,6 +1866,7 @@ async function processQueryAndReplyOnTelegram(params: {
           originalIntent: detectedIntent,
           opciones: recipeOpts,
         });
+        recipeClarKb = buildClarificationInlineKeyboard(chatKey, recipeOpts);
       } else {
         clearPendingClarification(chatKey);
       }
@@ -1830,8 +1875,11 @@ async function processQueryAndReplyOnTelegram(params: {
       setChatFollowUpState(chatKey, {
         lastIntent: 'costo_receta',
         lastReceta: costRes.recetaNombre || detectedIntent.receta,
+        lastTamano: detectedIntent.unidad,
+        lastCantidad: detectedIntent.cantidad,
+        lastUnidad: detectedIntent.unidad,
       });
-      await deliverReply(answerHtml);
+      await deliverReply(answerHtml, recipeClarKb);
       state.lastProcessedAt = Date.now();
       state.lastError = null;
       return;
@@ -1901,6 +1949,7 @@ async function processQueryAndReplyOnTelegram(params: {
       console.log(
         `[TelegramAdvisor B4-A] consulta_insumo buscado="${ingRes.productoBuscado}" resuelto="${ingRes.productoResuelto || ''}" modo=${ingRes.modo} compras90d=${ingRes.totalComprasEnVentana} proveedores=${ingRes.rankingProveedores.length} aclaracion=${Boolean(ingRes.necesitaAclaracion)}`
       );
+      let clarKb: TelegramInlineKeyboardMarkup | undefined;
       if (ingRes.necesitaAclaracion && ingRes.opcionesAclaracionDetalle?.length) {
         setPendingClarification(chatKey, {
           intencionOriginal: 'consulta_insumo',
@@ -1909,6 +1958,7 @@ async function processQueryAndReplyOnTelegram(params: {
           originalIntent: detectedIntent,
           opciones: ingRes.opcionesAclaracionDetalle,
         });
+        clarKb = buildClarificationInlineKeyboard(chatKey, ingRes.opcionesAclaracionDetalle);
       } else {
         clearPendingClarification(chatKey);
       }
@@ -1919,7 +1969,7 @@ async function processQueryAndReplyOnTelegram(params: {
           ? ingRes.productoBuscado
           : ingRes.productoResuelto || detectedIntent.producto || ingRes.productoBuscado,
       });
-      await deliverReply(answerHtml);
+      await deliverReply(answerHtml, clarKb);
       state.lastProcessedAt = Date.now();
       state.lastError = null;
       return;
@@ -2122,6 +2172,60 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
 
   if (!draftId) {
     await answerTelegramCallbackQuery(token, callbackId, 'Acción no reconocida.');
+    return;
+  }
+
+  // Handle inline clarification buttons: clar:<chatId>:<idx>
+  if (action === 'clar') {
+    const targetChatId = parts[1];
+    const optIdx = parseInt(parts[2] || '', 10);
+    const effectiveChatId = chatId ?? targetChatId;
+    if (!targetChatId || isNaN(optIdx) || optIdx < 0) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Opción no válida.');
+      return;
+    }
+
+    const clarResult = handlePendingClarificationTurn(String(effectiveChatId), String(optIdx + 1));
+    if (clarResult.action !== 'resolved') {
+      await answerTelegramCallbackQuery(token, callbackId, 'Esta aclaración ya expiró o fue respondida.');
+      if (chatId && messageId) {
+        await editServerTelegramMessage(
+          token,
+          chatId,
+          messageId,
+          escapeTelegramHtml(cb.message?.text || 'Consulta anterior cerrada.'),
+          { inline_keyboard: [] }
+        );
+      }
+      return;
+    }
+
+    const dispatched = buildResolvedClarificationDispatch(clarResult);
+    const opt = clarResult.chosenOption;
+    await answerTelegramCallbackQuery(token, callbackId, `✅ ${opt.nombre.slice(0, 36)}`);
+    if (chatId && messageId) {
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        `⏳ <i>Calculando con: <b>${escapeTelegramHtml(opt.nombre)}</b>...</i>`,
+        { inline_keyboard: [] }
+      );
+    }
+
+    console.log(
+      `[TelegramAdvisor ClarBtn] Botón tocado: idx=${optIdx} -> "${opt.nombre}" (tipo=${opt.tipo}, intent=${clarResult.intencionOriginal})`
+    );
+
+    await processQueryAndReplyOnTelegram({
+      token,
+      chatId: effectiveChatId,
+      question: dispatched.question,
+      fromUser: senderName,
+      statusMessageId: messageId,
+      preDetectedIntent: dispatched.intent,
+      preResolvedCandidate: dispatched.preResolvedCandidate,
+    });
     return;
   }
 
@@ -2729,7 +2833,19 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
 
         if (photoIntent.confianza === 'baja') {
           const clarMsg = buildAdvisorClarificationMessage(photoIntent);
-          await sendServerTelegramMessage(token, chatId, clarMsg);
+          const photoClarOpts = photoIntent.precomputed?.clarificationOptions || [];
+          let photoClarKb: TelegramInlineKeyboardMarkup | undefined;
+          if (photoClarOpts.length > 0) {
+            setPendingClarification(String(chatId), {
+              intencionOriginal: photoIntent.intencion,
+              preguntaTexto: clarMsg,
+              originalQuestion: captionText,
+              originalIntent: photoIntent,
+              opciones: photoClarOpts,
+            });
+            photoClarKb = buildClarificationInlineKeyboard(String(chatId), photoClarOpts);
+          }
+          await sendServerTelegramMessage(token, chatId, clarMsg, photoClarKb);
           pushChatHistory(String(chatId), captionText, clarMsg);
           return null;
         }
@@ -2830,31 +2946,28 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       }
       if (clarResult.action === 'retry' || clarResult.action === 'exhausted') {
         isReadOnlyQuery = true;
-        await sendServerTelegramMessage(token, chatId, clarResult.replyHtml);
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          clarResult.replyHtml,
+          buildClarificationInlineKeyboard(String(chatId), pendingClar.opciones)
+        );
         return null;
       }
       if (clarResult.action === 'resolved') {
         isReadOnlyQuery = true;
         const opt = clarResult.chosenOption;
+        const dispatched = buildResolvedClarificationDispatch(clarResult);
         console.log(
-          `[TelegramAdvisor B1.5] Aclaración resuelta (${clarResult.matchedBy}): "${incomingText.trim()}" -> "${opt.nombre}" (id=${opt.id}, intent=${clarResult.intencionOriginal})`
+          `[TelegramAdvisor B1.5] Aclaración resuelta (${clarResult.matchedBy}): "${incomingText.trim()}" -> "${opt.nombre}" (tipo=${opt.tipo}, id=${opt.id}, intent=${clarResult.intencionOriginal})`
         );
-        const resolvedIntent: AdvisorIntentResult = {
-          ...clarResult.originalIntent,
-          intencion: clarResult.intencionOriginal,
-          confianza: 'alta',
-          preguntaAclaracion: undefined,
-          ...(opt.tipo === 'receta'
-            ? { receta: opt.nombre }
-            : { producto: opt.nombre }),
-        };
         await processQueryAndReplyOnTelegram({
           token,
           chatId,
-          question: clarResult.originalQuestion,
+          question: dispatched.question,
           fromUser,
-          preDetectedIntent: resolvedIntent,
-          preResolvedCandidate: opt,
+          preDetectedIntent: dispatched.intent,
+          preResolvedCandidate: dispatched.preResolvedCandidate,
         });
         return null;
       }

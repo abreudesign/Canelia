@@ -746,6 +746,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
                   <option value="grande">Grande (Familiar)</option>
                   <option value="pequena">Pequeña (Personal)</option>
                   <option value="porcion">Porción / Rebanada</option>
+                  <option value="anadido">✨ Añadido / Relleno / Topping</option>
                   <option value="otro">Otro</option>
                 </select>
               </div>

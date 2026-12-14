@@ -16,7 +16,7 @@ import {
   Sale,
   SupplierObservedPrice,
 } from '../types.js';
-import { normalizeText, recalculateAllRecipes } from './recipeCostEngine.js';
+import { isPreparationRecipe, normalizeText, recalculateAllRecipes } from './recipeCostEngine.js';
 import { isPriceWatchTelegramMessage } from './serverTelegramExpenses.js';
 import {
   extractProductFamilyDisplay,
@@ -25,9 +25,13 @@ import {
   scoreFuzzyProductSimilarity,
 } from './fuzzyProductMatcher.js';
 import {
+  CANONICAL_CAKE_SIZES,
   computeOrderBudgetFromFirebase,
   CustomOrderBudgetCalculation,
+  isCakeSizeFragment,
+  isQuestionOrSalesFragment,
   matchExistingRecipeForBudget,
+  stripQuestionClauses,
 } from './serverTelegramBudget.js';
 import {
   computeRecipeCostBreakdown,
@@ -111,6 +115,93 @@ export interface AdvisorIntentResult {
   precomputed?: AdvisorPrecomputedResult;
 }
 
+export interface TelegramInlineKeyboardButton {
+  text: string;
+  callback_data: string;
+}
+
+export interface TelegramInlineKeyboardMarkup {
+  inline_keyboard: TelegramInlineKeyboardButton[][];
+}
+
+export function buildClarificationInlineKeyboard(
+  chatId: number | string,
+  opciones: PendingClarificationOption[]
+): TelegramInlineKeyboardMarkup | undefined {
+  if (!opciones || opciones.length === 0) return undefined;
+  const chatStr = String(chatId).trim();
+  const rows: TelegramInlineKeyboardButton[][] = [];
+  opciones.slice(0, 8).forEach((opt, idx) => {
+    const callbackData = `clar:${chatStr}:${idx}`;
+    if (Buffer.byteLength(callbackData, 'utf8') > 64) return;
+    const priceTag =
+      opt.metadata?.precioUnitUSD && opt.metadata?.unitTag
+        ? ` ($${Number(opt.metadata.precioUnitUSD).toFixed(2)})`
+        : '';
+    const rawLabel = `${idx + 1}. ${opt.nombre}${priceTag}`;
+    const label = rawLabel.length > 42 ? `${rawLabel.slice(0, 39)}...` : rawLabel;
+    rows.push([{ text: label, callback_data: callbackData }]);
+  });
+  return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
+export function buildCanonicalSizeClarificationOptions(): PendingClarificationOption[] {
+  return CANONICAL_CAKE_SIZES.map((sz, idx) => ({
+    id: `tamano-${idx}`,
+    nombre: sz.key === '1/2 kilo'
+      ? `1/2 kilo / medio kilo (≈${sz.porcionesEquivalentes} porciones)`
+      : `${sz.key} (≈${sz.porcionesEquivalentes} porciones)`,
+    tipo: 'tamano',
+    key: sz.key,
+  }));
+}
+
+export interface ResolvedClarificationDispatch {
+  question: string;
+  intent: AdvisorIntentResult;
+  preResolvedCandidate: PendingClarificationOption;
+}
+
+export function buildResolvedClarificationDispatch(clarResult: {
+  chosenOption: PendingClarificationOption;
+  intencionOriginal: AdvisorIntentType;
+  originalQuestion: string;
+  originalIntent: AdvisorIntentResult;
+}): ResolvedClarificationDispatch {
+  const opt = clarResult.chosenOption;
+  const baseIntent: AdvisorIntentResult = {
+    ...clarResult.originalIntent,
+    intencion: clarResult.intencionOriginal,
+    confianza: 'alta',
+    preguntaAclaracion: undefined,
+  };
+
+  if (opt.tipo === 'receta') {
+    return {
+      question: clarResult.originalQuestion,
+      intent: { ...baseIntent, receta: opt.nombre },
+      preResolvedCandidate: opt,
+    };
+  }
+  if (opt.tipo === 'tamano') {
+    const sizeKey = opt.key || opt.nombre;
+    return {
+      question: `${stripQuestionClauses(clarResult.originalQuestion) || clarResult.originalQuestion} (${sizeKey})`,
+      intent: {
+        ...baseIntent,
+        unidad: sizeKey,
+        cantidad: undefined,
+      },
+      preResolvedCandidate: opt,
+    };
+  }
+  return {
+    question: clarResult.originalQuestion,
+    intent: { ...baseIntent, producto: opt.nombre },
+    preResolvedCandidate: opt,
+  };
+}
+
 export interface AdvisorToolExecutionContext {
   message: string;
   recipes: Recipe[];
@@ -129,6 +220,9 @@ export interface AdvisorToolExecutionContext {
     lastReceta?: string;
     lastProducto?: string;
     lastAdicionales?: string[];
+    lastTamano?: string;
+    lastCantidad?: number;
+    lastUnidad?: string;
   };
   loadDebts?: () => Promise<{ debts: CustomerDebt[]; synced: boolean }>;
 }
@@ -391,8 +485,14 @@ function extractPedazosFromText(text: string): number | undefined {
 }
 
 function extractSizeHintFromText(text: string): string | undefined {
-  const norm = normalizeText(text);
-  const m = norm.match(/\b(1\s*kg|1\s*kilo|medio\s+kilo|1\/2\s*kg|cuarto\s+de\s+kilo|grande|mediana|pequena)\b/);
+  const normSlashes = (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\d),(\d)/g, '$1.$2');
+  const m = normSlashes.match(
+    /\b(1\/4\s*(?:de\s+)?(?:kg|kilos?)|(?:un\s+)?cuarto\s+(?:de\s+)?(?:kg|kilos?)|1\/2\s*(?:de\s+)?(?:kg|kilos?)|medi[oa]\s*(?:kg|kilos?)|0\.5\s*(?:kg|kilos?)|1\s*(?:kg|kilos?)|un\s+(?:kg|kilo)|3\/4\s*(?:de\s+)?(?:kg|kilos?)|tres\s+cuartos|gigante|mega|super|extra\s+grande|familiar|mediana|mediano|pequena|grande|(?:media\s+)?libra|\d+\s*pisos?)\b/
+  );
   return m?.[1];
 }
 
@@ -508,24 +608,48 @@ function extractSupplierQueryHint(message: string): string | undefined {
   return cleaned;
 }
 
-function extractInlineIngredientsSimple(rawText: string): ParsedIntentIngredient[] | undefined {
-  const llevaMatch = rawText.match(/\blleva\s+(.+)$/i) || rawText.match(/:\s*(.+)$/);
+function extractInlineIngredientsSimple(
+  rawText: string,
+  activeAddOns: AddOn[] = []
+): ParsedIntentIngredient[] | undefined {
+  const cleanSource = stripQuestionClauses(rawText);
+  const llevaMatch = cleanSource.match(/\blleva\s+(.+)$/i) || cleanSource.match(/:\s*(.+)$/);
   const body = (llevaMatch?.[1] || '').trim();
   if (!body) return undefined;
 
   const parts = body
-    .split(/,|\sy\s|\scon\s/i)
+    .split(/,|\n|\sy\s/i)
     .map((p) => p.trim())
     .filter((p) => p.length >= 2);
   if (parts.length === 0) return undefined;
 
   const parsed: ParsedIntentIngredient[] = [];
   for (const part of parts) {
-    const qtyFirst = part.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|gramos?|ml|l|litros?|unidades?|u|huevos?)?\s*(?:de\s+)?(.+)$/i);
+    if (isQuestionOrSalesFragment(part) || isCakeSizeFragment(part)) {
+      continue;
+    }
+    const cleanPart = part.replace(/^(?:lleva|con|de|un|una|unos|unas)\s+/i, '').trim();
+    if (!cleanPart || isQuestionOrSalesFragment(cleanPart) || isCakeSizeFragment(cleanPart)) {
+      continue;
+    }
+
+    const isAddon = activeAddOns.some((a) => {
+      const na = normalizeText(a.nombre);
+      const np = normalizeText(cleanPart);
+      return Boolean(na && np && (na === np || na.includes(np) || (np.length >= 4 && np.includes(na))));
+    });
+    if (isAddon) continue;
+
+    const qtyFirst = cleanPart.match(
+      /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|unidades?|u|huevos?)?\s*(?:de\s+)?(.+)$/i
+    );
     if (qtyFirst?.[1] && qtyFirst?.[3]) {
       const cantidad = parseFloat(qtyFirst[1].replace(',', '.'));
       const rawUnit = qtyFirst[2]?.toLowerCase();
       const nombre = qtyFirst[3].trim();
+      if (isQuestionOrSalesFragment(nombre) || isCakeSizeFragment(nombre)) {
+        continue;
+      }
       if (rawUnit && /^huevos?$/i.test(rawUnit)) {
         parsed.push({ nombre: `${rawUnit} ${nombre}`.trim(), cantidad, unidad: 'unidad' });
       } else {
@@ -537,16 +661,17 @@ function extractInlineIngredientsSimple(rawText: string): ParsedIntentIngredient
       }
       continue;
     }
-    parsed.push({ nombre: part });
+    parsed.push({ nombre: cleanPart });
   }
   return parsed.length > 0 ? parsed : undefined;
 }
 
 function findBestRecipeMatchDeterministic(
   message: string,
-  recipes: Recipe[]
+  recipes: Recipe[],
+  addOns: AddOn[] = []
 ): Recipe | null {
-  return matchExistingRecipeForBudget(undefined, message, recipes);
+  return matchExistingRecipeForBudget(undefined, message, recipes, addOns);
 }
 
 /**
@@ -565,6 +690,9 @@ export function detectAdvisorIntentDeterministic(params: {
     lastReceta?: string;
     lastProducto?: string;
     lastAdicionales?: string[];
+    lastTamano?: string;
+    lastCantidad?: number;
+    lastUnidad?: string;
   };
 }): AdvisorIntentResult | null {
   const { message, hasPhoto = false, recipes, addOns, followUpState } = params;
@@ -607,7 +735,7 @@ export function detectAdvisorIntentDeterministic(params: {
   if (/\b(nueva\s+receta|crear\s+receta|agregar\s+receta|guardar\s+receta|armar\s+receta)\b/.test(norm)) {
     const nameMatch = cleanMsg.match(/(?:receta(?:\s+de)?|crear|agregar|guardar|armar)\s*:?\s*([^:\n,]+?)(?::|\blleva\b|\bcon\b|$)/i);
     const receta = nameMatch?.[1]?.trim();
-    const ingredientes = extractInlineIngredientsSimple(cleanMsg);
+    const ingredientes = extractInlineIngredientsSimple(cleanMsg, addOns);
     if (receta || ingredientes) {
       return {
         intencion: 'nueva_receta',
@@ -622,13 +750,28 @@ export function detectAdvisorIntentDeterministic(params: {
 
   // 4. Follow-ups cortos inequívocos cuando existe estado previo reciente
   const wordCount = norm.split(/\s+/).filter(Boolean).length;
-  if (followUpState && wordCount <= 5) {
+  if (followUpState && wordCount <= 6) {
     const matchedAddOns = extractActiveAddOnsMentioned(cleanMsg, addOns);
+    const pedazos = extractPedazosFromText(cleanMsg);
+    const tamano = extractSizeHintFromText(cleanMsg);
     if (matchedAddOns?.length && followUpState.lastReceta) {
       return {
         intencion: 'presupuesto_pedido',
         receta: followUpState.lastReceta,
         adicionales: matchedAddOns,
+        cantidad: pedazos ?? followUpState.lastCantidad,
+        unidad: pedazos ? 'porciones' : (tamano || followUpState.lastTamano || followUpState.lastUnidad),
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    if (followUpState.lastReceta && (tamano || pedazos) && !/\b(gaste|compre|vendi|deben|precio\s+de\s+la\s+leche)\b/.test(norm)) {
+      return {
+        intencion: 'presupuesto_pedido',
+        receta: followUpState.lastReceta,
+        adicionales: followUpState.lastAdicionales,
+        cantidad: pedazos,
+        unidad: pedazos ? 'porciones' : tamano,
         confianza: 'alta',
         resolutionSource: 'deterministic',
       };
@@ -660,8 +803,8 @@ export function detectAdvisorIntentDeterministic(params: {
     if (/\b(guarda|guardar|guardame|salva|confirma)\b/.test(norm)) {
       return null;
     }
-    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes);
-    const ingredientes = extractInlineIngredientsSimple(cleanMsg);
+    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes, addOns);
+    const ingredientes = extractInlineIngredientsSimple(cleanMsg, addOns);
     const adicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
     const pedazos = extractPedazosFromText(cleanMsg);
     const tamano = extractSizeHintFromText(cleanMsg);
@@ -723,9 +866,18 @@ export function detectAdvisorIntentDeterministic(params: {
     };
   }
 
-  const hasRecipeWord = /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho)\b/.test(
+  const hasRecipeWord = /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho|preparacion)\b/.test(
     norm
   );
+  const hasExplicitSolePrep =
+    /\b(solo|sola|solamente|unicamente|puro|pura|preparacion)\b/.test(norm) &&
+    Boolean(
+      recipes.some(
+        (r) =>
+          isPreparationRecipe(r) &&
+          findBestRecipeMatchDeterministic(cleanMsg, [r], addOns)?.id === r.id
+      )
+    );
 
   // 8. Consulta de insumo clara (donde compro / cuál fue el costo / precio de <insumo>)
   const isClearIngredientQuery =
@@ -733,11 +885,12 @@ export function detectAdvisorIntentDeterministic(params: {
       norm
     ) ||
     (!hasRecipeWord &&
+      !hasExplicitSolePrep &&
       /\b(?:cual\s+(?:es|fue)\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l|los|las)?|como\s+(?:estuvo|esta|salio)\s+(?:el\s+)?precio|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale))\b/.test(
         norm
       ));
 
-  if (isClearIngredientQuery && !hasRecipeWord) {
+  if (isClearIngredientQuery && !hasRecipeWord && !hasExplicitSolePrep) {
     const prodHint = extractDeterministicIngredientHint(cleanMsg);
     if (prodHint) {
       return {
@@ -750,18 +903,32 @@ export function detectAdvisorIntentDeterministic(params: {
     return null;
   }
 
-  // 9. Costo de receta cuando coincide inequívocamente con una receta de Firebase
-  if (/\b(cuanto\s+(?:me\s+)?cuesta(?:\s+hacer)?|costo\s+de|cuanto\s+sale\s+hacer|margen\s+de)\b/.test(norm) || hasRecipeWord) {
-    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes);
+  // 9. Costo / presupuesto de receta cuando coincide con una receta de Firebase
+  if (
+    /\b(cuanto\s+(?:me\s+)?cuesta(?:\s+hacer)?|costo\s+de|cuanto\s+sale\s+hacer|margen\s+de|en\s+cuanto.*vendo|a\s+cuanto.*vendo)\b/.test(
+      norm
+    ) ||
+    hasRecipeWord ||
+    hasExplicitSolePrep
+  ) {
+    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes, addOns);
     if (matchedRecipe) {
       const pedazos = extractPedazosFromText(cleanMsg);
       const tamano = extractSizeHintFromText(cleanMsg);
-      const adicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
-      if (adicionales?.length) {
+      const rawAdicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
+      const normMatchedName = normalizeText(matchedRecipe.nombre);
+      const adicionales = isPreparationRecipe(matchedRecipe)
+        ? rawAdicionales?.filter((a) => !normMatchedName.includes(normalizeText(a)))
+        : rawAdicionales;
+      const filteredAdicionales = adicionales && adicionales.length > 0 ? adicionales : undefined;
+      const asksSellingBudget =
+        /\b(vendo|vender|cobro|cobrar|precio)\b/.test(norm) ||
+        Boolean(tamano && /\b(kg|kilo|medio|cuarto|gigante|mega|mediana|familiar|libra|pisos?)\b/i.test(tamano));
+      if (filteredAdicionales?.length || (asksSellingBudget && !pedazos)) {
         return {
           intencion: 'presupuesto_pedido',
           receta: matchedRecipe.nombre,
-          adicionales,
+          adicionales: filteredAdicionales,
           cantidad: pedazos,
           unidad: pedazos ? 'porciones' : tamano,
           confianza: 'alta',
@@ -855,14 +1022,18 @@ function collectCloseIngredientCandidates(
     .map((c) => c.option);
 }
 
-function collectCloseRecipeCandidates(searchText: string, recipes: Recipe[]): PendingClarificationOption[] {
+export function collectCloseRecipeCandidates(searchText: string, recipes: Recipe[]): PendingClarificationOption[] {
   const scored = recipes
     .filter((r) => Boolean(r?.nombre))
     .map((r) => ({
       recipe: r,
+      isPrep: isPreparationRecipe(r),
       score: scoreFuzzyProductSimilarity(searchText || '', r.nombre).score,
     }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => {
+      if (a.isPrep !== b.isPrep) return a.isPrep ? 1 : -1;
+      return b.score - a.score;
+    });
 
   const matching = scored.filter((s) => s.score >= 0.35);
   const pool = matching.length > 0 ? matching.slice(0, 5) : scored.slice(0, 5);
@@ -892,12 +1063,24 @@ export async function executeAdvisorToolCall(
 
   if (toolName === 'get_recipe_cost') {
     const receta = asTrimmedString(args.receta) || '';
-    const tamano = asTrimmedString(args.tamano);
-    const pedazos = asPositiveNumber(args.pedazos);
+    const msgSizeHint = extractSizeHintFromText(ctx.message);
+    let tamano = asTrimmedString(args.tamano) || msgSizeHint;
+    let pedazos = asPositiveNumber(args.pedazos);
     const adicionales = asStringArray(args.adicionales);
 
     const recalculated = recalculateAllRecipes(ctx.recipes, expenses, eurRate);
-    const matched = receta ? matchExistingRecipeForBudget(receta, ctx.message, recalculated) : null;
+    const matched = receta ? matchExistingRecipeForBudget(receta, ctx.message, recalculated, ctx.addOns) : null;
+
+    if (
+      matched &&
+      !tamano &&
+      !pedazos &&
+      ctx.followUpState?.lastReceta &&
+      normalizeText(matched.nombre) === normalizeText(ctx.followUpState.lastReceta)
+    ) {
+      tamano = ctx.followUpState.lastTamano || ctx.followUpState.lastUnidad;
+      pedazos = ctx.followUpState.lastCantidad;
+    }
 
     if (!matched) {
       const options = collectCloseRecipeCandidates(receta || ctx.message, ctx.recipes);
@@ -960,6 +1143,38 @@ export async function executeAdvisorToolCall(
         usdRate,
         eurRate,
       });
+
+      if (budget.necesitaAclaracionTamano) {
+        const sizeOptions = buildCanonicalSizeClarificationOptions();
+        const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿De qué tamaño quieres la ${matched.nombre}?`;
+        return {
+          status: 'ambiguo',
+          clarificationOptions: sizeOptions,
+          fallbackClarificationText: fallbackText,
+          intent: {
+            ...syntheticIntent,
+            intencion: 'presupuesto_pedido',
+            confianza: 'baja',
+            preguntaAclaracion: fallbackText,
+            precomputed: {
+              toolName: 'get_recipe_cost',
+              toolStatus: 'ambiguo',
+              orderBudget: budget,
+              clarificationOptions: sizeOptions,
+            },
+          },
+          modelPayload: {
+            status: 'ambiguo',
+            entidad: 'tamano',
+            receta: matched.nombre,
+            buscado: budget.tamanoNoReconocido || tamano,
+            opcionesDisponibles: sizeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+            instruccion:
+              'Pregunta al dueño cuál de los tamaños estándar numerados (1/4 kilo, 1/2 kilo o 1 kilo) quiere calcular.',
+          },
+        };
+      }
+
       return {
         status: 'ok',
         intent: {
@@ -1328,11 +1543,21 @@ export async function executeAdvisorToolCall(
   if (toolName === 'save_quote') {
     const recetaArg = asTrimmedString(args.receta) || ctx.followUpState?.lastReceta;
     const titulo = asTrimmedString(args.titulo);
-    const tamano = asTrimmedString(args.tamano);
-    const pedazos = asPositiveNumber(args.pedazos);
+    const msgSizeHint = extractSizeHintFromText(ctx.message);
+    let tamano = asTrimmedString(args.tamano) || msgSizeHint;
+    let pedazos = asPositiveNumber(args.pedazos);
     const adicionales = asStringArray(args.adicionales);
     const cliente = asTrimmedString(args.cliente);
     const items = asQuoteItems(args.items);
+
+    const matchedFollowUpRecipe =
+      ctx.followUpState?.lastReceta &&
+      (!recetaArg || normalizeText(recetaArg) === normalizeText(ctx.followUpState.lastReceta) ||
+        normalizeText(ctx.followUpState.lastReceta).includes(normalizeText(recetaArg)));
+    if (!tamano && !pedazos && matchedFollowUpRecipe) {
+      tamano = ctx.followUpState?.lastTamano || ctx.followUpState?.lastUnidad;
+      pedazos = ctx.followUpState?.lastCantidad;
+    }
 
     const quoteIntent: AdvisorIntentResult = {
       intencion: 'presupuesto_pedido',
@@ -1387,6 +1612,37 @@ export async function executeAdvisorToolCall(
           opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
           instruccion:
             'Pregunta al dueño cuál de las recetas numeradas quiere cotizar o qué ingredientes lleva.',
+        },
+      };
+    }
+
+    if (budget.necesitaAclaracionTamano) {
+      const sizeOptions = buildCanonicalSizeClarificationOptions();
+      const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿De qué tamaño quieres la ${budget.recetaBaseNombre || 'torta'}?`;
+      return {
+        status: 'ambiguo',
+        clarificationOptions: sizeOptions,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          ...quoteIntent,
+          receta: budget.recetaBaseNombre || quoteIntent.receta,
+          confianza: 'baja',
+          preguntaAclaracion: fallbackText,
+          precomputed: {
+            toolName: 'save_quote',
+            toolStatus: 'ambiguo',
+            orderBudget: budget,
+            clarificationOptions: sizeOptions,
+          },
+        },
+        modelPayload: {
+          status: 'ambiguo',
+          entidad: 'tamano',
+          receta: budget.recetaBaseNombre || quoteIntent.receta,
+          buscado: budget.tamanoNoReconocido || tamano,
+          opcionesDisponibles: sizeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            'Pregunta al dueño cuál de los tamaños estándar numerados (1/4 kilo, 1/2 kilo o 1 kilo) quiere cotizar.',
         },
       };
     }
@@ -1454,6 +1710,9 @@ export async function detectAdvisorIntentWithGemini(params: {
     lastReceta?: string;
     lastProducto?: string;
     lastAdicionales?: string[];
+    lastTamano?: string;
+    lastCantidad?: number;
+    lastUnidad?: string;
   };
   loadDebts?: () => Promise<{ debts: CustomerDebt[]; synced: boolean }>;
   forceToolCalling?: boolean;
@@ -1515,6 +1774,7 @@ export async function detectAdvisorIntentWithGemini(params: {
     ? [
         followUpState.lastIntent ? `última_intención=${followUpState.lastIntent}` : '',
         followUpState.lastReceta ? `última_receta=${followUpState.lastReceta}` : '',
+        followUpState.lastTamano ? `último_tamaño=${followUpState.lastTamano}` : '',
         followUpState.lastProducto ? `último_insumo=${followUpState.lastProducto}` : '',
         followUpState.lastAdicionales?.length
           ? `últimos_adicionales=${followUpState.lastAdicionales.join(', ')}`

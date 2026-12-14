@@ -2,11 +2,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GenerateContentResponse } from '@google/genai';
-import { DEFAULT_CATALOG, INITIAL_ADDONS, INITIAL_RECIPES } from '../src/data/initialData.js';
+import {
+  DEFAULT_CATALOG,
+  INITIAL_ADDONS,
+  INITIAL_EXPENSES,
+  INITIAL_RECIPES,
+} from '../src/data/initialData.js';
 import { ExpenseItem, Recipe, Sale } from '../src/types.js';
 import {
+  analyzeExpenseUnitCost,
   computePriceScenarioProjections,
   computeRecipeEscandalloSummary,
+  recalculateAllRecipes,
   recalculateRecipeCosts,
 } from '../src/utils/recipeCostEngine.js';
 import { classifyTelegramMessageIntent } from '../src/utils/serverTelegramExpenses.js';
@@ -28,10 +35,17 @@ import {
 } from '../src/utils/serverTelegramPurchasesAdvisor.js';
 import {
   ADVISOR_TOOL_DECLARATIONS,
+  buildCanonicalSizeClarificationOptions,
+  buildClarificationInlineKeyboard,
+  buildResolvedClarificationDispatch,
   detectAdvisorIntentDeterministic,
   detectAdvisorIntentWithGemini,
   executeAdvisorToolCall,
 } from '../src/utils/serverTelegramAdvisorIntents.js';
+import {
+  computeOrderBudgetFromFirebase,
+  formatOrderBudgetDeterministicHtml,
+} from '../src/utils/serverTelegramBudget.js';
 
 const USD_RATE = 928.55;
 const EUR_RATE = 995.12;
@@ -819,4 +833,291 @@ assert.equal(retryAttemptedModel, 'gemini-3.5-flash-lite');
 assert.equal(b6RetryRes.intencion, 'consultar_dato');
 assert.equal(b6RetryRes.precomputed?.businessStats?.ventasSemana.totalUSD, 25);
 
-console.log('✅ All 22 regression checks (B0, B1.5, B4-A & B9 Function Calling) passed!');
+// 7. Regression Suite: Ajustes de presupuesto del asesor (botones + tamaños + cifras correctas)
+// 7a) Bug "¿en cuánto las vendo?" + priority resolution ("VAINILLA (Torta Grande)" over "PREPARACIÓN: Nevado para Torta")
+const vanillaVendoMsg = 'torta de vainilla de 1 kilo con nevado, ¿en cuánto las vendo?';
+const detVanillaVendo = detectAdvisorIntentDeterministic({
+  message: vanillaVendoMsg,
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(detVanillaVendo, 'Expected deterministic intent for cake budget with question phrase');
+assert.equal(detVanillaVendo?.intencion, 'presupuesto_pedido');
+assert.equal(detVanillaVendo?.receta, 'VAINILLA (Torta Grande)');
+assert.ok(
+  detVanillaVendo?.adicionales?.some((a) => /nevado/i.test(a)),
+  'Nevado must be parsed as add-on rather than primary recipe'
+);
+
+const vanillaBudget = computeOrderBudgetFromFirebase({
+  question: vanillaVendoMsg,
+  intent: detVanillaVendo!,
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(vanillaBudget.modo, 'existing_recipe');
+assert.equal(vanillaBudget.recetaBaseNombre, 'VAINILLA (Torta Grande)');
+assert.ok(vanillaBudget.adicionales.some((a) => /nevado/i.test(a.nombre)));
+assert.equal(
+  vanillaBudget.ingredientes.some((i) => /cu[aá]nto|vendo/i.test(i.nombreSolicitado)),
+  false,
+  'Question clause "¿en cuánto las vendo?" must NEVER appear as an ingredient'
+);
+assert.equal(
+  vanillaBudget.faltantes.some((f) => /cu[aá]nto|vendo/i.test(f)),
+  false,
+  'Question clause "¿en cuánto las vendo?" must NEVER appear in faltantes'
+);
+assert.ok(
+  vanillaBudget.escalaDescripcion?.includes('Receta base: 1 tanda (12 porciones) → pediste 1 kilo (≈12 porciones) → factor 1,00'),
+  `Expected explicit scaling formula, got: ${vanillaBudget.escalaDescripcion}`
+);
+
+const vanillaHtml = formatOrderBudgetDeterministicHtml(vanillaBudget);
+assert.ok(vanillaHtml.includes('MO: sin configurar — mírala en el Recetario'));
+assert.ok(vanillaHtml.includes('× 1,00 ='));
+assert.ok(vanillaHtml.includes('Ingredientes (×1,00)'));
+
+// Sole preparation query DOES still match PREPARATION recipe
+const detNevadoSolo = detectAdvisorIntentDeterministic({
+  message: '¿cuánto cuesta el nevado solo?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detNevadoSolo?.receta, 'PREPARACIÓN: Nevado para Torta');
+
+// Custom ingredients with unmatched gibberish marks "no_identificado" with $0 (never summed)
+const customGibberishBudget = computeOrderBudgetFromFirebase({
+  question: 'presupuesto personalizado: lleva 500g de azúcar y xyzinventado',
+  intent: {
+    intencion: 'presupuesto_pedido',
+    ingredientes: [
+      { nombre: 'azúcar', cantidad: 500, unidad: 'g' },
+      { nombre: 'xyzinventado' },
+    ],
+    confianza: 'alta',
+  },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(customGibberishBudget.modo, 'custom_ingredients');
+const noIdRow = customGibberishBudget.ingredientes.find((i) => /xyzinventado/i.test(i.nombreSolicitado));
+assert.equal(noIdRow?.estado, 'no_identificado');
+assert.equal(noIdRow?.costoUSD, 0);
+
+// 7b) Follow-up "¿y con crema pastelera?" + Packaging 50 piezas ($0.40) + >20% absurd packaging guard ($20)
+const followUpCremaMsg = '¿y con crema pastelera?';
+const followUpStateVanilla = {
+  lastIntent: 'presupuesto_pedido',
+  lastReceta: 'VAINILLA (Torta Grande)',
+  lastTamano: '1 kilo',
+  lastUnidad: '1 kilo',
+  lastAdicionales: ['Nevado'],
+};
+const detFollowUpCrema = detectAdvisorIntentDeterministic({
+  message: followUpCremaMsg,
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  followUpState: followUpStateVanilla,
+});
+assert.equal(detFollowUpCrema?.intencion, 'presupuesto_pedido');
+assert.equal(detFollowUpCrema?.receta, 'VAINILLA (Torta Grande)');
+assert.equal(detFollowUpCrema?.unidad, '1 kilo');
+
+const fcFollowUpOutcome = await executeAdvisorToolCall(
+  'save_quote',
+  { adicionales: ['crema pastelera'] },
+  {
+    message: followUpCremaMsg,
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: INITIAL_EXPENSES,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+    followUpState: followUpStateVanilla,
+  }
+);
+assert.equal(fcFollowUpOutcome.status, 'ok');
+const cremaBudget = fcFollowUpOutcome.intent.precomputed?.orderBudget;
+assert.ok(cremaBudget, 'Expected follow-up orderBudget');
+assert.equal(cremaBudget!.recetaBaseNombre, 'VAINILLA (Torta Grande)');
+assert.equal(cremaBudget!.factorEscala, 1);
+assert.ok(cremaBudget!.adicionales.some((a) => /crema pastelera/i.test(a.nombre)));
+assert.equal(cremaBudget!.desgloseRecetaBase?.empaqueUSD, 0.4, 'Packaging base must be $0.40 (not $20)');
+assert.ok((cremaBudget!.resumenTotales.gananciaCatalogoUSD || 0) > 0, 'Catalog profit must be positive');
+
+// Verify analyzeExpenseUnitCost on pack of 50 piezas = $20.00 -> $0.40/unidad
+const packUnitAnalysis = analyzeExpenseUnitCost(
+  makeExpense({
+    nombre: 'Bases de Torta Cartón Dorado 24cm',
+    cantidad: 1,
+    unidad: 'paquete',
+    pesoOContenido: '50 piezas',
+    costoUSD: 20,
+    costoBs: 20 * USD_RATE,
+  })
+);
+assert.ok(packUnitAnalysis, 'Expected non-null unit cost analysis');
+assert.equal(packUnitAnalysis.baseUnit, 'unidad');
+assert.equal(Number(packUnitAnalysis.unitReferenceCostUSD.toFixed(2)), 0.4);
+
+// Synthetic $20 packaging > 20% of materia prima must trigger empaqueRevisar warning and be excluded
+const vanillaBase = recipes.find((r) => r.nombre === 'VAINILLA (Torta Grande)')!;
+const vanillaAbsurdPack: Recipe = {
+  ...vanillaBase,
+  ingredientes: vanillaBase.ingredientes.map((ing) =>
+    /bases de torta|carton/i.test(ing.nombreInsumo)
+      ? { ...ing, costoTotalUSD: 20, costoUnitarioUSD: 20 }
+      : ing
+  ),
+};
+const absurdPackExpenses = INITIAL_EXPENSES.map((e) =>
+  /bases de torta|carton/i.test(e.nombre)
+    ? { ...e, pesoOContenido: undefined, unidad: 'unidad', cantidad: 1, costoUSD: 20 }
+    : e
+);
+const absurdBudget = computeOrderBudgetFromFirebase({
+  question: 'torta de vainilla de 1 kilo',
+  intent: { intencion: 'presupuesto_pedido', receta: 'VAINILLA (Torta Grande)', unidad: '1 kilo', confianza: 'alta' },
+  recipes: recipes.map((r) => (r.id === vanillaBase.id ? vanillaAbsurdPack : r)),
+  expenses: absurdPackExpenses,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(absurdBudget.desgloseRecetaBase?.empaqueRevisar, true);
+assert.equal(absurdBudget.desgloseRecetaBase?.empaqueUSD, 0, '$20 un-divided packaging (>20% MP) must NOT be summed');
+const absurdHtml = formatOrderBudgetDeterministicHtml(absurdBudget);
+assert.ok(absurdHtml.includes('revisar dato de empaque'));
+
+// 7c) 1:1 parity with recipeCostEngine.ts + linear scaling (1/4 kilo, medio kilo, 1 kilo)
+const recalcAllEngine = recalculateAllRecipes(recipes, INITIAL_EXPENSES, EUR_RATE);
+const vanillaEngineRecalc = recalcAllEngine.find((r) => r.nombre === 'VAINILLA (Torta Grande)')!;
+const vanillaEngineEscandallo = computeRecipeEscandalloSummary({
+  ingredientes: vanillaEngineRecalc.ingredientes,
+  precioVentaUSD: vanillaEngineRecalc.precioVentaUSD,
+  rendimientoPorciones: vanillaEngineRecalc.rendimientoPorciones || 12,
+  serviciosPorcentaje: vanillaEngineRecalc.serviciosPorcentaje ?? 15,
+  manoObraUSD: vanillaEngineRecalc.manoObraUSD || 0,
+  tasaCambio: USD_RATE,
+});
+
+for (const [sizeMsg, expectedFactor] of [
+  ['torta de vainilla de 1/4 kilo', 0.25],
+  ['torta de vainilla de medio kilo', 0.5],
+  ['torta de vainilla de 1 kilo', 1],
+] as const) {
+  const scaledBudget = computeOrderBudgetFromFirebase({
+    question: sizeMsg,
+    intent: { intencion: 'presupuesto_pedido', receta: 'VAINILLA (Torta Grande)', confianza: 'alta' },
+    recipes,
+    expenses: INITIAL_EXPENSES,
+    catalog: DEFAULT_CATALOG,
+    addOns: INITIAL_ADDONS,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  });
+  assert.equal(scaledBudget.factorEscala, expectedFactor, `Factor mismatch for ${sizeMsg}`);
+  assert.equal(
+    scaledBudget.desgloseRecetaBase?.materiaPrimaUSD,
+    Number((vanillaEngineEscandallo.subtotalMateriaPrimaUSD * expectedFactor).toFixed(2)),
+    `MP parity mismatch for ${sizeMsg}`
+  );
+  assert.equal(
+    scaledBudget.desgloseRecetaBase?.empaqueUSD,
+    Number((vanillaEngineEscandallo.costoEmpaqueUSD * expectedFactor).toFixed(2)),
+    `Empaque parity mismatch for ${sizeMsg}`
+  );
+  assert.equal(
+    scaledBudget.desgloseRecetaBase?.serviciosUSD,
+    Number((vanillaEngineEscandallo.costoServiciosUSD * expectedFactor).toFixed(2)),
+    `Servicios parity mismatch for ${sizeMsg}`
+  );
+}
+
+const halfKiloBudget = computeOrderBudgetFromFirebase({
+  question: 'torta de vainilla de medio kilo',
+  intent: { intencion: 'presupuesto_pedido', receta: 'VAINILLA (Torta Grande)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.ok(
+  halfKiloBudget.escalaDescripcion?.includes('Receta base: 1 tanda (12 porciones) → pediste medio kilo (≈6 porciones) → factor 0,50')
+);
+const halfKiloHtml = formatOrderBudgetDeterministicHtml(halfKiloBudget);
+assert.ok(halfKiloHtml.includes('Materia prima: $'));
+
+// 7d) Inline buttons (`clar:<chatId>:<idx>`) + unrecognized size clarification (typed & callback button parity)
+const giantOutcome = await executeAdvisorToolCall(
+  'save_quote',
+  { receta: 'VAINILLA (Torta Grande)', tamano: 'gigante' },
+  {
+    message: 'presupuesto torta de vainilla gigante extra',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: INITIAL_EXPENSES,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  }
+);
+assert.equal(giantOutcome.status, 'ambiguo');
+assert.equal(giantOutcome.intent.precomputed?.orderBudget?.necesitaAclaracionTamano, true);
+assert.equal(giantOutcome.clarificationOptions?.length, 3);
+
+const sizeKeyboard = buildClarificationInlineKeyboard(123456, buildCanonicalSizeClarificationOptions());
+assert.ok(sizeKeyboard && sizeKeyboard.inline_keyboard.length === 3);
+for (let i = 0; i < 3; i += 1) {
+  const cbData = sizeKeyboard!.inline_keyboard[i][0].callback_data;
+  assert.equal(cbData, `clar:123456:${i}`);
+  assert.ok(Buffer.byteLength(cbData, 'utf8') <= 64);
+}
+
+// Parity: resolving via typed "2" vs simulated callback button `idx = 1` (`String(1 + 1)`)
+for (const inputText of ['2', String(1 + 1)]) {
+  const clarChatId = `test-size-clar-${inputText}`;
+  clearPendingClarification(clarChatId);
+  setPendingClarification(clarChatId, {
+    intencionOriginal: 'presupuesto_pedido',
+    preguntaTexto: '¿Qué tamaño deseas?',
+    originalQuestion: 'presupuesto torta de vainilla gigante extra',
+    originalIntent: { intencion: 'presupuesto_pedido', receta: 'VAINILLA (Torta Grande)', confianza: 'alta' },
+    opciones: buildCanonicalSizeClarificationOptions(),
+  });
+  const clarRes = handlePendingClarificationTurn(clarChatId, inputText);
+  assert.equal(clarRes.action, 'resolved');
+  if (clarRes.action === 'resolved') {
+    const dispatch = buildResolvedClarificationDispatch(clarRes);
+    const resolvedBudget = computeOrderBudgetFromFirebase({
+      question: dispatch.question,
+      intent: dispatch.intent,
+      recipes,
+      expenses: INITIAL_EXPENSES,
+      catalog: DEFAULT_CATALOG,
+      addOns: INITIAL_ADDONS,
+      usdRate: USD_RATE,
+      eurRate: EUR_RATE,
+    });
+    assert.equal(resolvedBudget.factorEscala, 0.5, 'Size option 2 / idx=1 must resolve to 1/2 kilo (factor 0.50)');
+    assert.equal(resolvedBudget.necesitaAclaracionTamano, false);
+  }
+}
+
+console.log('✅ All 26+ regression checks (B0, B1.5, B4-A, B9 Function Calling & Budget/Buttons Fixes) passed!');

@@ -198,7 +198,34 @@ export function analyzeExpenseUnitCost(expense: ExpenseItem): UnitCostAnalysis |
     } else if (normUnit === 'ml' || normUnit.includes('mililitro')) {
       totalMl = cantidad;
     } else {
-      totalUnits = cantidad;
+      const unitPackMatch =
+        normPeso.match(/(\d+)\s*(?:piezas?|unidades?|pzas?|u\b|bolsas?|vasos?|tarrinas?|domos?|bases?)/) ||
+        normNombre.match(/(\d+)\s*(?:piezas?|unidades?|pzas?|u\b|bolsas?|vasos?|tarrinas?|domos?|bases?)/) ||
+        normPeso.match(/(?:^|\s)(?:de|x|con)\s*(\d+)\b/) ||
+        normNombre.match(/(?:^|\s)x\s*(\d+)\b/);
+      const packCount = unitPackMatch?.[1] ? parseInt(unitPackMatch[1], 10) : 0;
+      const isPackUnit =
+        normUnit.includes('paquete') ||
+        normUnit.includes('bulto') ||
+        normUnit.includes('caja') ||
+        normUnit.includes('bolsa') ||
+        normUnit.includes('pack') ||
+        normUnit.includes('docena');
+      const isGenericUnitWord =
+        normUnit.includes('unidad') ||
+        normUnit === 'u' ||
+        normUnit === 'pieza' ||
+        normUnit === 'piezas' ||
+        normUnit === 'pza' ||
+        normUnit === '';
+
+      if (packCount > 1 && isPackUnit) {
+        totalUnits = Math.abs(packCount - cantidad) < 0.001 ? cantidad : cantidad * packCount;
+      } else if (packCount > 1 && isGenericUnitWord && cantidad <= 3) {
+        totalUnits = cantidad * packCount;
+      } else {
+        totalUnits = cantidad;
+      }
     }
   }
 
@@ -504,6 +531,18 @@ export function calculateIngredientCost(
     costoCompraUSD,
     origenPrecio,
   };
+}
+
+/**
+ * Helper to detect if a recipe is an auxiliary preparation/topping rather than a standalone main product
+ */
+export function isPreparationRecipe(recipe: Pick<Recipe, 'id' | 'nombre' | 'tipo'>): boolean {
+  const id = (recipe.id || '').toLowerCase();
+  if (id.startsWith('prep-')) return true;
+  const normName = normalizeText(recipe.nombre || '');
+  if (/^preparacion\b/.test(normName)) return true;
+  if (recipe.tipo === 'otro') return true;
+  return false;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   analyzeExpenseUnitCost,
   computeCakePortionProjections,
   computePriceScenarioProjections,
+  isPreparationRecipe,
   normalizeText,
   recalculateAllRecipes,
 } from './recipeCostEngine.js';
@@ -48,13 +49,16 @@ export interface AdvisorFollowUpState {
   lastReceta?: string;
   lastProducto?: string;
   lastAdicionales?: string[];
+  lastTamano?: string;
+  lastCantidad?: number;
+  lastUnidad?: string;
   updatedAt: number;
 }
 
 export interface PendingClarificationOption {
   id: string;
   nombre: string;
-  tipo: 'insumo' | 'receta' | 'catalogo' | 'otro';
+  tipo: 'insumo' | 'receta' | 'catalogo' | 'tamano' | 'otro';
   key?: string;
   metadata?: {
     precioUnitUSD?: number;
@@ -542,17 +546,20 @@ function findBestRecipeByTextOrFollowUp(
   followUpState?: AdvisorFollowUpState,
   detectedReceta?: string
 ): Recipe | undefined {
-  const candidates = [detectedReceta, question, followUpState?.lastReceta].filter(
+  const candidates = [question, detectedReceta, followUpState?.lastReceta].filter(
     (s): s is string => Boolean(s && s.trim())
   );
 
-  for (const text of candidates) {
+  const mainRecipes = recalculatedRecipes.filter((r) => !isPreparationRecipe(r));
+  const prepRecipes = recalculatedRecipes.filter((r) => isPreparationRecipe(r));
+
+  const scorePool = (pool: Recipe[], text: string): { rec: Recipe; score: number } | undefined => {
     const tokens = tokenizeAdvisorQuery(text);
     const fuzzyTokens = tokens.map(normalizeFuzzyToken);
-    if (tokens.length === 0) continue;
+    if (tokens.length === 0) return undefined;
 
     let best: { rec: Recipe; score: number } | undefined;
-    for (const rec of recalculatedRecipes) {
+    for (const rec of pool) {
       const words = normalizeText(rec.nombre).split(/\s+/).filter(Boolean);
       let score = 0;
       for (let i = 0; i < tokens.length; i++) {
@@ -567,7 +574,7 @@ function findBestRecipeByTextOrFollowUp(
           );
         });
         if (matched) {
-          const isGeneric = /^(torta|tortas|tarta|tartas|ponque|grande|pequena)$/.test(tok);
+          const isGeneric = /^(torta|tortas|tarta|tartas|ponque|grande|pequena|preparacion)$/.test(tok);
           score += isGeneric ? 1 : 3;
         }
       }
@@ -575,9 +582,23 @@ function findBestRecipeByTextOrFollowUp(
         best = { rec, score };
       }
     }
-    if (best && (best.score >= 3 || tokens.length === 1)) {
-      return best.rec;
+    return best && (best.score >= 3 || tokens.length === 1) ? best : undefined;
+  };
+
+  const explicitSolePrep = /\b(solo|sola|solamente|unicamente|puro|pura)\b/.test(normalizeText(question));
+
+  if (!explicitSolePrep) {
+    for (const text of candidates) {
+      const mainHit = scorePool(mainRecipes, text);
+      if (mainHit) return mainHit.rec;
     }
+  }
+
+  for (const text of candidates) {
+    const prepHit = scorePool(prepRecipes, text);
+    if (prepHit) return prepHit.rec;
+    const mainHit = scorePool(mainRecipes, text);
+    if (mainHit) return mainHit.rec;
   }
 
   return undefined;

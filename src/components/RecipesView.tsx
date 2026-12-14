@@ -27,6 +27,7 @@ import { CardsGridSkeleton } from './LoadingSkeletons';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
 import { findLinkedCatalogProduct } from '../utils/recipeToCatalog';
+import { isPreparationRecipe } from '../utils/recipeCostEngine';
 
 interface RecipesViewProps {
   recipes: Recipe[];
@@ -79,7 +80,12 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
         rec.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
         rec.ingredientes.some((ing) => ing.nombreInsumo.toLowerCase().includes(searchTerm.toLowerCase()));
       
-      const matchesType = selectedType === 'all' || rec.tipo === selectedType;
+      const matchesType = 
+        selectedType === 'all' 
+          ? true 
+          : selectedType === 'anadido' 
+          ? isPreparationRecipe(rec) 
+          : rec.tipo === selectedType && !isPreparationRecipe(rec);
 
       return matchesSearch && matchesType;
     });
@@ -207,7 +213,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
 
         {/* Size Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          {(['all', 'grande', 'pequena', 'porcion'] as const).map((t) => (
+          {(['all', 'grande', 'pequena', 'porcion', 'anadido'] as const).map((t) => (
             <button
               key={t}
               onClick={() => setSelectedType(t)}
@@ -217,7 +223,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
-              {t === 'all' ? 'Todas' : t === 'grande' ? 'Grandes' : t === 'pequena' ? 'Pequeñas' : 'Porciones'}
+              {t === 'all' ? 'Todas' : t === 'grande' ? 'Grandes' : t === 'pequena' ? 'Pequeñas' : t === 'porcion' ? 'Porciones' : '✨ Añadidos'}
             </button>
           ))}
         </div>
@@ -504,6 +510,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
         isOpen={selectedDetailRecipe !== null}
         onClose={() => setSelectedDetailRecipe(null)}
         recipe={selectedDetailRecipe}
+        allRecipes={recipes}
         onEdit={(rec) => {
           setSelectedDetailRecipe(null);
           handleOpenEdit(rec);

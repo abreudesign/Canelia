@@ -2063,7 +2063,7 @@ export const INITIAL_RECIPES: Recipe[] = [
   {
     id: 'prep-crema-pastelera-fresas',
     nombre: 'PREPARACIÓN: Crema Pastelera con Fresas 🍓',
-    tipo: 'porcion',
+    tipo: 'otro',
     rendimientoPorciones: 1,
     precioVentaUSD: 5.00,
     tasaCambioAplicada: 1021.45,
@@ -2178,7 +2178,7 @@ export const INITIAL_RECIPES: Recipe[] = [
   {
     id: 'prep-nevado',
     nombre: 'PREPARACIÓN: Nevado para Torta',
-    tipo: 'porcion',
+    tipo: 'otro',
     rendimientoPorciones: 1,
     precioVentaUSD: 1.50,
     tasaCambioAplicada: 1021.45,
@@ -2233,7 +2233,7 @@ export const INITIAL_RECIPES: Recipe[] = [
   {
     id: 'prep-almibar',
     nombre: 'PREPARACIÓN: Almíbar de Azúcar',
-    tipo: 'porcion',
+    tipo: 'otro',
     rendimientoPorciones: 1,
     precioVentaUSD: 1.00,
     tasaCambioAplicada: 1021.45,

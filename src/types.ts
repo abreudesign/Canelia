@@ -149,6 +149,16 @@ export interface CakePortionConfig {
   precioPorcionUSD: number;
 }
 
+export interface RecipeAgregadoSelection {
+  id: string;
+  nombre: string;
+  fuente: 'receta' | 'addon';
+  refId: string; // ID de receta añadido o AddOn
+  multiplicador: number; // ej. 1 para torta grande, 0.5 para torta pequeña
+  costoUnitarioUSD?: number;
+  precioVentaUnitarioUSD?: number;
+}
+
 export interface Recipe {
   id: string;
   nombre: string;                    // ej. "Torta de Piña Grande"
@@ -178,6 +188,7 @@ export interface Recipe {
   proyeccionMoldes?: MoldProjectionConfig[]; // Proyección fija 1/4, 2/4, 3/4, 1kg
   proyeccionPrecios?: PriceScenarioConfig[]; // Proyección por escenarios de precio por bolsa/unidad
   proyeccionPorciones?: CakePortionConfig[]; // Proyección por división de torta (4, 8, 16 pedazos)
+  agregados?: RecipeAgregadoSelection[]; // Añadidos opcionales guardados en la ficha (ej. Nevado, Crema Pastelera)
   notas?: string;                    // Instrucciones de preparación, decoraciones, tips
   createdAt: number;
   updatedAt: number;
