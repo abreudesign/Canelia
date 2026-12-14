@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   AddOn,
   ExpenseItem,
+  ProductCatalogItem,
   Recipe,
   RecipeIngredient,
 } from '../types.js';
@@ -18,6 +19,7 @@ import { escapeTelegramHtml, getCaracasTodayDate } from './serverTelegramExpense
 import type { AdvisorIntentResult, ParsedIntentIngredient } from './serverTelegramAdvisorIntents.js';
 import {
   fallbackParseIngredientsFromText,
+  findBestCatalogMatch,
   findFallbackIngredientPriceInRecipes,
   mapConsumptionUnit,
   matchExistingRecipeForBudget,
@@ -25,6 +27,9 @@ import {
 
 export interface RecipeCostAdvisorResult {
   encontrada: boolean;
+  soloEnCatalogo?: boolean;
+  catalogoProductoNombre?: string;
+  catalogoPrecioVentaUSD?: number;
   recetaNombre?: string;
   recetaId?: string;
   tipo?: string;
@@ -188,8 +193,9 @@ export function computeRecipeCostBreakdown(params: {
   expenses: ExpenseItem[];
   usdRate: number;
   eurRate: number;
+  catalog?: ProductCatalogItem[];
 }): RecipeCostAdvisorResult {
-  const { question, intent, recipes, expenses, usdRate, eurRate } = params;
+  const { question, intent, recipes, expenses, usdRate, eurRate, catalog = [] } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
   const safeEur = eurRate > 0 ? eurRate : 1016.3;
 
@@ -197,6 +203,20 @@ export function computeRecipeCostBreakdown(params: {
   const matched = matchExistingRecipeForBudget(intent.receta, question, recalculated);
 
   if (!matched) {
+    const matchedCat = findBestCatalogMatch(intent.receta || question, catalog);
+    if (matchedCat) {
+      return {
+        encontrada: false,
+        soloEnCatalogo: true,
+        catalogoProductoNombre: matchedCat.nombre,
+        catalogoPrecioVentaUSD: matchedCat.precioSugeridoUSD,
+        tasaDolarBCV: safeUsd,
+        tasaEuroBCV: safeEur,
+        topIngredientesCostosos: [],
+        advertencias: [],
+      };
+    }
+
     return {
       encontrada: false,
       tasaDolarBCV: safeUsd,
@@ -218,11 +238,19 @@ export function computeRecipeCostBreakdown(params: {
   const porcionUSD = Number((totalUSD / porciones).toFixed(2));
   const porcionBs = Math.round(porcionUSD * safeUsd);
 
-  const precioUSD = Number((matched.precioVentaUSD || 0).toFixed(2));
+  const linkedCat =
+    (catalog.length > 0 && matched.catalogProductId
+      ? catalog.find((c) => c.id === matched.catalogProductId)
+      : undefined) ||
+    (catalog.length > 0
+      ? catalog.find((c) => normalizeText(c.nombre) === normalizeText(matched.nombre))
+      : undefined);
+
+  const precioUSD = Number(((linkedCat ? linkedCat.precioSugeridoUSD : matched.precioVentaUSD) || 0).toFixed(2));
   const precioBs = Math.round(precioUSD * safeUsd);
   const gananciaUSD = precioUSD > 0 ? Number((precioUSD - totalUSD).toFixed(2)) : 0;
   const gananciaBs = Math.round(gananciaUSD * safeUsd);
-  const margenPct = Number((matched.margenGananciaPorcentaje || 0).toFixed(1));
+  const margenPct = precioUSD > 0 ? Number(((gananciaUSD / precioUSD) * 100).toFixed(1)) : 0;
 
   let diagnosticoMargen = 'Sin precio de venta fijado aún en el catálogo';
   if (precioUSD > 0) {
@@ -435,6 +463,15 @@ export function computeRecipeCostBreakdown(params: {
 }
 
 export function formatRecipeCostDeterministicHtml(res: RecipeCostAdvisorResult): string {
+  if (res.soloEnCatalogo) {
+    const pUSD = formatVe(res.catalogoPrecioVentaUSD || 0);
+    const pBs = formatVe(Math.round((res.catalogoPrecioVentaUSD || 0) * res.tasaDolarBCV), 0);
+    return (
+      `🏷️ <b>${escapeTelegramHtml(res.catalogoProductoNombre || '')}</b> tiene un precio de venta de <b>$${pUSD}</b> (<code>${pBs} Bs</code> a BCV ${formatVe(res.tasaDolarBCV)}) <i>(precio según Catálogo: $${pUSD})</i>, pero <b>no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?</b>\n\n` +
+      `Pásame los ingredientes con sus cantidades (ej: <i>"500g harina, 300g azúcar..."</i>) para registrarla.`
+    );
+  }
+
   if (!res.encontrada || !res.costos || !res.rentabilidad) {
     const avail = res.recetasDisponibles?.length
       ? `\n\nRecetas que tienes registradas:\n• ${res.recetasDisponibles.map(escapeTelegramHtml).join('\n• ')}`
@@ -457,12 +494,12 @@ export function formatRecipeCostDeterministicHtml(res: RecipeCostAdvisorResult):
   }
 
   lines.push(
-    `\n💰 <b>Costo total producción:</b> <b>$${formatVe(c.costoTotalUSD)}</b> (<code>${formatVe(c.costoTotalBs, 0)} Bs</code> a BCV ${formatVe(res.tasaDolarBCV)})`
+    `\n💰 <b>Costo total producción:</b> <b>$${formatVe(c.costoTotalUSD)}</b> (<code>${formatVe(c.costoTotalBs, 0)} Bs</code> a BCV ${formatVe(res.tasaDolarBCV)}) <i>(costo según Recetario: ${escapeTelegramHtml(res.recetaNombre || '')})</i>`
   );
 
   if (r.precioVentaUSD > 0) {
     lines.push(
-      `🏷️ <b>Precio venta actual:</b> <b>$${formatVe(r.precioVentaUSD)}</b> (<code>${formatVe(r.precioVentaBs, 0)} Bs</code>) → ganancia <b>$${formatVe(r.gananciaNetaUSD)}</b> (<b>${r.margenPct}%</b>)`
+      `🏷️ <b>Precio venta actual:</b> <b>$${formatVe(r.precioVentaUSD)}</b> (<code>${formatVe(r.precioVentaBs, 0)} Bs</code>) <i>(precio según Catálogo: $${formatVe(r.precioVentaUSD)})</i> → ganancia <b>$${formatVe(r.gananciaNetaUSD)}</b> (<b>${r.margenPct}%</b>)`
     );
     lines.push(`📌 <i>${escapeTelegramHtml(r.diagnosticoMargen)}</i>`);
   }
@@ -504,7 +541,7 @@ export async function formatRecipeCostWithGeminiOrFallback(
   question: string
 ): Promise<string> {
   const deterministic = formatRecipeCostDeterministicHtml(res);
-  if (!res.encontrada || !process.env.GEMINI_API_KEY) {
+  if (!res.encontrada || res.soloEnCatalogo || !process.env.GEMINI_API_KEY) {
     return deterministic;
   }
 
@@ -519,6 +556,7 @@ export async function formatRecipeCostWithGeminiOrFallback(
   const systemInstruction = `Eres el ASESOR ADMINISTRATIVO INTERNO de "Canelia" (pastelería artesanal venezolana).
 Hablas de TÚ a TÚ al dueño de Canelia (directo, franco, criollo, breve). Nunca uses lenguaje de atención al cliente.
 REGLA ABSOLUTA: PROHIBIDO calcular, dividir, multiplicar o inventar números. Usa EXACTAMENTE las cifras ya cerradas en el JSON (incluyendo costoPedazoUSD y costoPedazoBs dentro de "cortesPedazos").
+Cita SIEMPRE las fuentes: "(costo según Recetario: [Receta])" para costos y "(precio según Catálogo: $[P])" para precios de venta.
 Muestra montos en $ USD y en Bolívares BCV cuando apliquen. Usa SOLO HTML simple de Telegram (<b>, <i>, <code>) y viñetas "•".`;
 
   try {

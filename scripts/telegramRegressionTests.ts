@@ -28,7 +28,10 @@ import {
   extractProductFamilyKey,
   scoreFuzzyProductSimilarity,
 } from '../src/utils/fuzzyProductMatcher.js';
-import { computeRecipeCostBreakdown } from '../src/utils/serverTelegramRecipesAdvisor.js';
+import {
+  computeRecipeCostBreakdown,
+  formatRecipeCostDeterministicHtml,
+} from '../src/utils/serverTelegramRecipesAdvisor.js';
 import {
   analyzeIngredientQuery,
   formatIngredientQueryHtml,
@@ -1120,4 +1123,175 @@ for (const inputText of ['2', String(1 + 1)]) {
   }
 }
 
-console.log('✅ All 26+ regression checks (B0, B1.5, B4-A, B9 Function Calling & Budget/Buttons Fixes) passed!');
+// ════════════════════════════════════════════════════════════════════════════
+// 8. TAREA: Separación estricta de fuentes (Recetario = Costos, Catálogo = Venta)
+// ════════════════════════════════════════════════════════════════════════════
+
+// (a) Costos / presupuesto / escalado -> SIEMPRE del Recetario (ficha técnica + motor recipeCostEngine)
+const vanillaCostRes = computeRecipeCostBreakdown({
+  question: '¿Cuánto me cuesta la torta de vainilla?',
+  intent: { intencion: 'costo_receta', receta: 'VAINILLA (Torta Grande)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(vanillaCostRes.encontrada, true);
+assert.equal(vanillaCostRes.recetaNombre, 'VAINILLA (Torta Grande)');
+assert.equal(vanillaCostRes.costos?.materiaPrimaUSD, vanillaEngineEscandallo.subtotalMateriaPrimaUSD);
+assert.equal(vanillaCostRes.costos?.empaqueUSD, 0.4, 'Packaging must be $0.40 unit cost from recipe (not $20 whole expense)');
+assert.equal(vanillaCostRes.costos?.costoTotalUSD, vanillaEngineEscandallo.costoTotalProduccionUSD);
+
+const vanillaCostHtml = formatRecipeCostDeterministicHtml(vanillaCostRes);
+assert.ok(
+  vanillaCostHtml.includes('(costo según Recetario: VAINILLA (Torta Grande))'),
+  'Must cite "(costo según Recetario: VAINILLA (Torta Grande))"'
+);
+assert.ok(
+  vanillaCostHtml.includes('(precio según Catálogo: $14'),
+  'Must cite "(precio según Catálogo: $14)"'
+);
+
+// (b) "¿A cuánto se vende?" / "¿En cuánto la vendo?" -> precio del Catálogo
+const askSellingIntent = detectAdvisorIntentDeterministic({
+  message: '¿En cuánto vendo la torta de vainilla grande?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(askSellingIntent, 'Must detect intent deterministically');
+assert.equal(askSellingIntent?.intencion, 'presupuesto_pedido');
+assert.equal(askSellingIntent?.receta, 'VAINILLA (Torta Grande)');
+
+const vanillaSellingBudget = computeOrderBudgetFromFirebase({
+  question: '¿En cuánto vendo la torta de vainilla grande?',
+  intent: askSellingIntent!,
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(vanillaSellingBudget.modo, 'existing_recipe');
+assert.equal(vanillaSellingBudget.precioCatalogoBaseUSD, 14, 'Catalog base price must be $14 from DEFAULT_CATALOG');
+const vanillaBudgetHtml = formatOrderBudgetDeterministicHtml(vanillaSellingBudget);
+assert.ok(
+  vanillaBudgetHtml.includes('(precio según Catálogo: $14'),
+  'Budget HTML must cite "(precio según Catálogo: $14)"'
+);
+assert.ok(
+  vanillaBudgetHtml.includes('(costo según Recetario: VAINILLA (Torta Grande)'),
+  'Budget HTML must cite "(costo según Recetario: ...)"'
+);
+
+// (c) Producto del Catálogo sin receta en el Recetario:
+// Da solo precio de venta y declara: "no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?"
+// NUNCA usa el margen global como si fuera costo.
+const marmoleadaCatalogItem = DEFAULT_CATALOG.find((c) => /marmoleada/i.test(c.nombre))!;
+assert.ok(marmoleadaCatalogItem, 'Expected Marmoleada in catalog');
+assert.ok(
+  !recipes.some((r) => r.catalogProductId === marmoleadaCatalogItem.id || /marmoleada/i.test(r.nombre)),
+  'Marmoleada must NOT have a recipe in Recetario for this unmapped test'
+);
+
+// c.1) Vía costo_receta
+const marmoleadaCostRes = computeRecipeCostBreakdown({
+  question: '¿Cuánto me cuesta la torta marmoleada?',
+  intent: { intencion: 'costo_receta', receta: 'MARMOLEADA (Torta entera)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(marmoleadaCostRes.encontrada, false);
+assert.equal(marmoleadaCostRes.soloEnCatalogo, true);
+assert.equal(marmoleadaCostRes.catalogoPrecioVentaUSD, marmoleadaCatalogItem.precioSugeridoUSD);
+assert.equal(marmoleadaCostRes.costos, undefined, 'Must NEVER compute or invent costs for catalog item without recipe');
+
+const marmoleadaCostHtml = formatRecipeCostDeterministicHtml(marmoleadaCostRes);
+assert.ok(
+  marmoleadaCostHtml.includes('no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?'),
+  'Must include exact prompt declaration for unmapped catalog item'
+);
+assert.ok(
+  marmoleadaCostHtml.includes(`(precio según Catálogo: $${marmoleadaCatalogItem.precioSugeridoUSD}`),
+  'Must cite price from Catálogo'
+);
+assert.ok(!marmoleadaCostHtml.includes('Costo total producción:'), 'Must NOT invent a production cost');
+
+// c.2) Vía presupuesto_pedido
+const marmoleadaBudget = computeOrderBudgetFromFirebase({
+  question: 'presupuesto para una torta marmoleada',
+  intent: { intencion: 'presupuesto_pedido', receta: 'MARMOLEADA (Torta entera)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(marmoleadaBudget.modo, 'solo_en_catalogo');
+assert.equal(marmoleadaBudget.soloEnCatalogo, true);
+assert.equal(marmoleadaBudget.catalogoPrecioUSD, marmoleadaCatalogItem.precioSugeridoUSD);
+assert.equal(marmoleadaBudget.resumenTotales.costoTotalCalculadoUSD, 0, 'Zero cost calculated for unmapped catalog item');
+
+const marmoleadaBudgetHtml = formatOrderBudgetDeterministicHtml(marmoleadaBudget);
+assert.ok(
+  marmoleadaBudgetHtml.includes('no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?'),
+  'Budget HTML must include exact prompt declaration'
+);
+assert.ok(
+  marmoleadaBudgetHtml.includes(`(precio según Catálogo: $${marmoleadaCatalogItem.precioSugeridoUSD}`),
+  'Budget HTML must cite price from Catálogo'
+);
+
+// c.3) Function calling get_recipe_cost for unmapped catalog item returns status ok with solo_en_catalogo (no misleading clarification)
+const fcUnmappedOutcome = await executeAdvisorToolCall(
+  'get_recipe_cost',
+  { receta: 'marmoleada' },
+  {
+    message: 'cuanto me cuesta hacer la marmoleada',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: INITIAL_EXPENSES,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  }
+);
+assert.equal(fcUnmappedOutcome.status, 'ok');
+assert.equal(fcUnmappedOutcome.modelPayload?.status, 'solo_en_catalogo');
+assert.ok(
+  typeof fcUnmappedOutcome.modelPayload?.mensaje === 'string' &&
+    fcUnmappedOutcome.modelPayload.mensaje.includes(
+      'no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?'
+    )
+);
+
+// (d) Verificación cruzada: paridad 1:1 entre bot y tarjeta/ficha de Recetario
+const pinaRecipeCheck = recipes.find((r) => r.nombre === 'PIÑA (Torta Grande)')!;
+const pinaEscandallo = computeRecipeEscandalloSummary({
+  ingredientes: pinaRecipeCheck.ingredientes,
+  precioVentaUSD: pinaRecipeCheck.precioVentaUSD,
+  rendimientoPorciones: pinaRecipeCheck.rendimientoPorciones || 12,
+  serviciosPorcentaje: pinaRecipeCheck.serviciosPorcentaje ?? 15,
+  manoObraUSD: pinaRecipeCheck.manoObraUSD || 0,
+  tasaCambio: USD_RATE,
+});
+const pinaCostRes = computeRecipeCostBreakdown({
+  question: 'costo torta de pina',
+  intent: { intencion: 'costo_receta', receta: 'PIÑA (Torta Grande)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(pinaCostRes.costos?.costoTotalUSD, pinaEscandallo.costoTotalProduccionUSD, 'PIÑA cost must match 1:1');
+assert.equal(pinaCostRes.costos?.materiaPrimaUSD, pinaEscandallo.subtotalMateriaPrimaUSD, 'PIÑA MP must match 1:1');
+assert.equal(pinaCostRes.costos?.empaqueUSD, pinaEscandallo.costoEmpaqueUSD, 'PIÑA packaging must match 1:1');
+
+console.log('✅ All 30+ regression checks (including strict Recetario cost / Catálogo price separation) passed!');

@@ -28,6 +28,7 @@ import {
   CANONICAL_CAKE_SIZES,
   computeOrderBudgetFromFirebase,
   CustomOrderBudgetCalculation,
+  findBestCatalogMatch,
   isCakeSizeFragment,
   isQuestionOrSalesFragment,
   matchExistingRecipeForBudget,
@@ -695,7 +696,7 @@ export function detectAdvisorIntentDeterministic(params: {
     lastUnidad?: string;
   };
 }): AdvisorIntentResult | null {
-  const { message, hasPhoto = false, recipes, addOns, followUpState } = params;
+  const { message, hasPhoto = false, recipes, addOns, catalog = [], followUpState } = params;
   const cleanMsg = (message || '').trim();
   if (!cleanMsg && !hasPhoto) {
     return { intencion: 'otro', confianza: 'alta', resolutionSource: 'deterministic' };
@@ -943,8 +944,24 @@ export function detectAdvisorIntentDeterministic(params: {
         confianza: 'alta',
         resolutionSource: 'deterministic',
       };
+    } else if (catalog && catalog.length > 0) {
+      const matchedCat = findBestCatalogMatch(cleanMsg, catalog);
+      if (matchedCat) {
+        const pedazos = extractPedazosFromText(cleanMsg);
+        const tamano = extractSizeHintFromText(cleanMsg);
+        const asksSellingBudget =
+          /\b(vendo|vender|cobro|cobrar|precio|cuesta|cuanto|vale|presupuesto|cotiz\w*)\b/.test(norm);
+        return {
+          intencion: asksSellingBudget ? 'presupuesto_pedido' : 'costo_receta',
+          receta: matchedCat.nombre,
+          cantidad: pedazos,
+          unidad: pedazos ? 'porciones' : tamano,
+          confianza: 'alta',
+          resolutionSource: 'deterministic',
+        };
+      }
     }
-    // Si mencionó una torta/receta que no coincide en Firebase -> delegar a Function Calling para flujo "sin_registro" + aclaración B8
+    // Si no coincide con receta ni catálogo -> delegar a Function Calling
     return null;
   }
 
@@ -1083,6 +1100,47 @@ export async function executeAdvisorToolCall(
     }
 
     if (!matched) {
+      const matchedCat = findBestCatalogMatch(receta || ctx.message, ctx.catalog || []);
+      if (matchedCat) {
+        const catRecipeCost = computeRecipeCostBreakdown({
+          question: ctx.message,
+          intent: {
+            intencion: 'costo_receta',
+            receta: matchedCat.nombre,
+            confianza: 'alta',
+            resolutionSource: 'function_calling',
+            toolCallName: 'get_recipe_cost',
+          },
+          recipes: ctx.recipes,
+          expenses,
+          usdRate,
+          eurRate,
+          catalog: ctx.catalog,
+        });
+
+        return {
+          status: 'ok',
+          intent: {
+            intencion: 'costo_receta',
+            receta: matchedCat.nombre,
+            confianza: 'alta',
+            resolutionSource: 'function_calling',
+            toolCallName: 'get_recipe_cost',
+            precomputed: {
+              toolName: 'get_recipe_cost',
+              toolStatus: 'ok',
+              recipeCost: catRecipeCost,
+            },
+          },
+          modelPayload: {
+            status: 'solo_en_catalogo',
+            producto: matchedCat.nombre,
+            precioVentaUSD: matchedCat.precioSugeridoUSD,
+            mensaje: `${matchedCat.nombre} tiene un precio de venta de $${matchedCat.precioSugeridoUSD} en tu Catálogo, pero no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?`,
+          },
+        };
+      }
+
       const options = collectCloseRecipeCandidates(receta || ctx.message, ctx.recipes);
       const fallbackText =
         options.length > 0
@@ -1201,6 +1259,7 @@ export async function executeAdvisorToolCall(
       expenses,
       usdRate,
       eurRate,
+      catalog: ctx.catalog,
     });
 
     return {

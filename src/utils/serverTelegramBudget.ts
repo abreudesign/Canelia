@@ -77,9 +77,13 @@ export interface BudgetPriceOption {
 }
 
 export interface CustomOrderBudgetCalculation {
-  modo: 'custom_ingredients' | 'existing_recipe' | 'receta_no_encontrada';
+  modo: 'custom_ingredients' | 'existing_recipe' | 'receta_no_encontrada' | 'solo_en_catalogo';
   titulo: string;
   recetaBaseNombre?: string;
+  soloEnCatalogo?: boolean;
+  catalogoProductoNombre?: string;
+  catalogoPrecioUSD?: number;
+  precioCatalogoBaseUSD?: number;
   escalaDescripcion?: string;
   tamanoResueltoLabel?: string;
   necesitaAclaracionTamano?: boolean;
@@ -673,6 +677,76 @@ export function matchExistingRecipeForBudget(
   return prepHit.recipe;
 }
 
+/**
+ * Matches a product from the Catalog when no Recipe exists in Recetario.
+ */
+export function findBestCatalogMatch(
+  query: string,
+  catalog: ProductCatalogItem[] = []
+): ProductCatalogItem | null {
+  if (!catalog || catalog.length === 0) return null;
+  const raw = (query || '').trim();
+  if (!raw) return null;
+
+  const stop = new Set([
+    'necesito', 'presupuesto', 'presupuestar', 'presupuestame', 'cotizacion', 'cotizar',
+    'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una', 'unos',
+    'unas', 'por', 'kilo', 'kilos', 'kg', 'gramos', 'gr', 'medio', 'cuarto', 'porciones', 'pedazos',
+    'unidad', 'unidades', 'tortas', 'torta', 'lleva', 'hacer', 'cuanto', 'cuesta', 'sale', 'cobrar', 'vendo',
+    'vender', 'precio', 'solo', 'sola', 'solamente', 'unicamente', 'preparacion', 'dime', 'indicame',
+  ]);
+
+  const normQuery = normalizeText(raw);
+  const qTokens = normQuery.split(/\s+/).filter((w) => w.length >= 2 && !stop.has(w) && !/^\d+$/.test(w));
+
+  let bestItem: ProductCatalogItem | null = null;
+  let bestScore = 0;
+
+  for (const item of catalog) {
+    const normName = normalizeText(item.nombre);
+    if (!normName) continue;
+
+    if (normName === normQuery) {
+      return item;
+    }
+
+    let score = 0;
+    if (normQuery.length >= 4 && normName.includes(normQuery)) {
+      score += 15;
+    } else if (normName.length >= 4 && normQuery.includes(normName)) {
+      score += 12;
+    }
+
+    const itemTokens = normName.split(/\s+/).filter((w) => w.length >= 2);
+    const itemSingTokens = itemTokens.map(singularizeSpanishWord);
+
+    for (const qt of qTokens) {
+      const sQt = singularizeSpanishWord(qt);
+      const matched = itemTokens.some(
+        (it, idx) =>
+          it === qt ||
+          itemSingTokens[idx] === sQt ||
+          (qt.length >= 4 && it.startsWith(qt)) ||
+          (sQt.length >= 4 && itemSingTokens[idx].startsWith(sQt))
+      );
+      if (matched) {
+        score += 4;
+      }
+    }
+
+    // Size bonus if query mentions grande / pequeña
+    if (/\bgrande\b/.test(normQuery) && /\bgrande\b/.test(normName)) score += 3;
+    if (/\b(pequena|pequeno|mini)\b/.test(normQuery) && /\b(pequena|pequeno)\b/.test(normName)) score += 3;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestItem = item;
+    }
+  }
+
+  return bestScore >= 3 ? bestItem : null;
+}
+
 type DetectedCakeSize =
   | {
       kind: 'canonical';
@@ -1257,6 +1331,34 @@ export function computeOrderBudgetFromFirebase(params: {
   const matchedRecipe = matchedRecipeCandidate;
 
   if (!matchedRecipe) {
+    const matchedCat = findBestCatalogMatch(intent.receta || question, catalog || []);
+    if (matchedCat) {
+      return {
+        modo: 'solo_en_catalogo',
+        soloEnCatalogo: true,
+        titulo: `${matchedCat.nombre} (Catálogo)`,
+        catalogoProductoNombre: matchedCat.nombre,
+        catalogoPrecioUSD: matchedCat.precioSugeridoUSD,
+        precioCatalogoBaseUSD: matchedCat.precioSugeridoUSD,
+        factorEscala: 1,
+        tasaDolarBCV: safeUsd,
+        tasaEuroBCV: safeEur,
+        ingredientes: [],
+        adicionales: computeAddOnsSummary(1),
+        resumenTotales: {
+          costoInsumosCalculadosUSD: 0,
+          costoAdicionalesUSD: 0,
+          costoTotalCalculadoUSD: 0,
+          costoTotalCalculadoBs: 0,
+          precioAdicionalesVentaUSD: 0,
+          precioAdicionalesVentaBs: 0,
+        },
+        opcionesPrecioSugerido: [],
+        faltantes: [],
+        advertencias: [],
+      };
+    }
+
     return {
       modo: 'receta_no_encontrada',
       titulo: 'Presupuesto sin receta coincidente',
@@ -1394,11 +1496,23 @@ export function computeOrderBudgetFromFirebase(params: {
   const servPct = baseSummary.serviciosPorcentaje;
   const baseServUSD = baseSummary.costoServiciosUSD;
 
+  const linkedCatalogProduct =
+    (catalog && matchedRecipe.catalogProductId
+      ? catalog.find((c) => c.id === matchedRecipe.catalogProductId)
+      : undefined) ||
+    (catalog
+      ? catalog.find((c) => normalizeText(c.nombre) === normalizeText(matchedRecipe.nombre))
+      : undefined);
+
+  const baseCatalogoPrecioUSD = Number(
+    ((linkedCatalogProduct ? linkedCatalogProduct.precioSugeridoUSD : matchedRecipe.precioVentaUSD) || 0).toFixed(2)
+  );
+
   // Apply linear factor to ALL breakdown lines
   const mpUSD = Number((baseMP * factorEscala).toFixed(2));
   const empUSD = Number((validBaseEmpUSD * factorEscala).toFixed(2));
   const moUSD = Number((baseMO * factorEscala).toFixed(2));
-  const precioCatalogoEscaladoUSD = Number(((matchedRecipe.precioVentaUSD || 0) * factorEscala).toFixed(2));
+  const precioCatalogoEscaladoUSD = Number((baseCatalogoPrecioUSD * factorEscala).toFixed(2));
   const serviciosUSD =
     precioCatalogoEscaladoUSD > 0
       ? Number((precioCatalogoEscaladoUSD * (servPct / 100)).toFixed(2))
@@ -1495,6 +1609,7 @@ export function computeOrderBudgetFromFirebase(params: {
     modo: 'existing_recipe',
     titulo: `Presupuesto: ${matchedRecipe.nombre}`,
     recetaBaseNombre: matchedRecipe.nombre,
+    precioCatalogoBaseUSD: baseCatalogoPrecioUSD,
     escalaDescripcion,
     tamanoResueltoLabel,
     necesitaAclaracionTamano,
@@ -1552,6 +1667,15 @@ export function computeOrderBudgetFromFirebase(params: {
 export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalculation): string {
   const safeUsd = budget.tasaDolarBCV;
 
+  if (budget.modo === 'solo_en_catalogo' || budget.soloEnCatalogo) {
+    const pUSD = formatVe(budget.catalogoPrecioUSD || 0);
+    const pBs = formatVe(Math.round((budget.catalogoPrecioUSD || 0) * safeUsd), 0);
+    return (
+      `🏷️ <b>${escapeTelegramHtml(budget.catalogoProductoNombre || '')}</b> tiene un precio de venta de <b>$${pUSD}</b> (<code>${pBs} Bs</code> a BCV ${formatVe(safeUsd)}) <i>(precio según Catálogo: $${pUSD})</i>, pero <b>no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?</b>\n\n` +
+      `Pásame los ingredientes con sus cantidades (ej: <i>"500g harina, 300g azúcar..."</i>) para registrarla.`
+    );
+  }
+
   if (budget.modo === 'receta_no_encontrada') {
     return (
       `🤔 No conseguí esa receta exacta en tu recetario.\n\n` +
@@ -1593,7 +1717,10 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
   } else if (budget.desgloseRecetaBase) {
     const d = budget.desgloseRecetaBase;
     const fStr = formatVe(budget.factorEscala);
-    lines.push('\n📦 <b>Desglose de costos (cuentas explícitas):</b>');
+    const sizeSourceLabel = budget.tamanoResueltoLabel || (budget.factorEscala === 1 ? '1 tanda' : `${fStr} tandas`);
+    lines.push(
+      `\n📦 <b>Desglose de costos (cuentas explícitas):</b> <i>(costo según Recetario: ${escapeTelegramHtml(budget.recetaBaseNombre || '')}, ${escapeTelegramHtml(sizeSourceLabel)})</i>`
+    );
     lines.push(
       `• Materia prima: $${formatVe(d.baseMateriaPrimaUSD)} × ${fStr} = <b>$${formatVe(d.materiaPrimaUSD)}</b>`
     );
@@ -1654,8 +1781,12 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
   }
 
   const t = budget.resumenTotales;
+  const sizeSourceLabel = budget.tamanoResueltoLabel || (budget.factorEscala === 1 ? '1 tanda' : `${formatVe(budget.factorEscala)} tandas`);
+  const recipeSourceTag = budget.recetaBaseNombre
+    ? ` <i>(costo según Recetario: ${escapeTelegramHtml(budget.recetaBaseNombre)}, ${escapeTelegramHtml(sizeSourceLabel)})</i>`
+    : '';
   lines.push(
-    `\n💰 <b>Costo total calculado:</b> <b>$${formatVe(t.costoTotalCalculadoUSD)}</b> (<code>${formatVe(t.costoTotalCalculadoBs, 0)} Bs</code> a BCV ${formatVe(safeUsd)})`
+    `\n💰 <b>Costo total calculado:</b> <b>$${formatVe(t.costoTotalCalculadoUSD)}</b> (<code>${formatVe(t.costoTotalCalculadoBs, 0)} Bs</code> a BCV ${formatVe(safeUsd)})${recipeSourceTag}`
   );
 
   if (
@@ -1664,8 +1795,9 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
     t.margenCatalogoPct !== undefined &&
     t.gananciaCatalogoUSD !== undefined
   ) {
+    const baseCatPrice = budget.precioCatalogoBaseUSD || budget.resumenTotales.precioCatalogoConAdicionalesUSD;
     lines.push(
-      `🏷️ <b>Precio catálogo (+ adicionales):</b> <b>$${formatVe(t.precioCatalogoConAdicionalesUSD)}</b> (<code>${formatVe(t.precioCatalogoConAdicionalesBs || 0, 0)} Bs</code>) → ganancia <b>$${formatVe(t.gananciaCatalogoUSD)}</b> (<b>${t.margenCatalogoPct}%</b> margen)`
+      `🏷️ <b>Precio catálogo (+ adicionales):</b> <b>$${formatVe(t.precioCatalogoConAdicionalesUSD)}</b> (<code>${formatVe(t.precioCatalogoConAdicionalesBs || 0, 0)} Bs</code>) <i>(precio según Catálogo: $${formatVe(baseCatPrice)})</i> → ganancia <b>$${formatVe(t.gananciaCatalogoUSD)}</b> (<b>${t.margenCatalogoPct}%</b> margen)`
     );
   }
 
@@ -1706,7 +1838,13 @@ export async function formatOrderBudgetWithGeminiOrFallback(
 ): Promise<string> {
   const deterministicHtml = formatOrderBudgetDeterministicHtml(budget);
 
-  if (budget.modo === 'receta_no_encontrada' || budget.necesitaAclaracionTamano || !process.env.GEMINI_API_KEY) {
+  if (
+    budget.modo === 'receta_no_encontrada' ||
+    budget.modo === 'solo_en_catalogo' ||
+    budget.soloEnCatalogo ||
+    budget.necesitaAclaracionTamano ||
+    !process.env.GEMINI_API_KEY
+  ) {
     return deterministicHtml;
   }
 
@@ -1715,7 +1853,8 @@ Hablas de TÚ a TÚ al emprendedor/dueño de Canelia: tono venezolano directo, f
 
 REGLA DE ORO (PROHIBIDO CALCULAR):
 - Todos los números ya fueron calculados en código dentro del JSON cerrado.
-- PROHIBIDO sumar, multiplicar, redondear distinto, inventar precios o completar datos faltantes.
+- PROHIBIDO sumar, multiplicar, redondear distinto, inventar precios o deducir costos desde márgenes.
+- Cita SIEMPRE las fuentes explícitas tal como vienen en el JSON: "(costo según Recetario: [Nombre], [Tamaño])" para costos y "(precio según Catálogo: $[P])" para precios.
 - Si existe "escalaDescripcion", muéstrala LITERALMENTE para que se vea la fórmula de escalado.
 - Muestra las cuentas explícitas por partida (ej. "Materia prima: $X × factor = $Y").
 - Si "desgloseRecetaBase.manoObraSinConfigurar" es true, di LITERALMENTE: "MO: sin configurar — mírala en el Recetario".

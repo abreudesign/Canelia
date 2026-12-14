@@ -1736,7 +1736,7 @@ async function processQueryAndReplyOnTelegram(params: {
         lastUnidad: budget.tamanoResueltoLabel || detectedIntent.unidad,
       });
 
-      if (budget.modo !== 'receta_no_encontrada') {
+      if (budget.modo === 'existing_recipe' || budget.modo === 'custom_ingredients') {
         const quoteId = `cot_${generateShortDraftId()}`;
         const recommendedOpt =
           budget.opcionesPrecioSugerido.find((o) => o.margenObjetivoPct === 50) ||
@@ -1849,11 +1849,12 @@ async function processQueryAndReplyOnTelegram(params: {
           expenses,
           usdRate: rates.usd,
           eurRate: rates.eur,
+          catalog: cachedCatalog,
         });
 
       let answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
       let recipeClarKb: TelegramInlineKeyboardMarkup | undefined;
-      if (!costRes.encontrada && recipes.length > 0) {
+      if (!costRes.encontrada && !costRes.soloEnCatalogo && recipes.length > 0) {
         const recipeOpts = collectCloseRecipeCandidates(detectedIntent.receta || question, recipes).slice(0, 5);
         answerHtml = formatNumberedClarificationHtml(
           recipeOpts,
