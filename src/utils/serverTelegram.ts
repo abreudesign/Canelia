@@ -1436,8 +1436,15 @@ async function processQueryAndReplyOnTelegram(params: {
           recipes,
           addOns: cachedAddOns,
           catalog: cachedCatalog,
+          expenses,
+          observedPrices,
+          sales,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+          todayDate: getCaracasTodayDate(),
           recentHistory: getRecentChatHistory(chatKey),
           followUpState,
+          loadDebts: loadDebtsFromFirestore,
         }));
     }
 
@@ -1494,11 +1501,14 @@ async function processQueryAndReplyOnTelegram(params: {
 
     if (detectedIntent.confianza === 'baja') {
       let clarMsg = buildAdvisorClarificationMessage(detectedIntent);
-      const clarOptions: PendingClarificationOption[] = [];
+      const clarOptions: PendingClarificationOption[] = [
+        ...(detectedIntent.precomputed?.clarificationOptions || []),
+      ];
 
       if (
-        detectedIntent.intencion === 'costo_receta' ||
-        detectedIntent.intencion === 'presupuesto_pedido'
+        clarOptions.length === 0 &&
+        (detectedIntent.intencion === 'costo_receta' ||
+          detectedIntent.intencion === 'presupuesto_pedido')
       ) {
         const scoredRecipes = recipes
           .map((r) => ({
@@ -1523,8 +1533,10 @@ async function processQueryAndReplyOnTelegram(params: {
           });
         }
       } else if (
-        detectedIntent.intencion === 'consulta_insumo' ||
-        detectedIntent.intencion === 'comparar_precios'
+        clarOptions.length === 0 &&
+        (detectedIntent.intencion === 'consulta_insumo' ||
+          detectedIntent.intencion === 'comparar_precios' ||
+          detectedIntent.intencion === 'conviene_esta_compra')
       ) {
         const famSeen = new Set<string>();
         const prodCandidates: Array<{ opt: PendingClarificationOption; score: number }> = [];
@@ -1671,17 +1683,19 @@ async function processQueryAndReplyOnTelegram(params: {
         activeMessageId = placeholder.messageId;
       }
 
-      const budget = computeOrderBudgetFromFirebase({
-        question,
-        intent: detectedIntent,
-        recipes,
-        expenses,
-        observedPrices,
-        catalog: cachedCatalog,
-        addOns: cachedAddOns,
-        usdRate: rates.usd,
-        eurRate: rates.eur,
-      });
+      const budget =
+        (!preResolvedCandidate && detectedIntent.precomputed?.orderBudget) ||
+        computeOrderBudgetFromFirebase({
+          question,
+          intent: detectedIntent,
+          recipes,
+          expenses,
+          observedPrices,
+          catalog: cachedCatalog,
+          addOns: cachedAddOns,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+        });
 
       const answerHtml = await formatOrderBudgetWithGeminiOrFallback(budget, question);
       pushChatHistory(chatKey, question, answerHtml);
@@ -1696,17 +1710,24 @@ async function processQueryAndReplyOnTelegram(params: {
         const recommendedOpt =
           budget.opcionesPrecioSugerido.find((o) => o.margenObjetivoPct === 50) ||
           budget.opcionesPrecioSugerido[0];
+        const autoSaveQuote = Boolean(detectedIntent.precomputed?.autoSaveQuote);
 
-        const kb: TelegramInlineKeyboardMarkup = {
-          inline_keyboard: [
-            [
-              { text: '💾 Guardar como cotización', callback_data: `cs:${quoteId}` },
-              { text: '❌ Descartar', callback_data: `cx:${quoteId}` },
-            ],
-          ],
-        };
+        const kb: TelegramInlineKeyboardMarkup | undefined = autoSaveQuote
+          ? undefined
+          : {
+              inline_keyboard: [
+                [
+                  { text: '💾 Guardar como cotización', callback_data: `cs:${quoteId}` },
+                  { text: '❌ Descartar', callback_data: `cx:${quoteId}` },
+                ],
+              ],
+            };
 
-        const deliveredMsgId = await deliverReply(answerHtml, kb);
+        const finalQuoteHtml = autoSaveQuote
+          ? `${answerHtml}\n\n✅ <b>Cotización guardada</b> (<code>#${escapeTelegramHtml(quoteId)}</code>)`
+          : answerHtml;
+
+        const deliveredMsgId = await deliverReply(finalQuoteHtml, kb);
         const quoteDraft: TelegramExpenseDraft = {
           id: quoteId,
           draftKind: 'quotation',
@@ -1740,9 +1761,9 @@ async function processQueryAndReplyOnTelegram(params: {
               0,
             adicionalesNombres: budget.adicionales.map((a) => a.nombre),
             faltantes: budget.faltantes,
-            resumenHtml: answerHtml,
+            resumenHtml: finalQuoteHtml,
           },
-          estado: 'pendiente',
+          estado: autoSaveQuote ? 'confirmado' : 'pendiente',
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
@@ -1772,14 +1793,16 @@ async function processQueryAndReplyOnTelegram(params: {
           ? recipes.filter((r) => r.id === preResolvedCandidate.id)
           : recipes;
 
-      const costRes = computeRecipeCostBreakdown({
-        question,
-        intent: detectedIntent,
-        recipes: effectiveRecipeList.length > 0 ? effectiveRecipeList : recipes,
-        expenses,
-        usdRate: rates.usd,
-        eurRate: rates.eur,
-      });
+      const costRes =
+        (!preResolvedCandidate && detectedIntent.precomputed?.recipeCost) ||
+        computeRecipeCostBreakdown({
+          question,
+          intent: detectedIntent,
+          recipes: effectiveRecipeList.length > 0 ? effectiveRecipeList : recipes,
+          expenses,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+        });
 
       let answerHtml = await formatRecipeCostWithGeminiOrFallback(costRes, question);
       if (!costRes.encontrada && recipes.length > 0) {
@@ -1862,16 +1885,18 @@ async function processQueryAndReplyOnTelegram(params: {
 
     // TAREA B4-A + B1.5 — Handler estrella: consulta_insumo (última compra 90d, mejor histórico, veredicto %, familias y aclaración con memoria)
     if (detectedIntent.intencion === 'consulta_insumo') {
-      const ingRes = analyzeIngredientQuery({
-        question: effectiveQuestion,
-        intent: detectedIntent,
-        expenses,
-        observedPrices,
-        usdRate: rates.usd,
-        todayDate: getCaracasTodayDate(),
-        resolvedCandidate:
-          preResolvedCandidate?.tipo === 'insumo' ? preResolvedCandidate : undefined,
-      });
+      const ingRes =
+        (!preResolvedCandidate && detectedIntent.precomputed?.ingredientQuery) ||
+        analyzeIngredientQuery({
+          question: effectiveQuestion,
+          intent: detectedIntent,
+          expenses,
+          observedPrices,
+          usdRate: rates.usd,
+          todayDate: getCaracasTodayDate(),
+          resolvedCandidate:
+            preResolvedCandidate?.tipo === 'insumo' ? preResolvedCandidate : undefined,
+        });
       const answerHtml = formatIngredientQueryHtml(ingRes);
       console.log(
         `[TelegramAdvisor B4-A] consulta_insumo buscado="${ingRes.productoBuscado}" resuelto="${ingRes.productoResuelto || ''}" modo=${ingRes.modo} compras90d=${ingRes.totalComprasEnVentana} proveedores=${ingRes.rankingProveedores.length} aclaracion=${Boolean(ingRes.necesitaAclaracion)}`
@@ -1905,13 +1930,15 @@ async function processQueryAndReplyOnTelegram(params: {
       const hasInlineOfferPrices =
         /\$\s*\d+|\d+(?:[.,]\d+)?\s*(?:\$|usd|dolares?|dolar|bs|bolivares)\b/i.test(question);
       if (!hasInlineOfferPrices) {
-        const comp = analyzeSupplierPriceComparison({
-          question,
-          intent: detectedIntent,
-          expenses,
-          observedPrices,
-          usdRate: rates.usd,
-        });
+        const comp =
+          detectedIntent.precomputed?.supplierComparison ||
+          analyzeSupplierPriceComparison({
+            question,
+            intent: detectedIntent,
+            expenses,
+            observedPrices,
+            usdRate: rates.usd,
+          });
         const answerHtml = formatSupplierComparisonHtml(comp);
         pushChatHistory(chatKey, question, answerHtml);
         setChatFollowUpState(chatKey, {
@@ -1927,17 +1954,19 @@ async function processQueryAndReplyOnTelegram(params: {
 
     // TAREA B4 — Handler 2: conviene_esta_compra (veredicto rápido <5s en súper por texto o foto)
     if (detectedIntent.intencion === 'conviene_esta_compra') {
-      const evalRes = await evaluateSupermarketOffer({
-        question,
-        intent: detectedIntent,
-        expenses,
-        observedPrices,
-        recipes,
-        usdRate: rates.usd,
-        eurRate: rates.eur,
-        imageBase64,
-        mimeType,
-      });
+      const evalRes =
+        (!imageBase64 && detectedIntent.precomputed?.purchaseEval) ||
+        (await evaluateSupermarketOffer({
+          question,
+          intent: detectedIntent,
+          expenses,
+          observedPrices,
+          recipes,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+          imageBase64,
+          mimeType,
+        }));
       const answerHtml = formatSupermarketVerdictHtml(evalRes);
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, {
@@ -1952,16 +1981,19 @@ async function processQueryAndReplyOnTelegram(params: {
 
     // TAREA B5 — Handler 1: consultar_dato (ventas hoy/semana, deudores, gastos por categoría, top productos; máx 6 líneas)
     if (detectedIntent.intencion === 'consultar_dato') {
-      const { debts, synced } = await loadDebtsFromFirestore();
-      const dataSummary = computeBusinessDataQuery({
-        question,
-        sales,
-        expenses,
-        debts,
-        debtsSynced: synced,
-        usdRate: rates.usd,
-        eurRate: rates.eur,
-      });
+      let dataSummary = detectedIntent.precomputed?.businessStats;
+      if (!dataSummary) {
+        const { debts, synced } = await loadDebtsFromFirestore();
+        dataSummary = computeBusinessDataQuery({
+          question,
+          sales,
+          expenses,
+          debts,
+          debtsSynced: synced,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+        });
+      }
       const answerHtml = formatBusinessDataQueryHtml(dataSummary);
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, { lastIntent: 'consultar_dato' });
@@ -1981,14 +2013,16 @@ async function processQueryAndReplyOnTelegram(params: {
         );
         activeMessageId = placeholder.messageId;
       }
-      const analysis = computeBusinessAnalysis({
-        question,
-        recipes,
-        expenses,
-        sales,
-        usdRate: rates.usd,
-        eurRate: rates.eur,
-      });
+      const analysis =
+        detectedIntent.precomputed?.businessAnalysis ||
+        computeBusinessAnalysis({
+          question,
+          recipes,
+          expenses,
+          sales,
+          usdRate: rates.usd,
+          eurRate: rates.eur,
+        });
       const answerHtml = await formatBusinessAnalysisWithGeminiOrFallback(analysis, question);
       pushChatHistory(chatKey, question, answerHtml);
       setChatFollowUpState(chatKey, { lastIntent: 'analisis_negocio' });

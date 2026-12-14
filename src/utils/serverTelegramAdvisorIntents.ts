@@ -1,6 +1,53 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { AddOn, ProductCatalogItem, Recipe } from '../types.js';
-import { normalizeText } from './recipeCostEngine.js';
+import {
+  Content,
+  FunctionDeclaration,
+  GenerateContentParameters,
+  GenerateContentResponse,
+  GoogleGenAI,
+  ThinkingLevel,
+  Type,
+} from '@google/genai';
+import {
+  AddOn,
+  CustomerDebt,
+  ExpenseItem,
+  ProductCatalogItem,
+  Recipe,
+  Sale,
+  SupplierObservedPrice,
+} from '../types.js';
+import { normalizeText, recalculateAllRecipes } from './recipeCostEngine.js';
+import { isPriceWatchTelegramMessage } from './serverTelegramExpenses.js';
+import {
+  extractProductFamilyDisplay,
+  extractProductFamilyKey,
+  FUZZY_SIMILARITY_THRESHOLD,
+  scoreFuzzyProductSimilarity,
+} from './fuzzyProductMatcher.js';
+import {
+  computeOrderBudgetFromFirebase,
+  CustomOrderBudgetCalculation,
+  matchExistingRecipeForBudget,
+} from './serverTelegramBudget.js';
+import {
+  computeRecipeCostBreakdown,
+  RecipeCostAdvisorResult,
+} from './serverTelegramRecipesAdvisor.js';
+import {
+  analyzeIngredientQuery,
+  analyzeSupplierPriceComparison,
+  evaluateSupermarketOffer,
+  IngredientQueryResult,
+  PriceComparisonAdvisorResult,
+  SupermarketOfferEvaluation,
+} from './serverTelegramPurchasesAdvisor.js';
+import {
+  BusinessAnalysisResult,
+  BusinessDataQueryResult,
+  computeBusinessAnalysis,
+  computeBusinessDataQuery,
+} from './serverTelegramInsightsAdvisor.js';
+import type { PendingClarificationOption } from './serverTelegramAdvisor.js';
 
 export type AdvisorIntentType =
   | 'presupuesto_pedido'
@@ -23,6 +70,28 @@ export interface ParsedIntentIngredient {
   unidad?: string;
 }
 
+export type AdvisorToolName =
+  | 'get_recipe_cost'
+  | 'compare_prices'
+  | 'check_purchase'
+  | 'get_business_stats'
+  | 'business_analysis'
+  | 'save_quote';
+
+export interface AdvisorPrecomputedResult {
+  toolName: AdvisorToolName;
+  toolStatus: 'ok' | 'ambiguo' | 'sin_registro';
+  recipeCost?: RecipeCostAdvisorResult;
+  ingredientQuery?: IngredientQueryResult;
+  supplierComparison?: PriceComparisonAdvisorResult;
+  purchaseEval?: SupermarketOfferEvaluation;
+  businessStats?: BusinessDataQueryResult;
+  businessAnalysis?: BusinessAnalysisResult;
+  orderBudget?: CustomOrderBudgetCalculation;
+  autoSaveQuote?: boolean;
+  clarificationOptions?: PendingClarificationOption[];
+}
+
 export interface AdvisorIntentResult {
   intencion: AdvisorIntentType;
   receta?: string;
@@ -37,23 +106,208 @@ export interface AdvisorIntentResult {
   notas?: string;
   confianza: IntentConfidence;
   preguntaAclaracion?: string;
+  resolutionSource?: 'deterministic' | 'function_calling' | 'fallback';
+  toolCallName?: AdvisorToolName;
+  precomputed?: AdvisorPrecomputedResult;
 }
 
-const VALID_INTENTS: AdvisorIntentType[] = [
-  'presupuesto_pedido',
-  'costo_receta',
-  'nueva_receta',
-  'consulta_insumo',
-  'comparar_precios',
-  'conviene_esta_compra',
-  'anotar_precio_proveedor',
-  'consultar_dato',
-  'analisis_negocio',
-  'ayuda',
-  'otro',
-];
+export interface AdvisorToolExecutionContext {
+  message: string;
+  recipes: Recipe[];
+  addOns: AddOn[];
+  catalog: ProductCatalogItem[];
+  expenses?: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
+  sales?: Sale[];
+  debts?: CustomerDebt[];
+  debtsSynced?: boolean;
+  usdRate?: number;
+  eurRate?: number;
+  todayDate?: string;
+  followUpState?: {
+    lastIntent?: string;
+    lastReceta?: string;
+    lastProducto?: string;
+    lastAdicionales?: string[];
+  };
+  loadDebts?: () => Promise<{ debts: CustomerDebt[]; synced: boolean }>;
+}
 
-const VALID_CONFIDENCE: IntentConfidence[] = ['alta', 'media', 'baja'];
+export interface AdvisorToolExecutionOutcome {
+  status: 'ok' | 'ambiguo' | 'sin_registro';
+  intent: AdvisorIntentResult;
+  modelPayload: Record<string, unknown>;
+  clarificationOptions?: PendingClarificationOption[];
+  fallbackClarificationText?: string;
+}
+
+export type GenerateContentFn = (
+  params: GenerateContentParameters
+) => Promise<GenerateContentResponse>;
+
+/**
+ * TAREA B9 — Máximo 6 tools tipadas declaradas para Function Calling nativo (@google/genai).
+ * Ningún número sale del modelo: las funciones se ejecutan en TypeScript contra Firebase.
+ */
+export const ADVISOR_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'get_recipe_cost',
+    description:
+      'Calcula el costo real de producción, margen y proyección por pedazos/tamaño o adicionales de una receta o torta existente.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        receta: {
+          type: Type.STRING,
+          description: 'Nombre de la receta o torta (ej: torta de vainilla, torta de piña, tres leches).',
+        },
+        tamano: {
+          type: Type.STRING,
+          description: 'Tamaño o peso solicitado si aplica (ej: 1kg, grande, mediana, pequena, 1/2 kg).',
+        },
+        pedazos: {
+          type: Type.NUMBER,
+          description: 'Cantidad de pedazos o porciones en que se divide (ej: 12).',
+        },
+        adicionales: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Nombres de adicionales activos solicitados (ej: nevado, crema pastelera).',
+        },
+      },
+      required: ['receta'],
+    },
+  },
+  {
+    name: 'compare_prices',
+    description:
+      'Consulta en el historial real de compras y precios anotados el costo de un insumo, último precio, mejor precio histórico, ranking de proveedores o lista de precios en un comercio.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        insumo: {
+          type: Type.STRING,
+          description:
+            'Nombre del insumo, ingrediente, marca o proveedor a consultar (ej: leche, azúcar, huevos, margarina mavesa, Saturno).',
+        },
+      },
+      required: ['insumo'],
+    },
+  },
+  {
+    name: 'check_purchase',
+    description:
+      'Evalúa si conviene comprar un producto en el supermercado o tienda al precio visto comparándolo contra el historial real.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        producto: {
+          type: Type.STRING,
+          description: 'Nombre del insumo o producto en oferta.',
+        },
+        precio: {
+          type: Type.NUMBER,
+          description: 'Precio numérico ofertado en la tienda.',
+        },
+        cantidad: {
+          type: Type.NUMBER,
+          description: 'Cantidad o peso numérico del empaque (ej: 1, 500, 900).',
+        },
+        unidad: {
+          type: Type.STRING,
+          description: 'Unidad del empaque (ej: kg, g, L, ml, unidad).',
+        },
+      },
+      required: ['producto', 'precio'],
+    },
+  },
+  {
+    name: 'get_business_stats',
+    description:
+      'Obtiene estadísticas y cifras reales de administración: ventas de hoy, ventas de la semana, deudores por cobrar o gastos del mes.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        metrica: {
+          type: Type.STRING,
+          enum: ['ventas_hoy', 'ventas_semana', 'deudores', 'gasto_mes'],
+          description: 'Métrica administrativa solicitada.',
+        },
+        categoria: {
+          type: Type.STRING,
+          description:
+            'Categoría opcional cuando se consulta gasto específico (ej: ingredientes, empaques, servicios, equipamiento).',
+        },
+      },
+      required: ['metrica'],
+    },
+  },
+  {
+    name: 'business_analysis',
+    description:
+      'Genera análisis financiero profundo del negocio: qué productos dejan más ganancia, tendencias de precios de insumos o distribución de gastos.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        tipo: {
+          type: Type.STRING,
+          enum: ['rentabilidad_productos', 'tendencias_precios', 'distribucion_gastos'],
+          description: 'Tipo de análisis estratégico requerido.',
+        },
+      },
+      required: ['tipo'],
+    },
+  },
+  {
+    name: 'save_quote',
+    description:
+      'Calcula un presupuesto/cotización con precios reales de Firebase (por receta o ítems/ingredientes) y lo prepara o guarda como cotización.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        receta: {
+          type: Type.STRING,
+          description: 'Nombre de la receta base si aplica.',
+        },
+        titulo: {
+          type: Type.STRING,
+          description: 'Título o descripción del pedido a cotizar.',
+        },
+        tamano: {
+          type: Type.STRING,
+          description: 'Tamaño o peso del pedido (ej: 1kg, grande, mediana, pequena).',
+        },
+        pedazos: {
+          type: Type.NUMBER,
+          description: 'Cantidad de pedazos o porciones si aplica.',
+        },
+        adicionales: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Adicionales activos incluidos (ej: nevado, crema pastelera).',
+        },
+        cliente: {
+          type: Type.STRING,
+          description: 'Nombre del cliente si se menciona.',
+        },
+        items: {
+          type: Type.ARRAY,
+          description: 'Ítems o ingredientes del presupuesto ya calculado o solicitado.',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              nombre: { type: Type.STRING, description: 'Nombre del ingrediente o producto.' },
+              cantidad: { type: Type.NUMBER, description: 'Cantidad numérica si aplica.' },
+              unidad: { type: Type.STRING, description: 'Unidad (g, kg, ml, L, unidad).' },
+            },
+            required: ['nombre'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+  },
+];
 
 function getAI(): GoogleGenAI {
   return new GoogleGenAI({
@@ -82,158 +336,1103 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-function cleanJsonText(rawText: string): string {
-  const trimmed = (rawText || '').trim();
-  if (trimmed.startsWith('```')) {
-    return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  }
-  return trimmed;
+function asTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function normalizeIntentPayload(raw: any): AdvisorIntentResult | null {
-  if (!raw || typeof raw !== 'object') return null;
+function asPositiveNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string') {
+    const parsed = Number(value.replace(',', '.').trim());
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
 
-  const rawIntent = String(raw.intencion || '').trim() as AdvisorIntentType;
-  const intencion: AdvisorIntentType = VALID_INTENTS.includes(rawIntent) ? rawIntent : 'otro';
+function asStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned = value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
 
-  const rawConf = String(raw.confianza || '').trim().toLowerCase() as IntentConfidence;
-  const confianza: IntentConfidence = VALID_CONFIDENCE.includes(rawConf)
-    ? rawConf
-    : intencion === 'otro'
-    ? 'media'
-    : 'alta';
-
-  const normalizeIngredients = (list: any): ParsedIntentIngredient[] | undefined => {
-    if (!Array.isArray(list) || list.length === 0) return undefined;
-    const cleaned: ParsedIntentIngredient[] = [];
-    for (const item of list) {
-      if (typeof item === 'string' && item.trim()) {
-        cleaned.push({ nombre: item.trim() });
-      } else if (item && typeof item === 'object' && typeof item.nombre === 'string' && item.nombre.trim()) {
-        cleaned.push({
-          nombre: item.nombre.trim(),
-          cantidad: typeof item.cantidad === 'number' && item.cantidad > 0 ? item.cantidad : undefined,
-          unidad: typeof item.unidad === 'string' && item.unidad.trim() ? item.unidad.trim() : undefined,
+function asQuoteItems(value: unknown): ParsedIntentIngredient[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: ParsedIntentIngredient[] = [];
+  for (const row of value) {
+    if (typeof row === 'string' && row.trim()) {
+      items.push({ nombre: row.trim() });
+    } else if (row && typeof row === 'object') {
+      const obj = row as Record<string, unknown>;
+      const nombre = asTrimmedString(obj.nombre);
+      if (nombre) {
+        items.push({
+          nombre,
+          cantidad: asPositiveNumber(obj.cantidad),
+          unidad: asTrimmedString(obj.unidad),
         });
       }
     }
-    return cleaned.length > 0 ? cleaned : undefined;
-  };
+  }
+  return items.length > 0 ? items : undefined;
+}
 
-  const adicionales = Array.isArray(raw.adicionales)
-    ? raw.adicionales
-        .filter((a: any) => typeof a === 'string' && a.trim().length > 0)
-        .map((a: string) => a.trim())
-    : undefined;
+function extractPedazosFromText(text: string): number | undefined {
+  const norm = normalizeText(text);
+  const m =
+    norm.match(/\b(?:con|en|de|a)\s+(\d{1,3})\s*(?:pedazos?|porciones?|rebanadas?|trozos?)\b/) ||
+    norm.match(/\b(\d{1,3})\s*(?:pedazos?|porciones?|rebanadas?|trozos?)\b/);
+  if (!m?.[1]) return undefined;
+  const n = parseInt(m[1], 10);
+  return n >= 2 && n <= 200 ? n : undefined;
+}
 
-  const monedaRaw = String(raw.monedaOferta || '').toUpperCase();
-  const monedaOferta: 'USD' | 'Bs' | undefined =
-    monedaRaw === 'USD' || monedaRaw === 'BS' ? (monedaRaw === 'USD' ? 'USD' : 'Bs') : undefined;
+function extractSizeHintFromText(text: string): string | undefined {
+  const norm = normalizeText(text);
+  const m = norm.match(/\b(1\s*kg|1\s*kilo|medio\s+kilo|1\/2\s*kg|cuarto\s+de\s+kilo|grande|mediana|pequena)\b/);
+  return m?.[1];
+}
 
-  return {
-    intencion,
-    receta: typeof raw.receta === 'string' && raw.receta.trim() ? raw.receta.trim() : undefined,
-    ingredientes: normalizeIngredients(raw.ingredientes),
-    producto: typeof raw.producto === 'string' && raw.producto.trim() ? raw.producto.trim() : undefined,
-    adicionales: adicionales && adicionales.length > 0 ? adicionales : undefined,
-    cantidad: typeof raw.cantidad === 'number' && raw.cantidad > 0 ? raw.cantidad : undefined,
-    unidad: typeof raw.unidad === 'string' && raw.unidad.trim() ? raw.unidad.trim() : undefined,
-    precioOferta:
-      typeof raw.precioOferta === 'number' && raw.precioOferta > 0 ? raw.precioOferta : undefined,
-    monedaOferta,
-    proveedorOferta:
-      typeof raw.proveedorOferta === 'string' && raw.proveedorOferta.trim()
-        ? raw.proveedorOferta.trim()
-        : undefined,
-    notas: typeof raw.notas === 'string' && raw.notas.trim() ? raw.notas.trim() : undefined,
-    confianza,
-    preguntaAclaracion:
-      typeof raw.preguntaAclaracion === 'string' && raw.preguntaAclaracion.trim()
-        ? raw.preguntaAclaracion.trim()
-        : undefined,
-  };
+function extractActiveAddOnsMentioned(text: string, addOns: AddOn[]): string[] | undefined {
+  const norm = normalizeText(text);
+  if (!norm) return undefined;
+  const found: string[] = [];
+  for (const a of addOns || []) {
+    if (!a.activo || !a.nombre?.trim()) continue;
+    const normName = normalizeText(a.nombre);
+    if (normName && norm.includes(normName)) {
+      found.push(a.nombre.trim());
+    }
+  }
+  return found.length > 0 ? found : undefined;
+}
+
+function extractOfferPriceFromText(
+  text: string
+): { precioOferta?: number; monedaOferta?: 'USD' | 'Bs'; cantidad?: number; unidad?: string } {
+  const clean = text.replace(/(\d),(\d)/g, '$1.$2');
+  let precioOferta: number | undefined;
+  let monedaOferta: 'USD' | 'Bs' | undefined;
+
+  const usdMatch =
+    clean.match(/\$\s*(\d+(?:\.\d+)?)/) ||
+    clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|usd|dolares?|dolar|ref)\b/i);
+  if (usdMatch?.[1]) {
+    const val = parseFloat(usdMatch[1]);
+    if (val > 0) {
+      precioOferta = val;
+      monedaOferta = 'USD';
+    }
+  }
+
+  if (!precioOferta) {
+    const bsMatch = clean.match(/(\d+(?:\.\d+)?)\s*(?:bs|bolivares)\b/i);
+    if (bsMatch?.[1]) {
+      const val = parseFloat(bsMatch[1]);
+      if (val > 0) {
+        precioOferta = val;
+        monedaOferta = 'Bs';
+      }
+    }
+  }
+
+  if (!precioOferta) {
+    const plainPriceMatch = clean.match(/\b(?:a|en)\s+(\d+(?:\.\d+)?)\b/i);
+    if (plainPriceMatch?.[1]) {
+      const val = parseFloat(plainPriceMatch[1]);
+      if (val > 0) {
+        precioOferta = val;
+        monedaOferta = val >= 100 ? 'Bs' : 'USD';
+      }
+    }
+  }
+
+  let cantidad: number | undefined;
+  let unidad: string | undefined;
+  const qtyMatch = clean.match(/(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|unidades?|u|cartones?|carton|latas?|paquetes?)\b/i);
+  if (qtyMatch?.[1] && qtyMatch?.[2]) {
+    const val = parseFloat(qtyMatch[1]);
+    if (val > 0) {
+      cantidad = val;
+      unidad = qtyMatch[2].toLowerCase();
+    }
+  }
+
+  return { precioOferta, monedaOferta, cantidad, unidad };
+}
+
+function extractDeterministicIngredientHint(message: string): string | undefined {
+  const norm = normalizeText(message)
+    .replace(/[¿?¡!.,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return undefined;
+
+  // Strip common leading question phrases
+  const stripped = norm
+    .replace(
+      /^(?:oye|dime|por favor|hola|sabes|quiero saber|indicame|muestrame|pasame|calcula|calculame|revisa)(?:\s+|$)/g,
+      ''
+    )
+    .replace(
+      /^(?:cual\s+(?:es|fue|era|sera)|como\s+(?:estuvo|esta|salio|anda)|donde\s+(?:compro|compre|comprar|conviene|consigo|es|esta|sale)|que\s+precio\s+tiene|cuanto\s+(?:me\s+|nos\s+)?(?:salio|costo|cuesta|sale|vale))(?:\s+|$)/g,
+      ''
+    )
+    .replace(/^(?:el\s+precio\s+de(?:l|los|las)?|el\s+costo\s+de(?:l|los|las)?|precio\s+de(?:l|los|las)?|costo\s+de(?:l|los|las)?)(?:\s+|$)/g, '')
+    .replace(/^(?:el|la|los|las|un|una|unos|unas|de|del)(?:\s+|$)/g, '')
+    .replace(/\b(?:mas\s+barat[oa]|mas\s+car[oa]|mejor\s+precio|por\s+favor|ultimamente|este\s+mes|hoy|ayer|ultimos\s+dias)\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!stripped || stripped.length < 2) return undefined;
+
+  const genericWords = new Set([
+    'eso', 'esto', 'algo', 'todo', 'nada', 'cosa', 'producto', 'insumo', 'precio', 'costo',
+    'salio', 'cuesta', 'vale', 'compro', 'compre', 'comprar', 'barato', 'barata', 'caro', 'cara',
+  ]);
+  const tokens = stripped.split(' ').filter((t) => t.length >= 2 && !genericWords.has(t));
+  if (tokens.length === 0) return undefined;
+  return tokens.join(' ').trim();
+}
+
+function extractSupplierQueryHint(message: string): string | undefined {
+  const m = message.match(
+    /(?:precios?|anotad[oa]s?|guardad[oa]s?|tengo)\s+(?:tengo\s+)?(?:anotad[oa]s?|guardad[oa]s?)?\s*\ben\s+(?:el\s+|la\s+)?([a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s]{2,35})/i
+  );
+  if (!m?.[1]) return undefined;
+  const cleaned = m[1].replace(/[¿?¡!.,;:]+.*$/, '').trim();
+  if (!cleaned || /^(?:el\s+super|super|supermercado|tienda)$/i.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function extractInlineIngredientsSimple(rawText: string): ParsedIntentIngredient[] | undefined {
+  const llevaMatch = rawText.match(/\blleva\s+(.+)$/i) || rawText.match(/:\s*(.+)$/);
+  const body = (llevaMatch?.[1] || '').trim();
+  if (!body) return undefined;
+
+  const parts = body
+    .split(/,|\sy\s|\scon\s/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+  if (parts.length === 0) return undefined;
+
+  const parsed: ParsedIntentIngredient[] = [];
+  for (const part of parts) {
+    const qtyFirst = part.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|gramos?|ml|l|litros?|unidades?|u|huevos?)?\s*(?:de\s+)?(.+)$/i);
+    if (qtyFirst?.[1] && qtyFirst?.[3]) {
+      const cantidad = parseFloat(qtyFirst[1].replace(',', '.'));
+      const rawUnit = qtyFirst[2]?.toLowerCase();
+      const nombre = qtyFirst[3].trim();
+      if (rawUnit && /^huevos?$/i.test(rawUnit)) {
+        parsed.push({ nombre: `${rawUnit} ${nombre}`.trim(), cantidad, unidad: 'unidad' });
+      } else {
+        parsed.push({
+          nombre,
+          cantidad: Number.isFinite(cantidad) && cantidad > 0 ? cantidad : undefined,
+          unidad: rawUnit,
+        });
+      }
+      continue;
+    }
+    parsed.push({ nombre: part });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function findBestRecipeMatchDeterministic(
+  message: string,
+  recipes: Recipe[]
+): Recipe | null {
+  return matchExistingRecipeForBudget(undefined, message, recipes);
 }
 
 /**
- * Fallback heurístico mínimo para cuando no hay API key o falla la red de Gemini.
+ * TAREA B1.3 — Clasificador determinista de primera línea.
+ * Resuelve en código los casos inequívocos (ahorrando llamada a Gemini).
+ * Devuelve `null` cuando la consulta es natural, ambigua o requiere razonamiento de Function Calling.
  */
-function deterministicFallbackIntent(message: string): AdvisorIntentResult {
-  const norm = normalizeText(message);
-  if (!norm) return { intencion: 'otro', confianza: 'baja' };
+export function detectAdvisorIntentDeterministic(params: {
+  message: string;
+  hasPhoto?: boolean;
+  recipes: Recipe[];
+  addOns: AddOn[];
+  catalog: ProductCatalogItem[];
+  followUpState?: {
+    lastIntent?: string;
+    lastReceta?: string;
+    lastProducto?: string;
+    lastAdicionales?: string[];
+  };
+}): AdvisorIntentResult | null {
+  const { message, hasPhoto = false, recipes, addOns, followUpState } = params;
+  const cleanMsg = (message || '').trim();
+  if (!cleanMsg && !hasPhoto) {
+    return { intencion: 'otro', confianza: 'alta', resolutionSource: 'deterministic' };
+  }
 
-  if (/^(?:hola|buenos dias|buenas tardes|buenas noches|ayuda|que puedes hacer|menu|comandos)\b/.test(norm)) {
+  const norm = normalizeText(cleanMsg);
+  if (!norm) {
+    return hasPhoto ? null : { intencion: 'otro', confianza: 'alta', resolutionSource: 'deterministic' };
+  }
+
+  // 1. Saludos simples y comandos de ayuda
+  if (/^(?:hola|buenos dias|buenas tardes|buenas noches|saludos|gracias|muchas gracias|ok|listo|perfecto)$/.test(norm)) {
+    return { intencion: 'otro', confianza: 'alta', resolutionSource: 'deterministic' };
+  }
+  if (/^(?:\/ayuda|\/start|ayuda|que puedes hacer|menu|comandos)\b/.test(norm)) {
+    return { intencion: 'ayuda', confianza: 'alta', resolutionSource: 'deterministic' };
+  }
+
+  // 2. Anotar precio observado en proveedor (NO es compra real)
+  if (isPriceWatchTelegramMessage(cleanMsg, { isPhotoCaption: hasPhoto })) {
+    const offer = extractOfferPriceFromText(cleanMsg);
+    const provMatch = cleanMsg.match(/\ben\s+(?:el\s+|la\s+)?([A-Za-z0-9áéíóúñÁÉÍÓÚÑ\s]{2,30})(?:\s+a\s+|\s+en\s+|$)/i);
     return {
-      intencion: /\b(ayuda|que puedes hacer|menu|comandos)\b/.test(norm) ? 'ayuda' : 'otro',
+      intencion: 'anotar_precio_proveedor',
+      producto: extractDeterministicIngredientHint(cleanMsg),
+      cantidad: offer.cantidad,
+      unidad: offer.unidad,
+      precioOferta: offer.precioOferta,
+      monedaOferta: offer.monedaOferta,
+      proveedorOferta: provMatch?.[1]?.trim(),
       confianza: 'alta',
+      resolutionSource: 'deterministic',
     };
   }
 
-  if (/\b(presupuesto|cotizacion|cotizar|cotizame|presupuestar|presupuestame)\b/.test(norm)) {
-    return { intencion: 'presupuesto_pedido', confianza: 'media' };
+  // 3. Nueva receta explícita
+  if (/\b(nueva\s+receta|crear\s+receta|agregar\s+receta|guardar\s+receta|armar\s+receta)\b/.test(norm)) {
+    const nameMatch = cleanMsg.match(/(?:receta(?:\s+de)?|crear|agregar|guardar|armar)\s*:?\s*([^:\n,]+?)(?::|\blleva\b|\bcon\b|$)/i);
+    const receta = nameMatch?.[1]?.trim();
+    const ingredientes = extractInlineIngredientsSimple(cleanMsg);
+    if (receta || ingredientes) {
+      return {
+        intencion: 'nueva_receta',
+        receta,
+        ingredientes,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    return null;
   }
 
-  if (/\b(nueva receta|crear receta|agregar receta|guardar receta)\b/.test(norm)) {
-    return { intencion: 'nueva_receta', confianza: 'media' };
+  // 4. Follow-ups cortos inequívocos cuando existe estado previo reciente
+  const wordCount = norm.split(/\s+/).filter(Boolean).length;
+  if (followUpState && wordCount <= 5) {
+    const matchedAddOns = extractActiveAddOnsMentioned(cleanMsg, addOns);
+    if (matchedAddOns?.length && followUpState.lastReceta) {
+      return {
+        intencion: 'presupuesto_pedido',
+        receta: followUpState.lastReceta,
+        adicionales: matchedAddOns,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    if (
+      followUpState.lastIntent === 'consulta_insumo' &&
+      followUpState.lastProducto &&
+      !/\b(receta|torta|tartas?|quesillo|vendi|ventas?|gaste|gastos?|presupuesto|cotiz|deben|deudor|tasa|bcv|euro|dolar|rentab|compar|anota|guarda|hola|ayuda|precio|costo|donde)\b/.test(
+        norm
+      )
+    ) {
+      const cleanedChoice = cleanMsg.replace(/^(?:la|el|los|las|de)\s+/i, '').trim();
+      const baseProd = followUpState.lastProducto.trim();
+      const combined = normalizeText(cleanedChoice).includes(normalizeText(baseProd))
+        ? cleanedChoice
+        : `${baseProd} ${cleanedChoice}`.trim();
+      return {
+        intencion: 'consulta_insumo',
+        producto: combined,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
   }
 
-  if (
-    /^\/(?:anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)\b/.test(norm) ||
-    /\b(sin comprar|no l[oa] compre|no estoy comprando|no es compra|no es gasto|solo precio|solo referencia)\b/.test(norm) ||
-    (/\b(anota|anotar|anotame|apunta|apuntame|guarda|guardar|guardame|sube|subir|subeme)\b/.test(norm) &&
-      (/\bprecio\b/.test(norm) || /\ben\s+[a-z0-9]{2,}/.test(norm)) &&
-      !/\b(gasto|compra|factura|venta|pedido|receta)\b/.test(
-        norm.replace(/\b(?:sin comprar|no l[oa] compre|no es compra|no es gasto)\b/g, ' ')
-      ))
-  ) {
-    return { intencion: 'anotar_precio_proveedor', confianza: 'media' };
+  // 5. Presupuesto / cotización explícita con receta o ingredientes claros
+  if (/\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/.test(norm)) {
+    // Si pide explícitamente guardar una cotización ("guarda esa cotización"), delegar a Function Calling (save_quote)
+    if (/\b(guarda|guardar|guardame|salva|confirma)\b/.test(norm)) {
+      return null;
+    }
+    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes);
+    const ingredientes = extractInlineIngredientsSimple(cleanMsg);
+    const adicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
+    const pedazos = extractPedazosFromText(cleanMsg);
+    const tamano = extractSizeHintFromText(cleanMsg);
+    if (matchedRecipe || (ingredientes && ingredientes.length > 0)) {
+      return {
+        intencion: 'presupuesto_pedido',
+        receta: matchedRecipe?.nombre,
+        ingredientes,
+        adicionales,
+        cantidad: pedazos,
+        unidad: pedazos ? 'porciones' : tamano,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    return null;
   }
 
-  if (/\b(estoy en el super|la compro|lo compro|conviene comprar|esta caro|esta barato|vale la pena comprar)\b/.test(norm)) {
-    return { intencion: 'conviene_esta_compra', confianza: 'media' };
+  // 6. Evaluación rápida en supermercado ("Estoy en el super, el azúcar está a $3.50, ¿la compro?")
+  if (/\b(estoy en el super|la compro|lo compro|conviene comprar|vale la pena comprar)\b/.test(norm)) {
+    const offer = extractOfferPriceFromText(cleanMsg);
+    const prodHint = extractDeterministicIngredientHint(
+      cleanMsg.replace(/\b(estoy en el super|la compro|lo compro|vale la pena comprar)\b/gi, '')
+    );
+    if (offer.precioOferta && prodHint && !hasPhoto) {
+      return {
+        intencion: 'conviene_esta_compra',
+        producto: prodHint,
+        precioOferta: offer.precioOferta,
+        monedaOferta: offer.monedaOferta,
+        cantidad: offer.cantidad,
+        unidad: offer.unidad,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    return null;
+  }
+
+  // 7. Comparación explícita inline o por proveedor ("¿Qué precios tengo anotados en Saturno?")
+  const supplierHint = extractSupplierQueryHint(cleanMsg);
+  if (supplierHint && /\bprecios?\s+(?:tengo|anotados?|guardados?|en)\b/.test(norm)) {
+    return {
+      intencion: 'comparar_precios',
+      proveedorOferta: supplierHint,
+      confianza: 'alta',
+      resolutionSource: 'deterministic',
+    };
+  }
+  const hasExplicitInlineVsOrPrices =
+    /\b(vs|versus|contra)\b/.test(norm) &&
+    (/\$\s*\d+|\d+(?:[.,]\d+)?\s*(?:\$|usd|dolares?|dolar|bs|bolivares)\b/.test(norm));
+  if (hasExplicitInlineVsOrPrices) {
+    return {
+      intencion: 'comparar_precios',
+      producto: extractDeterministicIngredientHint(cleanMsg),
+      confianza: 'alta',
+      resolutionSource: 'deterministic',
+    };
   }
 
   const hasRecipeWord = /\b(receta|torta|tartas?|quesillo|ponque|marquesa|brownie|galleta|cupcake|pay|pie|cheesecake|alfajor|bizcocho)\b/.test(
     norm
   );
-  const hasExplicitInlineVsOrPrices =
-    /\b(vs|versus|contra)\b/.test(norm) ||
-    /\$\s*\d+|\d+(?:[.,]\d+)?\s*(?:\$|usd|dolares?|dolar|bs|bolivares)\b/.test(norm) ||
-    /\bprecios?\s+(?:tengo|anotados?|guardados?|en)\b/.test(norm);
 
-  if (hasExplicitInlineVsOrPrices || /\b(compara|comparar|comparame|comparacion|comparativa)\b/.test(norm)) {
-    return { intencion: 'comparar_precios', confianza: 'media' };
-  }
-
-  if (
+  // 8. Consulta de insumo clara (donde compro / cuál fue el costo / precio de <insumo>)
+  const isClearIngredientQuery =
     /\b(donde\s+(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat)|quien.*barato|mejor precio)\b/.test(
       norm
     ) ||
     (!hasRecipeWord &&
-      /\b(?:cual\s+(?:es|fue)\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l|los|las)?|como\s+(?:estuvo|esta|salio)\s+(?:el\s+)?precio|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale)|a\s+(?:cuanto|como)\s+esta)\b/.test(
+      /\b(?:cual\s+(?:es|fue)\s+el\s+(?:precio|costo)|que\s+precio\s+tiene|(?:el\s+)?(?:precio|costo)\s+de(?:l|los|las)?|como\s+(?:estuvo|esta|salio)\s+(?:el\s+)?precio|cuanto\s+(?:me\s+)?(?:salio|costo|cuesta|sale|vale))\b/.test(
         norm
-      ))
+      ));
+
+  if (isClearIngredientQuery && !hasRecipeWord) {
+    const prodHint = extractDeterministicIngredientHint(cleanMsg);
+    if (prodHint) {
+      return {
+        intencion: 'consulta_insumo',
+        producto: prodHint,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    return null;
+  }
+
+  // 9. Costo de receta cuando coincide inequívocamente con una receta de Firebase
+  if (/\b(cuanto\s+(?:me\s+)?cuesta(?:\s+hacer)?|costo\s+de|cuanto\s+sale\s+hacer|margen\s+de)\b/.test(norm) || hasRecipeWord) {
+    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes);
+    if (matchedRecipe) {
+      const pedazos = extractPedazosFromText(cleanMsg);
+      const tamano = extractSizeHintFromText(cleanMsg);
+      const adicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
+      if (adicionales?.length) {
+        return {
+          intencion: 'presupuesto_pedido',
+          receta: matchedRecipe.nombre,
+          adicionales,
+          cantidad: pedazos,
+          unidad: pedazos ? 'porciones' : tamano,
+          confianza: 'alta',
+          resolutionSource: 'deterministic',
+        };
+      }
+      return {
+        intencion: 'costo_receta',
+        receta: matchedRecipe.nombre,
+        cantidad: pedazos,
+        unidad: pedazos ? 'porciones' : tamano,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+    // Si mencionó una torta/receta que no coincide en Firebase -> delegar a Function Calling para flujo "sin_registro" + aclaración B8
+    return null;
+  }
+
+  // 10. Análisis de negocio explícito
+  if (
+    /\b(deja\s+mas\s+ganancia|dejan\s+mas\s+ganancia|mas\s+rentable|menos\s+rentable|tendencia|(?:a?\s*donde|adonde)\s+se\s+va\s+(?:la\s+plata|el\s+dinero)|analisis\s+del?\s+negocio|margenes.*mes)\b/.test(
+      norm
+    )
   ) {
-    return { intencion: 'consulta_insumo', confianza: 'media' };
+    return { intencion: 'analisis_negocio', confianza: 'alta', resolutionSource: 'deterministic' };
   }
 
-  if (/\b(deja mas ganancia|dejan mas ganancia|mas rentable|menos rentable|tendencia|(?:a?\s*donde|adonde) se va (?:la plata|el dinero)|analisis|margenes.*mes|mas dinero)\b/.test(norm)) {
-    return { intencion: 'analisis_negocio', confianza: 'media' };
+  // 11. Estadísticas / datos administrativos puntuales explícitos
+  if (
+    /\b(cuanto\s+vendi|ventas?\s+de\s+hoy|ventas?\s+de\s+la\s+semana|quienes\s+me\s+deben|me\s+deben|deudores?|fiados?|gaste\s+este\s+mes|gastos?\s+del\s+mes|top\s+productos|mas\s+vendid[oa]s?|tasa\s+bcv|dolar\s+bcv|euro\s+bcv)\b/.test(
+      norm
+    )
+  ) {
+    return { intencion: 'consultar_dato', confianza: 'alta', resolutionSource: 'deterministic' };
   }
 
-  if (/\b(cuanto vendi|ventas de hoy|ventas de la semana|quienes me deben|me deben|deudores|fiado|gaste este mes|gastos del mes|top productos|mas vendido|tasa bcv|dolar bcv|euro bcv)\b/.test(norm)) {
-    return { intencion: 'consultar_dato', confianza: 'media' };
+  // Todo lo demás (frases naturales, ambiguas o complejas) pasa a Gemini Function Calling
+  return null;
+}
+
+function collectCloseIngredientCandidates(
+  searchText: string,
+  expenses: ExpenseItem[],
+  observedPrices: SupplierObservedPrice[]
+): PendingClarificationOption[] {
+  const seenFamilies = new Set<string>();
+  const candidates: Array<{ score: number; option: PendingClarificationOption }> = [];
+
+  for (const exp of expenses) {
+    if (!exp?.nombre) continue;
+    const fk = extractProductFamilyKey(exp.nombre) || normalizeText(exp.nombre);
+    if (!fk || seenFamilies.has(fk)) continue;
+    const sc = scoreFuzzyProductSimilarity(searchText, exp.nombre).score;
+    if (sc >= 0.35) {
+      seenFamilies.add(fk);
+      candidates.push({
+        score: sc,
+        option: {
+          id: exp.id,
+          nombre: extractProductFamilyDisplay(exp.nombre),
+          tipo: 'insumo',
+          key: fk,
+        },
+      });
+    }
   }
 
-  if (/\b(cuanto me cuesta hacer|costo de|cuanto cuesta hacer|cuanto sale hacer|margen de la torta)\b/.test(norm)) {
-    return { intencion: 'costo_receta', confianza: 'media' };
+  for (const obs of observedPrices) {
+    if (!obs?.nombre) continue;
+    const fk = extractProductFamilyKey(obs.nombre) || normalizeText(obs.nombre);
+    if (!fk || seenFamilies.has(fk)) continue;
+    const sc = scoreFuzzyProductSimilarity(searchText, obs.nombre).score;
+    if (sc >= 0.35) {
+      seenFamilies.add(fk);
+      candidates.push({
+        score: sc,
+        option: {
+          id: obs.id,
+          nombre: extractProductFamilyDisplay(obs.nombre),
+          tipo: 'insumo',
+          key: fk,
+        },
+      });
+    }
   }
 
-  return { intencion: 'otro', confianza: 'media' };
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map((c) => c.option);
+}
+
+function collectCloseRecipeCandidates(searchText: string, recipes: Recipe[]): PendingClarificationOption[] {
+  const scored = recipes
+    .filter((r) => Boolean(r?.nombre))
+    .map((r) => ({
+      recipe: r,
+      score: scoreFuzzyProductSimilarity(searchText || '', r.nombre).score,
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const matching = scored.filter((s) => s.score >= 0.35);
+  const pool = matching.length > 0 ? matching.slice(0, 5) : scored.slice(0, 5);
+  return pool.map((p) => ({
+    id: p.recipe.id,
+    nombre: p.recipe.nombre,
+    tipo: 'receta',
+  }));
 }
 
 /**
- * Clasifica la intención administrativa del dueño en Telegram usando Gemini con few-shot.
- * Reintenta 1 vez con prompt estricto si el JSON no parsea; si falla, devuelve 'otro'.
+ * Ejecuta EN CÓDIGO una de las 6 tools declaradas usando exclusivamente datos reales de Firebase.
+ * Si los argumentos son dudosos / no encontrados devuelve status: "sin_registro" o "ambiguo".
+ */
+export async function executeAdvisorToolCall(
+  toolName: string,
+  rawArgs: Record<string, unknown> | undefined,
+  ctx: AdvisorToolExecutionContext
+): Promise<AdvisorToolExecutionOutcome> {
+  const args = rawArgs || {};
+  const expenses = ctx.expenses || [];
+  const observedPrices = ctx.observedPrices || [];
+  const sales = ctx.sales || [];
+  const usdRate = ctx.usdRate && ctx.usdRate > 0 ? ctx.usdRate : 928.55;
+  const eurRate = ctx.eurRate && ctx.eurRate > 0 ? ctx.eurRate : 1016.3;
+  const todayDate = ctx.todayDate;
+
+  if (toolName === 'get_recipe_cost') {
+    const receta = asTrimmedString(args.receta) || '';
+    const tamano = asTrimmedString(args.tamano);
+    const pedazos = asPositiveNumber(args.pedazos);
+    const adicionales = asStringArray(args.adicionales);
+
+    const recalculated = recalculateAllRecipes(ctx.recipes, expenses, eurRate);
+    const matched = receta ? matchExistingRecipeForBudget(receta, ctx.message, recalculated) : null;
+
+    if (!matched) {
+      const options = collectCloseRecipeCandidates(receta || ctx.message, ctx.recipes);
+      const fallbackText =
+        options.length > 0
+          ? `No encontré la receta "${receta || ctx.message}". Elige una opción por número o nombre:`
+          : 'No tienes recetas registradas todavía para calcular ese costo.';
+      return {
+        status: 'sin_registro',
+        clarificationOptions: options,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          intencion: 'costo_receta',
+          receta: receta || undefined,
+          cantidad: pedazos,
+          unidad: pedazos ? 'porciones' : tamano,
+          adicionales,
+          confianza: 'baja',
+          preguntaAclaracion: fallbackText,
+          resolutionSource: 'function_calling',
+          toolCallName: 'get_recipe_cost',
+          precomputed: {
+            toolName: 'get_recipe_cost',
+            toolStatus: 'sin_registro',
+            clarificationOptions: options,
+          },
+        },
+        modelPayload: {
+          status: 'sin_registro',
+          entidad: 'receta',
+          buscado: receta || ctx.message,
+          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            'Indica brevemente al dueño que esa receta exacta no aparece y pídele elegir el número o nombre de la lista disponible.',
+        },
+      };
+    }
+
+    const useBudgetCalculator = Boolean((adicionales && adicionales.length > 0) || tamano);
+    const syntheticIntent: AdvisorIntentResult = {
+      intencion: useBudgetCalculator ? 'presupuesto_pedido' : 'costo_receta',
+      receta: matched.nombre,
+      adicionales,
+      cantidad: pedazos,
+      unidad: pedazos ? 'porciones' : tamano,
+      confianza: 'alta',
+      resolutionSource: 'function_calling',
+      toolCallName: 'get_recipe_cost',
+    };
+
+    if (useBudgetCalculator) {
+      const budget = computeOrderBudgetFromFirebase({
+        question: ctx.message,
+        intent: syntheticIntent,
+        recipes: ctx.recipes,
+        expenses,
+        observedPrices,
+        catalog: ctx.catalog,
+        addOns: ctx.addOns,
+        usdRate,
+        eurRate,
+      });
+      return {
+        status: 'ok',
+        intent: {
+          ...syntheticIntent,
+          precomputed: {
+            toolName: 'get_recipe_cost',
+            toolStatus: 'ok',
+            orderBudget: budget,
+          },
+        },
+        modelPayload: {
+          status: 'ok',
+          receta: matched.nombre,
+          costoTotalUSD: budget.resumenTotales.costoTotalCalculadoUSD,
+          costoTotalBs: budget.resumenTotales.costoTotalCalculadoBs,
+        },
+      };
+    }
+
+    const recipeCost = computeRecipeCostBreakdown({
+      question: ctx.message,
+      intent: syntheticIntent,
+      recipes: ctx.recipes,
+      expenses,
+      usdRate,
+      eurRate,
+    });
+
+    return {
+      status: 'ok',
+      intent: {
+        ...syntheticIntent,
+        precomputed: {
+          toolName: 'get_recipe_cost',
+          toolStatus: 'ok',
+          recipeCost,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        receta: recipeCost.recetaNombre,
+        costoTotalUSD: recipeCost.costos?.costoTotalUSD,
+        costoTotalBs: recipeCost.costos?.costoTotalBs,
+        rinde: recipeCost.rinde,
+      },
+    };
+  }
+
+  if (toolName === 'compare_prices') {
+    const insumo = asTrimmedString(args.insumo) || '';
+    const ingIntent: AdvisorIntentResult = {
+      intencion: 'consulta_insumo',
+      producto: insumo || undefined,
+      confianza: 'alta',
+      resolutionSource: 'function_calling',
+      toolCallName: 'compare_prices',
+    };
+
+    const ingRes = analyzeIngredientQuery({
+      question: ctx.message || insumo,
+      intent: ingIntent,
+      expenses,
+      observedPrices,
+      usdRate,
+      todayDate,
+    });
+
+    if (ingRes.necesitaAclaracion && ingRes.opcionesAclaracionDetalle?.length) {
+      const options = ingRes.opcionesAclaracionDetalle;
+      const fallbackText = ingRes.preguntaAclaracion || 'Elige cuál insumo quieres revisar por número o nombre:';
+      return {
+        status: 'ambiguo',
+        clarificationOptions: options,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          ...ingIntent,
+          confianza: 'baja',
+          preguntaAclaracion: fallbackText,
+          precomputed: {
+            toolName: 'compare_prices',
+            toolStatus: 'ambiguo',
+            ingredientQuery: ingRes,
+            clarificationOptions: options,
+          },
+        },
+        modelPayload: {
+          status: 'ambiguo',
+          entidad: 'insumo',
+          buscado: insumo,
+          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            'Pregunta al dueño cuál de las opciones numeradas quiere consultar exactamente.',
+        },
+      };
+    }
+
+    if (!ingRes.encontrado) {
+      // Check if it was actually a supplier name query ("¿Qué precios tengo en Saturno?")
+      const supplierComp = analyzeSupplierPriceComparison({
+        question: ctx.message,
+        intent: { ...ingIntent, proveedorOferta: insumo || undefined, producto: undefined },
+        expenses,
+        observedPrices,
+        usdRate,
+      });
+      if (supplierComp.encontrado && supplierComp.porProveedor) {
+        return {
+          status: 'ok',
+          intent: {
+            intencion: 'comparar_precios',
+            proveedorOferta: supplierComp.porProveedor.proveedor,
+            confianza: 'alta',
+            resolutionSource: 'function_calling',
+            toolCallName: 'compare_prices',
+            precomputed: {
+              toolName: 'compare_prices',
+              toolStatus: 'ok',
+              supplierComparison: supplierComp,
+            },
+          },
+          modelPayload: {
+            status: 'ok',
+            proveedor: supplierComp.porProveedor.proveedor,
+            totalEntradas: supplierComp.porProveedor.entradas.length,
+          },
+        };
+      }
+
+      const closeOptions = collectCloseIngredientCandidates(insumo || ctx.message, expenses, observedPrices);
+      const fallbackText =
+        closeOptions.length > 0
+          ? `No encontré "${insumo || ctx.message}" exacto. ¿Te refieres a alguno de estos insumos?`
+          : `No tengo compras registradas de ${insumo || ctx.message}. Regístralo (foto de factura o mensaje de gasto) y te lo comparo desde la primera compra.`;
+
+      return {
+        status: 'sin_registro',
+        clarificationOptions: closeOptions,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          ...ingIntent,
+          confianza: closeOptions.length > 0 ? 'baja' : 'alta',
+          preguntaAclaracion: closeOptions.length > 0 ? fallbackText : undefined,
+          precomputed: {
+            toolName: 'compare_prices',
+            toolStatus: 'sin_registro',
+            ingredientQuery: ingRes,
+            clarificationOptions: closeOptions,
+          },
+        },
+        modelPayload: {
+          status: 'sin_registro',
+          entidad: 'insumo',
+          buscado: insumo || ctx.message,
+          opcionesDisponibles: closeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            closeOptions.length > 0
+              ? 'Pregunta al dueño cuál de los insumos numerados quiere consultar.'
+              : 'Dile al dueño que aún no hay compras registradas de ese insumo y puede registrarlo con foto de factura o mensaje de gasto.',
+        },
+      };
+    }
+
+    return {
+      status: 'ok',
+      intent: {
+        ...ingIntent,
+        producto: ingRes.productoResuelto || insumo || undefined,
+        precomputed: {
+          toolName: 'compare_prices',
+          toolStatus: 'ok',
+          ingredientQuery: ingRes,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        insumo: ingRes.productoResuelto || insumo,
+        modo: ingRes.modo,
+        ultimaCompraUSD: ingRes.ultimaCompra?.precioUnitUSD,
+        mejorPrecioUSD: ingRes.mejorHistorico?.precioUnitUSD,
+      },
+    };
+  }
+
+  if (toolName === 'check_purchase') {
+    const producto = asTrimmedString(args.producto) || '';
+    const precio = asPositiveNumber(args.precio);
+    const cantidad = asPositiveNumber(args.cantidad);
+    const unidad = asTrimmedString(args.unidad);
+    const textOffer = extractOfferPriceFromText(ctx.message);
+    const monedaOferta =
+      textOffer.monedaOferta || (precio && precio >= 100 ? 'Bs' : 'USD');
+
+    const buyIntent: AdvisorIntentResult = {
+      intencion: 'conviene_esta_compra',
+      producto: producto || undefined,
+      precioOferta: precio || textOffer.precioOferta,
+      monedaOferta,
+      cantidad: cantidad || textOffer.cantidad,
+      unidad: unidad || textOffer.unidad,
+      confianza: 'alta',
+      resolutionSource: 'function_calling',
+      toolCallName: 'check_purchase',
+    };
+
+    const evalRes = await evaluateSupermarketOffer({
+      question: ctx.message,
+      intent: buyIntent,
+      expenses,
+      observedPrices,
+      recipes: ctx.recipes,
+      usdRate,
+      eurRate,
+    });
+
+    if (!evalRes.ok || evalRes.veredicto === 'SIN_REFERENCIA') {
+      const closeOptions = collectCloseIngredientCandidates(producto || ctx.message, expenses, observedPrices);
+      const fallbackText =
+        closeOptions.length > 0
+          ? `No ubiqué "${producto || ctx.message}" exacto para comparar esa oferta. Elige el insumo de tu historial:`
+          : `No tengo compras previas de ${producto || ctx.message} para comparar esa oferta.`;
+
+      return {
+        status: 'sin_registro',
+        clarificationOptions: closeOptions,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          ...buyIntent,
+          confianza: closeOptions.length > 0 ? 'baja' : 'alta',
+          preguntaAclaracion: closeOptions.length > 0 ? fallbackText : undefined,
+          precomputed: {
+            toolName: 'check_purchase',
+            toolStatus: 'sin_registro',
+            purchaseEval: evalRes,
+            clarificationOptions: closeOptions,
+          },
+        },
+        modelPayload: {
+          status: 'sin_registro',
+          entidad: 'insumo',
+          buscado: producto || ctx.message,
+          precioOfertado: buyIntent.precioOferta,
+          opcionesDisponibles: closeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            closeOptions.length > 0
+              ? 'Pregunta al dueño contra cuál de los insumos numerados quiere comparar el precio.'
+              : 'Indica que no hay compras previas registradas de ese producto para compararlo.',
+        },
+      };
+    }
+
+    return {
+      status: 'ok',
+      intent: {
+        ...buyIntent,
+        precomputed: {
+          toolName: 'check_purchase',
+          toolStatus: 'ok',
+          purchaseEval: evalRes,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        producto: evalRes.producto,
+        veredicto: evalRes.veredicto,
+        ofertaUnitUSD: evalRes.ofertaUnitUSD,
+        mejorHistoricoUSD: evalRes.mejorHistorico?.precioUnitUSD,
+      },
+    };
+  }
+
+  if (toolName === 'get_business_stats') {
+    const rawMetric = asTrimmedString(args.metrica) || 'ventas_hoy';
+    const categoria = asTrimmedString(args.categoria);
+
+    let debts = ctx.debts || [];
+    let debtsSynced = Boolean(ctx.debtsSynced);
+    if (rawMetric === 'deudores' && ctx.loadDebts && !ctx.debts) {
+      const loaded = await ctx.loadDebts();
+      debts = loaded.debts;
+      debtsSynced = loaded.synced;
+    }
+
+    const metricPhraseMap: Record<string, string> = {
+      ventas_hoy: 'cuánto vendí hoy',
+      ventas_semana: 'ventas de esta semana',
+      deudores: 'quiénes me deben deudores',
+      gasto_mes: `gastos del mes ${categoria || ''}`.trim(),
+    };
+    const effectiveQuestion = ctx.message || metricPhraseMap[rawMetric] || 'ventas hoy';
+
+    const stats = computeBusinessDataQuery({
+      question: `${effectiveQuestion} ${metricPhraseMap[rawMetric] || ''}`.trim(),
+      sales,
+      expenses,
+      debts,
+      debtsSynced,
+      usdRate,
+      eurRate,
+      todayDate,
+    });
+
+    return {
+      status: 'ok',
+      intent: {
+        intencion: 'consultar_dato',
+        notas: categoria ? `${rawMetric}:${categoria}` : rawMetric,
+        confianza: 'alta',
+        resolutionSource: 'function_calling',
+        toolCallName: 'get_business_stats',
+        precomputed: {
+          toolName: 'get_business_stats',
+          toolStatus: 'ok',
+          businessStats: stats,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        metrica: rawMetric,
+        ventasHoyUSD: stats.ventasHoy.totalUSD,
+        ventasSemanaUSD: stats.ventasSemana.totalUSD,
+        gastosMesUSD: stats.gastosMes.totalUSD,
+        deudoresCount: stats.deudores.cantidadDeudores,
+      },
+    };
+  }
+
+  if (toolName === 'business_analysis') {
+    const tipo = asTrimmedString(args.tipo) || 'rentabilidad_productos';
+    const tipoPromptMap: Record<string, string> = {
+      rentabilidad_productos: 'cuál torta deja más ganancia rentabilidad',
+      tendencias_precios: 'tendencia de precios de insumos',
+      distribucion_gastos: 'adónde se va la plata distribución de gastos',
+    };
+    const analysis = computeBusinessAnalysis({
+      question: `${ctx.message || ''} ${tipoPromptMap[tipo] || ''}`.trim(),
+      recipes: ctx.recipes,
+      expenses,
+      sales,
+      usdRate,
+      eurRate,
+      todayDate,
+    });
+
+    return {
+      status: 'ok',
+      intent: {
+        intencion: 'analisis_negocio',
+        notas: tipo,
+        confianza: 'alta',
+        resolutionSource: 'function_calling',
+        toolCallName: 'business_analysis',
+        precomputed: {
+          toolName: 'business_analysis',
+          toolStatus: 'ok',
+          businessAnalysis: analysis,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        tipo,
+        topRentable: analysis.rankingRentabilidad[0]?.nombre,
+      },
+    };
+  }
+
+  if (toolName === 'save_quote') {
+    const recetaArg = asTrimmedString(args.receta) || ctx.followUpState?.lastReceta;
+    const titulo = asTrimmedString(args.titulo);
+    const tamano = asTrimmedString(args.tamano);
+    const pedazos = asPositiveNumber(args.pedazos);
+    const adicionales = asStringArray(args.adicionales);
+    const cliente = asTrimmedString(args.cliente);
+    const items = asQuoteItems(args.items);
+
+    const quoteIntent: AdvisorIntentResult = {
+      intencion: 'presupuesto_pedido',
+      receta: recetaArg || titulo,
+      ingredientes: items,
+      adicionales,
+      cantidad: pedazos,
+      unidad: pedazos ? 'porciones' : tamano,
+      notas: cliente || titulo,
+      confianza: 'alta',
+      resolutionSource: 'function_calling',
+      toolCallName: 'save_quote',
+    };
+
+    const budget = computeOrderBudgetFromFirebase({
+      question: ctx.message,
+      intent: quoteIntent,
+      recipes: ctx.recipes,
+      expenses,
+      observedPrices,
+      catalog: ctx.catalog,
+      addOns: ctx.addOns,
+      usdRate,
+      eurRate,
+    });
+
+    if (budget.modo === 'receta_no_encontrada') {
+      const options = collectCloseRecipeCandidates(recetaArg || titulo || ctx.message, ctx.recipes);
+      const fallbackText =
+        options.length > 0
+          ? 'No ubiqué qué receta o ingredientes cotizar. Elige una opción por número o nombre:'
+          : 'Dime el nombre de la receta o los ingredientes exactos para armar la cotización.';
+      return {
+        status: 'sin_registro',
+        clarificationOptions: options,
+        fallbackClarificationText: fallbackText,
+        intent: {
+          ...quoteIntent,
+          confianza: options.length > 0 ? 'baja' : 'alta',
+          preguntaAclaracion: options.length > 0 ? fallbackText : undefined,
+          precomputed: {
+            toolName: 'save_quote',
+            toolStatus: 'sin_registro',
+            orderBudget: budget,
+            clarificationOptions: options,
+          },
+        },
+        modelPayload: {
+          status: 'sin_registro',
+          entidad: 'receta',
+          buscado: recetaArg || titulo || ctx.message,
+          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          instruccion:
+            'Pregunta al dueño cuál de las recetas numeradas quiere cotizar o qué ingredientes lleva.',
+        },
+      };
+    }
+
+    const autoSaveQuote = /\b(guarda|guardar|guardame|salva|confirma)\b/i.test(ctx.message);
+
+    return {
+      status: 'ok',
+      intent: {
+        ...quoteIntent,
+        receta: budget.recetaBaseNombre || quoteIntent.receta,
+        precomputed: {
+          toolName: 'save_quote',
+          toolStatus: 'ok',
+          orderBudget: budget,
+          autoSaveQuote,
+        },
+      },
+      modelPayload: {
+        status: 'ok',
+        titulo: budget.titulo,
+        costoTotalUSD: budget.resumenTotales.costoTotalCalculadoUSD,
+        costoTotalBs: budget.resumenTotales.costoTotalCalculadoBs,
+        guardadoDirecto: autoSaveQuote,
+      },
+    };
+  }
+
+  return {
+    status: 'ok',
+    intent: {
+      intencion: 'otro',
+      confianza: 'media',
+      resolutionSource: 'function_calling',
+    },
+    modelPayload: { status: 'unsupported_tool' },
+  };
+}
+
+/**
+ * TAREA B9 — Motor de intenciones con Function Calling nativo (@google/genai).
+ * 1) Primera línea determinista B1.3 (`detectAdvisorIntentDeterministic`) cuando resuelve claro.
+ * 2) Function Calling nativo (máx 6 tools tipadas) sin parseo de JSON.
+ * 3) Ejecuta la tool elegida en código contra Firebase; ante argumentos dudosos ("sin_registro" / "ambiguo")
+ *    devuelve el resultado al modelo vía `functionResponse` para generar aclaración numerada (B8).
+ * 4) Mantiene timeouts + retry único de B6 (5s primary gemini-4-hydrogen -> 3.5s retry gemini-3.5-flash-lite).
  */
 export async function detectAdvisorIntentWithGemini(params: {
   message: string;
@@ -241,6 +1440,14 @@ export async function detectAdvisorIntentWithGemini(params: {
   recipes: Recipe[];
   addOns: AddOn[];
   catalog: ProductCatalogItem[];
+  expenses?: ExpenseItem[];
+  observedPrices?: SupplierObservedPrice[];
+  sales?: Sale[];
+  debts?: CustomerDebt[];
+  debtsSynced?: boolean;
+  usdRate?: number;
+  eurRate?: number;
+  todayDate?: string;
   recentHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
   followUpState?: {
     lastIntent?: string;
@@ -248,15 +1455,44 @@ export async function detectAdvisorIntentWithGemini(params: {
     lastProducto?: string;
     lastAdicionales?: string[];
   };
+  loadDebts?: () => Promise<{ debts: CustomerDebt[]; synced: boolean }>;
+  forceToolCalling?: boolean;
+  _generateContentOverride?: GenerateContentFn;
 }): Promise<AdvisorIntentResult> {
-  const { message, hasPhoto = false, recipes, addOns, catalog, recentHistory = [], followUpState } = params;
+  const {
+    message,
+    hasPhoto = false,
+    recipes,
+    addOns,
+    catalog,
+    recentHistory = [],
+    followUpState,
+    forceToolCalling = false,
+    _generateContentOverride,
+  } = params;
+
   const cleanMsg = (message || '').trim();
   if (!cleanMsg && !hasPhoto) {
-    return { intencion: 'otro', confianza: 'alta' };
+    return { intencion: 'otro', confianza: 'alta', resolutionSource: 'deterministic' };
   }
 
-  if (!process.env.GEMINI_API_KEY) {
-    return deterministicFallbackIntent(cleanMsg);
+  // Primera línea determinista B1.3 (solo llama a Function Calling cuando el determinista no resuelve)
+  if (!forceToolCalling) {
+    const det = detectAdvisorIntentDeterministic({
+      message: cleanMsg,
+      hasPhoto,
+      recipes,
+      addOns,
+      catalog,
+      followUpState,
+    });
+    if (det) {
+      return det;
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY && !_generateContentOverride) {
+    return { intencion: 'otro', confianza: 'media', resolutionSource: 'fallback' };
   }
 
   const recipeNames = recipes
@@ -290,7 +1526,7 @@ export async function detectAdvisorIntentWithGemini(params: {
 
   const historyContext =
     recentHistory.length > 0 || stateHints
-      ? `\nContexto reciente de este chat (úsalos solo si es un follow-up corto como "¿y con nevado?" o "¿y en Maraplus?"):\n${
+      ? `\nContexto reciente del chat (úsalos si es un follow-up corto):\n${
           stateHints ? `[Estado previo: ${stateHints}]\n` : ''
         }${recentHistory
           .slice(-4)
@@ -298,175 +1534,170 @@ export async function detectAdvisorIntentWithGemini(params: {
           .join('\n')}\n`
       : '';
 
-  const systemInstruction = `Eres el motor de clasificación de intenciones del ASESOR ADMINISTRATIVO INTERNO de "Canelia" (pastelería artesanal venezolana).
-Quien escribe es el dueño/emprendedor consultando su negocio (costos, presupuestos, compras, ventas, deudores, rentabilidad). NO es un cliente externo.
+  const systemInstruction = `Eres el enrutador inteligente del ASESOR ADMINISTRATIVO INTERNO de "Canelia" (pastelería artesanal venezolana).
+Quien escribe es el dueño consultando costos, precios de insumos, compras, ventas, deudores, rentabilidad o presupuestos.
 
-Devuelve EXCLUSIVAMENTE un objeto JSON válido con la intención detectada y sus entidades.
+REGLAS OBLIGATORIAS DE FUNCTION CALLING:
+- NUNCA calcules, estimes ni inventes precios o costos por tu cuenta.
+- Cuando la consulta pida un dato, costo, comparativa, evaluación de compra, estadística, análisis o cotización, INVOCA SIEMPRE la herramienta correspondiente (una de las 6 tools).
+- Usa "get_recipe_cost" para costo/margen/pedazos/tamaño de una receta o torta existente.
+- Usa "compare_prices" para precios, última compra o ranking de proveedores de un insumo/ingrediente (o precios anotados en un proveedor).
+- Usa "check_purchase" cuando evalúa si comprar un producto a un precio dado en tienda.
+- Usa "get_business_stats" para ventas de hoy/semana, deudores o gastos del mes.
+- Usa "business_analysis" para qué deja más ganancia, tendencias de precios o distribución de gastos.
+- Usa "save_quote" para presupuestos personalizados con ingredientes/ítems o guardar una cotización.
+- Si una tool te responde "sin_registro" o "ambiguo" con opcionesDisponibles, redacta UNA sola pregunta corta al dueño en español venezolano directo usando esa lista numerada. Nunca inventes opciones.
+- Si es un saludo simple o tema totalmente ajeno al negocio, responde amable en 1 frase sin llamar tools.
 
-INTENCIONES PERMITIDAS:
-1. "presupuesto_pedido": Pide calcular el presupuesto/costo de un pedido personalizado por ingredientes ("lleva X, Y, Z...") o escalar una receta existente ("presupuesto de torta de 1 kilo con nevado", "¿cuánto cobrar por...?").
-2. "costo_receta": Pregunta cuánto cuesta hacer o qué margen tiene una RECETA, TORTA o POSTRE terminado ("¿Cuánto me cuesta hacer la torta de vainilla?", "¿Cuánto me cuesta la torta de piña con 12 pedazos?"). Si pregunta por el precio, costo o proveedor de un INGREDIENTE, INSUMO o MARCA DE PRODUCTO (ej. leche, azúcar, huevos, harina, leche en polvo catatumbo), usa SIEMPRE "consulta_insumo", NUNCA "costo_receta".
-3. "nueva_receta": Pide guardar/crear/registrar una nueva receta dictando sus ingredientes.
-4. "consulta_insumo": Pregunta por el costo, último precio, mejor precio, historial o dónde comprar/conviene un INSUMO o PRODUCTO específico ("¿Cuál fue el costo de la leche?", "¿Dónde compro el azúcar?", "¿Dónde compré la leche más barata?", "¿Cómo estuvo el precio de los huevos?", "Cuál es el costo de la leche en polvo catatumbo", "¿Cuánto me salió la leche?").
-5. "comparar_precios": Compara ofertas explícitas con precios escritos en el mensaje ("compara harina a $1.20 vs 1kg a $1.40") O pide listar qué precios anotados hay guardados dentro de un proveedor específico ("¿Qué precios tengo anotados en Saturno?").
-6. "conviene_esta_compra": Está en la tienda/supermercado evaluando si comprar un producto a un precio dado (texto o foto+caption: "Estoy en el super, el azúcar está a 3.50, ¿la compro?").
-7. "anotar_precio_proveedor": Pide ANOTAR, GUARDAR o SUBIR un precio visto en un proveedor/comercio SIN comprarlo y SIN sumarlo a gastos/costos ("Anota precio: lata de maíz 300g en Saturno a 280 Bs", "Guarda sin comprar la mantequilla 500g en Maraplus a $4.50", "/anotarprecio ..."). NUNCA es un gasto real.
-8. "consultar_dato": Pide un dato concreto de administración: ventas de hoy/semana/mes, quiénes deben/deudores, gastos del mes, tasa BCV.
-9. "analisis_negocio": Pide análisis profundo o ranking: cuál torta deja más ganancia, tendencias de insumos, dónde se va la plata, márgenes bajando.
-10. "ayuda": Pide saber qué hace el bot o comandos (/ayuda).
-11. "otro": Saludo simple, tema ajeno al negocio o mensaje que no encaja arriba.
-
-DATOS REALES DE REFERENCIA EN FIREBASE (úsalos para reconocer nombres exactos si coinciden):
-- Recetas registradas: [${recipeNames || 'ninguna'}]
-- Catálogo productos: [${catalogNames || 'ninguno'}]
+REFERENCIA DE CATÁLOGO EN FIREBASE:
+- Recetas: [${recipeNames || 'ninguna'}]
 - Adicionales activos: [${activeAddOnNames || 'ninguno'}]
+- Catálogo productos: [${catalogNames || 'ninguno'}]`;
 
-EJEMPLOS FEW-SHOT REALES:
-- "Necesito un presupuesto de torta tres leches: lleva fresa, 500g de azúcar, 400ml de leche, 400g de harina y nevado"
-  -> {"intencion":"presupuesto_pedido","receta":"torta tres leches","ingredientes":[{"nombre":"fresa"},{"nombre":"azúcar","cantidad":500,"unidad":"g"},{"nombre":"leche","cantidad":400,"unidad":"ml"},{"nombre":"harina","cantidad":400,"unidad":"g"}],"adicionales":["nevado"],"confianza":"alta"}
-- "¿Cuánto me cuesta hacer la torta de vainilla?"
-  -> {"intencion":"costo_receta","receta":"torta de vainilla","confianza":"alta"}
-- "¿Cuánto me cuesta la torta de piña con 12 pedazos?"
-  -> {"intencion":"costo_receta","receta":"torta de piña","cantidad":12,"unidad":"porciones","confianza":"alta"}
-- "Crea nueva receta torta de zanahoria: 300g harina, 250g azúcar, 4 huevos"
-  -> {"intencion":"nueva_receta","receta":"torta de zanahoria","ingredientes":[{"nombre":"harina","cantidad":300,"unidad":"g"},{"nombre":"azúcar","cantidad":250,"unidad":"g"},{"nombre":"huevos","cantidad":4,"unidad":"unidad"}],"confianza":"alta"}
-- "¿Cuál fue el costo de la leche?"
-  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
-- "¿Dónde compro el azúcar?"
-  -> {"intencion":"consulta_insumo","producto":"azúcar","confianza":"alta"}
-- "¿Dónde compré la leche más barata?"
-  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
-- "¿Cómo estuvo el precio de los huevos?"
-  -> {"intencion":"consulta_insumo","producto":"huevos","confianza":"alta"}
-- "¿Dónde me conviene comprar la harina?"
-  -> {"intencion":"consulta_insumo","producto":"harina","confianza":"alta"}
-- "Cuál es el precio de la leche"
-  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
-- "Cuál es el costo de la leche en polvo catatumbo"
-  -> {"intencion":"consulta_insumo","producto":"leche en polvo catatumbo","confianza":"alta"}
-- "¿Cuánto me salió la leche?"
-  -> {"intencion":"consulta_insumo","producto":"leche","confianza":"alta"}
-- "¿Qué precios tengo anotados en Saturno?"
-  -> {"intencion":"comparar_precios","proveedorOferta":"Saturno","confianza":"alta"}
-- "Compara harina 900g a $1.20 vs 1kg a $1.40"
-  -> {"intencion":"comparar_precios","producto":"harina","confianza":"alta"}
-- "Estoy en el super, el azúcar está a 3.50, ¿la compro?"
-  -> {"intencion":"conviene_esta_compra","producto":"azúcar","cantidad":1,"unidad":"kg","precioOferta":3.5,"monedaOferta":"USD","confianza":"alta"}
-- "Anota precio sin comprar: lata de maíz 300g en Saturno a 280 Bs"
-  -> {"intencion":"anotar_precio_proveedor","producto":"lata de maíz 300g","cantidad":1,"unidad":"lata","precioOferta":280,"monedaOferta":"Bs","proveedorOferta":"Saturno","confianza":"alta"}
-- "Guarda que en Maraplus el saco de harina 10kg está en $14.50, no lo compré"
-  -> {"intencion":"anotar_precio_proveedor","producto":"harina 10kg","cantidad":10,"unidad":"kg","precioOferta":14.5,"monedaOferta":"USD","proveedorOferta":"Maraplus","confianza":"alta"}
-- "¿Cuánto vendí hoy? ¿Quiénes me deben?"
-  -> {"intencion":"consultar_dato","confianza":"alta"}
-- "¿Cuál de mis tortas deja más ganancia?"
-  -> {"intencion":"analisis_negocio","confianza":"alta"}
-- "¿Cuánto sale?" (sin mencionar producto, receta ni historial previo claro)
-  -> {"intencion":"costo_receta","confianza":"baja","preguntaAclaracion":"¿De qué torta o receta quieres ver el costo?"}
+  const promptText = `${historyContext}Mensaje del dueño${hasPhoto ? ' [adjunta foto]' : ''}:\n"${cleanMsg}"`;
+  const runGenerate: GenerateContentFn =
+    _generateContentOverride ||
+    ((req) => getAI().models.generateContent(req));
 
-REGLAS CRÍTICAS DE CONFIANZA:
-- Si el mensaje es ambiguo o le falta el sujeto principal y NO se deduce del historial reciente, marca "confianza": "baja" y redacta UNA sola "preguntaAclaracion" corta y directa en español criollo. Nunca adivines.
-- Si es un follow-up corto (ej. "¿y con nevado?", "en polvo", "líquida") y el historial reciente aclara la receta/insumo, hereda el sujeto con confianza "media" o "alta".`;
+  const toolsConfig = [{ functionDeclarations: ADVISOR_TOOL_DECLARATIONS }];
 
-  const responseSchema = {
-    type: Type.OBJECT,
-    properties: {
-      intencion: {
-        type: Type.STRING,
-        description:
-          'presupuesto_pedido | costo_receta | nueva_receta | consulta_insumo | comparar_precios | conviene_esta_compra | anotar_precio_proveedor | consultar_dato | analisis_negocio | ayuda | otro',
-      },
-      receta: { type: Type.STRING, description: 'Nombre de la receta si aplica.' },
-      ingredientes: {
-        type: Type.ARRAY,
-        description: 'Lista de ingredientes con su cantidad y unidad si se mencionan.',
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            nombre: { type: Type.STRING },
-            cantidad: { type: Type.NUMBER },
-            unidad: { type: Type.STRING },
-          },
-          required: ['nombre'],
-        },
-      },
-      producto: { type: Type.STRING, description: 'Insumo o producto consultado (ej: harina, azúcar).' },
-      adicionales: {
-        type: Type.ARRAY,
-        items: { type: Type.STRING },
-        description: 'Nombres de adicionales activos mencionados (ej: nevado, crema pastelera).',
-      },
-      cantidad: { type: Type.NUMBER, description: 'Cantidad general o peso solicitado (ej: 1, 0.5, 12).' },
-      unidad: { type: Type.STRING, description: 'Unidad general (kg, porciones, unidad, L).' },
-      precioOferta: { type: Type.NUMBER, description: 'Precio visto en tienda si aplica.' },
-      monedaOferta: { type: Type.STRING, description: 'USD o Bs si aplica.' },
-      proveedorOferta: { type: Type.STRING, description: 'Comercio/supermercado mencionado si aplica.' },
-      notas: { type: Type.STRING, description: 'Detalle corto adicional o marca si se menciona.' },
-      confianza: { type: Type.STRING, description: 'alta | media | baja' },
-      preguntaAclaracion: {
-        type: Type.STRING,
-        description: 'Solo si confianza es baja: UNA sola pregunta corta para aclarar qué necesita el dueño.',
-      },
-    },
-    required: ['intencion', 'confianza'],
-  };
+  let primaryResponse: GenerateContentResponse | undefined;
+  let activeModel = 'gemini-4-hydrogen';
 
-  const ai = getAI();
-  const promptText = `${historyContext}Mensaje del emprendedor${hasPhoto ? ' [adjunta foto]' : ''}:\n"${cleanMsg}"`;
-
-  // Intento 1: gemini-4-hydrogen con schema estricto (5s)
+  // Intento 1: gemini-4-hydrogen con Function Calling nativo (5s timeout B6)
   try {
-    const res = await withTimeout(
-      ai.models.generateContent({
+    primaryResponse = await withTimeout(
+      runGenerate({
         model: 'gemini-4-hydrogen',
-        contents: promptText,
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
         config: {
           systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema,
+          tools: toolsConfig,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       }),
       5000,
       'intent-primary'
     );
-    const parsed = JSON.parse(cleanJsonText(res?.text || ''));
-    const normalized = normalizeIntentPayload(parsed);
-    if (normalized) return normalized;
   } catch (err: any) {
-    console.warn('[AdvisorIntents] Primary parse/call failed, retrying strict:', err?.message || err);
+    console.warn('[AdvisorIntents FC] Primary call failed, retrying flash-lite:', err?.message || err);
+    // Reintento único B6 con gemini-3.5-flash-lite (3.5s timeout -> fallback 'otro')
+    activeModel = 'gemini-3.5-flash-lite';
+    try {
+      primaryResponse = await withTimeout(
+        runGenerate({
+          model: 'gemini-3.5-flash-lite',
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          config: {
+            systemInstruction,
+            tools: toolsConfig,
+          },
+        }),
+        3500,
+        'intent-retry'
+      );
+    } catch (retryErr: any) {
+      console.warn('[AdvisorIntents FC] Retry failed, falling back to otro:', retryErr?.message || retryErr);
+      return { intencion: 'otro', confianza: 'media', resolutionSource: 'fallback' };
+    }
   }
 
-  // Reintento único estricto con gemini-3.5-flash-lite (3.5s -> 'otro')
-  try {
-    const strictPrompt = `${promptText}\n\nIMPORTANTE: Devuelve ÚNICAMENTE JSON válido que cumpla exactamente el esquema {intencion, confianza, receta?, ingredientes?, producto?, adicionales?, cantidad?, unidad?, preguntaAclaracion?}. Sin texto adicional.`;
-    const retryRes = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: strictPrompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      }),
-      3500,
-      'intent-retry'
-    );
-    const parsed = JSON.parse(cleanJsonText(retryRes?.text || ''));
-    const normalized = normalizeIntentPayload(parsed);
-    if (normalized) return normalized;
-  } catch (retryErr: any) {
-    console.warn('[AdvisorIntents] Retry failed, falling back to otro:', retryErr?.message || retryErr);
-    // Si la red/API falló por completo o superó el tiempo límite, devolver 'otro' según regla B6
-    return { intencion: 'otro', confianza: 'media' };
+  const calls = primaryResponse?.functionCalls;
+  if (!calls || calls.length === 0) {
+    const modelText = (primaryResponse?.text || '').trim();
+    if (modelText && /[?¿]/.test(modelText)) {
+      return {
+        intencion: 'otro',
+        confianza: 'baja',
+        preguntaAclaracion: modelText,
+        resolutionSource: 'function_calling',
+      };
+    }
+    return {
+      intencion: 'otro',
+      confianza: 'alta',
+      notas: modelText || undefined,
+      resolutionSource: 'function_calling',
+    };
   }
 
-  return { intencion: 'otro', confianza: 'media' };
+  const chosenCall = calls[0];
+  const toolName = chosenCall.name || '';
+  const toolArgs = (chosenCall.args || {}) as Record<string, unknown>;
+
+  const outcome = await executeAdvisorToolCall(toolName, toolArgs, {
+    message: cleanMsg,
+    recipes,
+    addOns,
+    catalog,
+    expenses: params.expenses,
+    observedPrices: params.observedPrices,
+    sales: params.sales,
+    debts: params.debts,
+    debtsSynced: params.debtsSynced,
+    usdRate: params.usdRate,
+    eurRate: params.eurRate,
+    todayDate: params.todayDate,
+    followUpState,
+    loadDebts: params.loadDebts,
+  });
+
+  // Si argumentos dudosos / sin_registro / ambiguo -> devolver al modelo el resultado vía functionResponse para aclaración B8
+  if (outcome.status === 'sin_registro' || outcome.status === 'ambiguo') {
+    const previousContent: Content | undefined = primaryResponse?.candidates?.[0]?.content;
+    if (previousContent) {
+      try {
+        const turn2Res = await withTimeout(
+          runGenerate({
+            model: activeModel,
+            contents: [
+              { role: 'user', parts: [{ text: promptText }] },
+              previousContent,
+              {
+                role: 'user',
+                parts: [
+                  {
+                    functionResponse: {
+                      id: chosenCall.id,
+                      name: toolName,
+                      response: outcome.modelPayload,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              systemInstruction,
+              tools: toolsConfig,
+              ...(activeModel === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          }),
+          3500,
+          'intent-tool-clarify'
+        );
+        const clarText = (turn2Res?.text || '').trim();
+        if (clarText) {
+          outcome.intent.preguntaAclaracion = clarText;
+        }
+      } catch (turn2Err: any) {
+        console.warn('[AdvisorIntents FC] Tool clarification round-trip fallback:', turn2Err?.message || turn2Err);
+      }
+    }
+
+    if (!outcome.intent.preguntaAclaracion && outcome.fallbackClarificationText) {
+      outcome.intent.preguntaAclaracion = outcome.fallbackClarificationText;
+    }
+  }
+
+  return outcome.intent;
 }
 
 export function buildAdvisorClarificationMessage(intent: AdvisorIntentResult): string {
   if (intent.preguntaAclaracion) {
-    return `🤔 ${intent.preguntaAclaracion}`;
+    const clean = intent.preguntaAclaracion.trim();
+    return clean.startsWith('🤔') ? clean : `🤔 ${clean}`;
   }
   return '🤔 ¿A cuál torta, receta o insumo te refieres exactamente? Dime el nombre para sacarte el dato exacto sin adivinar.';
 }

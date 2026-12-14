@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { INITIAL_RECIPES } from '../src/data/initialData.js';
-import { ExpenseItem, Recipe } from '../src/types.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { GenerateContentResponse } from '@google/genai';
+import { DEFAULT_CATALOG, INITIAL_ADDONS, INITIAL_RECIPES } from '../src/data/initialData.js';
+import { ExpenseItem, Recipe, Sale } from '../src/types.js';
 import {
   computePriceScenarioProjections,
   computeRecipeEscandalloSummary,
@@ -23,6 +26,12 @@ import {
   analyzeIngredientQuery,
   formatIngredientQueryHtml,
 } from '../src/utils/serverTelegramPurchasesAdvisor.js';
+import {
+  ADVISOR_TOOL_DECLARATIONS,
+  detectAdvisorIntentDeterministic,
+  detectAdvisorIntentWithGemini,
+  executeAdvisorToolCall,
+} from '../src/utils/serverTelegramAdvisorIntents.js';
 
 const USD_RATE = 928.55;
 const EUR_RATE = 995.12;
@@ -524,4 +533,290 @@ const topicChangeRes = handlePendingClarificationTurn(chatTestD, '¿cuánto vend
 assert.equal(topicChangeRes.action, 'topic_changed');
 assert.equal(getPendingClarification(chatTestD), undefined, 'Topic change must clear pending clarification state');
 
-console.log('✅ All B0, B1.5 & B4-A regression checks passed!');
+// 6. B9 Regression Checks: Native Function Calling + B1.3 Deterministic First-Line + sin_registro + B6 Retry
+// 6a) Schema contract: max 6 active tools & zero JSON.parse in serverTelegramAdvisorIntents.ts
+assert.equal(ADVISOR_TOOL_DECLARATIONS.length, 6, 'Must declare exactly 6 active advisor tools');
+assert.deepEqual(
+  ADVISOR_TOOL_DECLARATIONS.map((t) => t.name),
+  ['get_recipe_cost', 'compare_prices', 'check_purchase', 'get_business_stats', 'business_analysis', 'save_quote']
+);
+const intentsSource = fs.readFileSync(
+  path.resolve(process.cwd(), 'src/utils/serverTelegramAdvisorIntents.ts'),
+  'utf8'
+);
+assert.equal(
+  /JSON\.parse\s*\(/.test(intentsSource),
+  false,
+  'Intent engine must NOT use JSON.parse (migrated to native Function Calling)'
+);
+
+// 6b) B1.3 Deterministic first-line resolves crisp queries without calling Gemini,
+//     and returns null on nuanced/ambiguous queries so Function Calling handles them
+const detAzucar = detectAdvisorIntentDeterministic({
+  message: '¿Dónde compro el azúcar?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detAzucar?.intencion, 'consulta_insumo');
+assert.equal(detAzucar?.resolutionSource, 'deterministic');
+
+const detPina12 = detectAdvisorIntentDeterministic({
+  message: question12,
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detPina12?.intencion, 'costo_receta');
+assert.equal(detPina12?.cantidad, 12);
+
+const detAmbiguous = detectAdvisorIntentDeterministic({
+  message: '¿Cuánto me sale?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detAmbiguous, null, 'Ambiguous query without subject must delegate to Function Calling');
+
+const detSaveQuote = detectAdvisorIntentDeterministic({
+  message: 'Guarda esa cotización de torta de piña',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detSaveQuote, null, 'Explicit quote save must delegate to native save_quote tool');
+
+// If deterministic resolves, Gemini override is NOT invoked at all
+let geminiCalledCount = 0;
+const detFastResult = await detectAdvisorIntentWithGemini({
+  message: '¿Dónde compro el azúcar?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  expenses: azucarExpenses,
+  _generateContentOverride: async () => {
+    geminiCalledCount += 1;
+    return {} as GenerateContentResponse;
+  },
+});
+assert.equal(geminiCalledCount, 0, 'B1.3 deterministic hit must skip Gemini Function Calling');
+assert.equal(detFastResult.intencion, 'consulta_insumo');
+
+// 6c) Direct execution of all 6 native tools in code using live Firebase-shaped data
+const sampleSales: Sale[] = [
+  {
+    id: 'sale-1',
+    fecha: TODAY,
+    cliente: 'María',
+    nombreProducto: pinaRecipe.nombre,
+    cantidad: 1,
+    descripcion: 'Pedido de prueba',
+    delivery: false,
+    precioUnitario: 25 * USD_RATE,
+    totalVenta: 25 * USD_RATE,
+    totalVentaUSD: 25,
+    tasaCambio: USD_RATE,
+    reabastecimientoPorcentaje: 0.4,
+    reabastecimientoBs: 10 * USD_RATE,
+    pagoMamaPorcentaje: 0.15,
+    pagoMamaBs: 3.75 * USD_RATE,
+    luzGasPorcentaje: 0.05,
+    luzGasBs: 1.25 * USD_RATE,
+    gananciaLimpiaPorcentaje: 0.4,
+    gananciaLimpiaBs: 10 * USD_RATE,
+    metodoPago: 'pagomovil',
+    createdAt: Date.now(),
+  },
+];
+
+// Tool 1: get_recipe_cost
+const fcRecipeRes = await detectAdvisorIntentWithGemini({
+  message: '¿En cuánto me salen 12 porciones de piña?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  expenses: azucarExpenses,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  forceToolCalling: true,
+  _generateContentOverride: async () =>
+    ({
+      functionCalls: [
+        {
+          id: 'call-1',
+          name: 'get_recipe_cost',
+          args: { receta: 'torta de piña', pedazos: 12 },
+        },
+      ],
+    } as unknown as GenerateContentResponse),
+});
+assert.equal(fcRecipeRes.intencion, 'costo_receta');
+assert.equal(fcRecipeRes.resolutionSource, 'function_calling');
+assert.equal(fcRecipeRes.precomputed?.recipeCost?.cortesPedazos.find((c) => c.pedazos === 12)?.costoPedazoUSD, webProjection12.costoPorUnidadUSD);
+
+// Tool 2: compare_prices
+const fcCompareRes = await executeAdvisorToolCall(
+  'compare_prices',
+  { insumo: 'azúcar' },
+  {
+    message: 'donde consigo mejor precio del azúcar?',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: azucarExpenses,
+    usdRate: USD_RATE,
+    todayDate: TODAY,
+  }
+);
+assert.equal(fcCompareRes.status, 'ok');
+assert.equal(fcCompareRes.intent.precomputed?.ingredientQuery?.rankingProveedores[0]?.proveedor, 'SATURNO');
+
+// Tool 3: check_purchase
+const fcCheckRes = await executeAdvisorToolCall(
+  'check_purchase',
+  { producto: 'azúcar', precio: 0.65, cantidad: 1, unidad: 'kg' },
+  {
+    message: 'vi el azúcar en 0.65$ el kilo, la llevo?',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: azucarExpenses,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  }
+);
+assert.equal(fcCheckRes.status, 'ok');
+assert.equal(fcCheckRes.intent.precomputed?.purchaseEval?.veredicto, 'COMPRAR');
+
+// Tool 4: get_business_stats
+const fcStatsRes = await executeAdvisorToolCall(
+  'get_business_stats',
+  { metrica: 'ventas_hoy' },
+  {
+    message: 'resumen de ventas de hoy',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: azucarExpenses,
+    sales: sampleSales,
+    debts: [],
+    debtsSynced: true,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+    todayDate: TODAY,
+  }
+);
+assert.equal(fcStatsRes.status, 'ok');
+assert.equal(fcStatsRes.intent.precomputed?.businessStats?.ventasHoy.totalUSD, 25);
+
+// Tool 5: business_analysis
+const fcAnalysisRes = await executeAdvisorToolCall(
+  'business_analysis',
+  { tipo: 'rentabilidad_productos' },
+  {
+    message: 'dime qué producto me conviene empujar por margen',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: azucarExpenses,
+    sales: sampleSales,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+    todayDate: TODAY,
+  }
+);
+assert.equal(fcAnalysisRes.status, 'ok');
+assert.ok((fcAnalysisRes.intent.precomputed?.businessAnalysis?.rankingRentabilidad.length || 0) > 0);
+
+// Tool 6: save_quote (computes real Firebase prices & sets autoSaveQuote when owner asks to save)
+const fcQuoteRes = await executeAdvisorToolCall(
+  'save_quote',
+  {
+    receta: pinaRecipe.nombre,
+    adicionales: ['nevado'],
+    items: [{ nombre: 'azúcar', cantidad: 500, unidad: 'g' }],
+  },
+  {
+    message: 'Guarda esta cotización de torta de piña con 500g de azúcar y nevado',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: azucarExpenses,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  }
+);
+assert.equal(fcQuoteRes.status, 'ok');
+assert.equal(fcQuoteRes.intent.precomputed?.autoSaveQuote, true);
+assert.ok((fcQuoteRes.intent.precomputed?.orderBudget?.resumenTotales.costoTotalCalculadoUSD || 0) > 0);
+
+// 6d) Doubtful args -> returns "sin_registro" to model via functionResponse -> produces B8 numbered clarification
+let turnCalls = 0;
+let receivedSinRegistroStatus = false;
+const sinRegistroFlow = await detectAdvisorIntentWithGemini({
+  message: '¿Cuánto me cuesta hacer una torta de pistacho?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  expenses: azucarExpenses,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  forceToolCalling: true,
+  _generateContentOverride: async (req) => {
+    turnCalls += 1;
+    if (turnCalls === 1) {
+      return {
+        functionCalls: [{ id: 'call-sr-1', name: 'get_recipe_cost', args: { receta: 'torta de pistacho' } }],
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ functionCall: { id: 'call-sr-1', name: 'get_recipe_cost', args: { receta: 'torta de pistacho' } } }],
+            },
+          },
+        ],
+      } as unknown as GenerateContentResponse;
+    }
+    const contentsArr = Array.isArray(req.contents) ? req.contents : [];
+    const fnRespPart = (contentsArr[2] as any)?.parts?.[0]?.functionResponse;
+    if (fnRespPart?.response?.status === 'sin_registro') {
+      receivedSinRegistroStatus = true;
+    }
+    return {
+      text: 'No encontré "torta de pistacho". ¿Cuál de estas quieres revisar?\n1. Torta de Piña\n2. Torta de Chocolate',
+    } as unknown as GenerateContentResponse;
+  },
+});
+assert.equal(turnCalls, 2, 'sin_registro must execute a Turn-2 functionResponse round-trip');
+assert.equal(receivedSinRegistroStatus, true, 'Model must receive status: "sin_registro" in functionResponse');
+assert.equal(sinRegistroFlow.confianza, 'baja');
+assert.ok((sinRegistroFlow.precomputed?.clarificationOptions?.length || 0) > 0);
+assert.ok(sinRegistroFlow.preguntaAclaracion?.includes('1.'));
+
+// 6e) B6 Timeout + Single Retry: primary fails -> retry with gemini-3.5-flash-lite succeeds
+let retryAttemptedModel = '';
+const b6RetryRes = await detectAdvisorIntentWithGemini({
+  message: 'revisame cuánto he vendido esta semana',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  expenses: azucarExpenses,
+  sales: sampleSales,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  forceToolCalling: true,
+  _generateContentOverride: async (req) => {
+    if (req.model === 'gemini-4-hydrogen') {
+      throw new Error('intent-primary timeout after 5000ms');
+    }
+    retryAttemptedModel = req.model;
+    return {
+      functionCalls: [{ id: 'call-retry', name: 'get_business_stats', args: { metrica: 'ventas_semana' } }],
+    } as unknown as GenerateContentResponse;
+  },
+});
+assert.equal(retryAttemptedModel, 'gemini-3.5-flash-lite');
+assert.equal(b6RetryRes.intencion, 'consultar_dato');
+assert.equal(b6RetryRes.precomputed?.businessStats?.ventasSemana.totalUSD, 25);
+
+console.log('✅ All 22 regression checks (B0, B1.5, B4-A & B9 Function Calling) passed!');
