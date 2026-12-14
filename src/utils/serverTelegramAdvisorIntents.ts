@@ -1703,13 +1703,7 @@ export function buildAdvisorClarificationMessage(intent: AdvisorIntentResult): s
 }
 
 export function buildAdvisorOtherMessage(): string {
-  return (
-    'Eso se sale un poco de los números del taller. Pregúntame directo por:\n' +
-    '• Presupuestos por ingredientes o de una receta\n' +
-    '• Costos reales, márgenes, ventas o deudores\n' +
-    '• Comparar precios entre proveedores, evaluar compras o anotar precios sin comprar\n\n' +
-    'Escribe /ayuda para ver ejemplos rápidos.'
-  );
+  return 'No estoy seguro de qué necesitas. Puedo sacarte: presupuesto de un pedido, costo de una receta, comparar precios de un insumo, o tus números del negocio. ¿Cuál de esas es? (/ayuda para ejemplos)';
 }
 
 export function buildAdvisorInternalHelpHtml(chatId: number | string, ownerName: string): string {
