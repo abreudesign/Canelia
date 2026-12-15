@@ -11,8 +11,10 @@ import {
 import { ExpenseItem, Recipe, Sale } from '../src/types.js';
 import {
   analyzeExpenseUnitCost,
+  computeMoldProjections,
   computePriceScenarioProjections,
   computeRecipeEscandalloSummary,
+  getNormalizedIngredientUnitRef,
   recalculateAllRecipes,
   recalculateRecipeCosts,
 } from '../src/utils/recipeCostEngine.js';
@@ -1294,4 +1296,170 @@ assert.equal(pinaCostRes.costos?.costoTotalUSD, pinaEscandallo.costoTotalProducc
 assert.equal(pinaCostRes.costos?.materiaPrimaUSD, pinaEscandallo.subtotalMateriaPrimaUSD, 'PIÑA MP must match 1:1');
 assert.equal(pinaCostRes.costos?.empaqueUSD, pinaEscandallo.costoEmpaqueUSD, 'PIÑA packaging must match 1:1');
 
-console.log('✅ All 30+ regression checks (including strict Recetario cost / Catálogo price separation) passed!');
+// ---------------------------------------------------------------------------
+// 10. Fix precio unitario de insumos comprados en múltiples unidades (NUNCA usar costoCompraUSD total)
+// ---------------------------------------------------------------------------
+console.log('10. Probando normalización de insumos comprados en múltiples unidades...');
+
+// (a) VAINILLA (Torta Grande): con expenses completos y SIN exp-2 en expenses -> empaque SIEMPRE $0.40 (nunca $20)
+const vainillaSeed = INITIAL_RECIPES.find((r) => r.id === 'rec-vainilla-grande')!;
+const vainillaWithExpenses = recalculateRecipeCosts(vainillaSeed, INITIAL_EXPENSES, EUR_RATE);
+const vainillaWithoutExpenses = recalculateRecipeCosts(vainillaSeed, [], EUR_RATE);
+
+assert.equal(vainillaWithExpenses.costoEmpaqueUSD, 0.4, 'VAINILLA packaging with expenses must be $0.40');
+assert.equal(vainillaWithoutExpenses.costoEmpaqueUSD, 0.4, 'VAINILLA packaging without expenses must stay $0.40 (NEVER $20.00)');
+assert.equal(vainillaWithoutExpenses.costoTotalProduccionUSD, 4.99, 'VAINILLA total without expenses must stay $4.99 (NEVER $24.59)');
+assert.ok(vainillaWithoutExpenses.margenGananciaPorcentaje > 60, `VAINILLA margin must stay healthy (+64%), got ${vainillaWithoutExpenses.margenGananciaPorcentaje}%`);
+
+// Proyección de moldes para VAINILLA debe usar $0.40 de empaque base ($1.60 en 1 kilo, nunca $80)
+const vainillaMolds = computeMoldProjections({
+  subtotalMateriaPrimaUSD: vainillaWithoutExpenses.subtotalMateriaPrimaUSD || 0,
+  costoEmpaqueUSD: vainillaWithoutExpenses.costoEmpaqueUSD || 0,
+  serviciosPorcentaje: vainillaWithoutExpenses.serviciosPorcentaje ?? 0,
+  manoObraUSD: vainillaWithoutExpenses.manoObraUSD ?? 0,
+  precioVentaUSD: vainillaWithoutExpenses.precioVentaUSD || 14,
+  pesoFinalGramos: vainillaWithoutExpenses.pesoFinalGramos || 0,
+  tasaCambio: EUR_RATE,
+});
+assert.equal(vainillaMolds.find((m) => m.moldKey === '1kg')?.empaqueUSD, 1.6, '1kg mold packaging must be $1.60');
+
+// Bot breakdown & get_recipe_cost con VAINILLA sin exp-2 en expenses -> costoRefUSD = 0.4 (NUNCA 20)
+const vainillaBotRes = computeRecipeCostBreakdown({
+  question: '¿Cuánto cuesta hacer la torta de vainilla grande?',
+  intent: { intencion: 'costo_receta', receta: 'VAINILLA (Torta Grande)', confianza: 'alta' },
+  recipes: [vainillaSeed],
+  expenses: [],
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(vainillaBotRes.costos?.empaqueUSD, 0.4);
+assert.equal(vainillaBotRes.costos?.costoTotalUSD, 4.99);
+const vainillaBaseIng = vainillaBotRes.ingredientesCompletos?.find((i) =>
+  i.nombre.includes('Bases de Torta')
+);
+assert.equal(vainillaBaseIng?.costoRefUSD, 0.4, 'Bot ingredient reference cost must be $0.40, never $20.00');
+assert.equal(vainillaBaseIng?.unidadRef, 'unidad');
+assert.equal(vainillaBaseIng?.costoUSD, 0.4);
+
+const vainillaToolOutcome = await executeAdvisorToolCall(
+  'get_recipe_cost',
+  { receta: 'VAINILLA (Torta Grande)' },
+  {
+    message: 'cuanto cuesta la vainilla grande',
+    recipes: [vainillaSeed],
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: [],
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  }
+);
+assert.equal(vainillaToolOutcome.status, 'ok');
+assert.equal(vainillaToolOutcome.modelPayload?.costoTotalUSD, 4.99);
+
+// (b) TORTA FRÍA DE FRESA (Domo $1.52) sin cambios, y manuales preservados tal cual
+const tortaFriaSeed = INITIAL_RECIPES.find((r) => r.id === 'rec-torta-fria-fresa')!;
+const tortaFriaRecalc = recalculateRecipeCosts(tortaFriaSeed, [], EUR_RATE);
+assert.equal(tortaFriaRecalc.costoEmpaqueUSD, 1.52, 'Domo $1.52 must remain $1.52');
+const manualEggsInVainilla = vainillaWithoutExpenses.ingredientes.find((i) => i.id === 'ing-v3')!;
+assert.equal(manualEggsInVainilla.origenPrecio, 'manual');
+assert.equal(manualEggsInVainilla.costoTotalUSD, 0.9, 'Manual ingredient cost must be preserved as-is');
+
+// (c) Compras en pack (nuez 2 paquetes, cartón de 30 huevos, g vs kg)
+const nuezPackExpense = makeExpense({
+  id: 'exp-nuez-2p',
+  nombre: 'Nuez pelada',
+  cantidad: 2,
+  unidad: 'paquetes',
+  pesoOContenido: '2 paquetes',
+  costoUSD: 6.0,
+  costoBs: 6.0 * USD_RATE,
+  tasaDolar: USD_RATE,
+});
+const nuezAnalysis = analyzeExpenseUnitCost(nuezPackExpense);
+assert.ok(nuezAnalysis, 'analyzeExpenseUnitCost must parse 2 paquetes of Nuez');
+assert.equal(nuezAnalysis.unitReferenceCostUSD, 3.0, 'Nuez 2 paquetes at $6 must be $3.00/u');
+
+const cartonHuevosExpense = makeExpense({
+  id: 'exp-huevos-30u',
+  nombre: 'Huevos blancos',
+  cantidad: 1,
+  unidad: 'carton30',
+  pesoOContenido: 'cartón de 30 huevos',
+  costoUSD: 4.5,
+  costoBs: 4.5 * USD_RATE,
+  tasaDolar: USD_RATE,
+});
+const huevosAnalysis = analyzeExpenseUnitCost(cartonHuevosExpense);
+assert.ok(huevosAnalysis);
+assert.equal(huevosAnalysis.unitReferenceCostUSD, 0.15, 'Cartón 30 huevos at $4.50 must be $0.15/u');
+
+// Saved multi-unit purchase-linked ingredients WITHOUT matching expense in array
+const packRecipe: Recipe = {
+  id: 'rec-pack-test',
+  nombre: 'TORTA DE NUEZ TEST',
+  tipo: 'grande',
+  rendimientoPorciones: 12,
+  precioVentaUSD: 18,
+  ingredientes: [
+    {
+      id: 'ing-pack-nuez',
+      nombreInsumo: 'Nuez',
+      categoriaItem: 'materia_prima',
+      cantidadConsumo: 1,
+      unidadConsumo: 'unidad',
+      cantidadCompraReferencia: 2,
+      unidadCompraReferencia: 'paquetes',
+      costoCompraUSD: 6.0,
+      costoUnitarioBaseUSD: 0, // Incluso si faltara costoUnitarioBaseUSD, debe dividir 6 / 2 = $3
+      costoTotalUSD: 3.0,
+      costoTotalBs: 3000,
+      origenPrecio: 'menor_precio',
+    },
+    {
+      id: 'ing-pack-harina-2kg',
+      nombreInsumo: 'Harina especial',
+      categoriaItem: 'materia_prima',
+      cantidadConsumo: 500,
+      unidadConsumo: 'g',
+      cantidadCompraReferencia: 2,
+      unidadCompraReferencia: 'kg',
+      costoCompraUSD: 4.0,
+      costoUnitarioBaseUSD: 0, // 4 / 2000 g = $0.002/g ($2/kg) -> 500g = $1.00
+      costoTotalUSD: 1.0,
+      costoTotalBs: 1000,
+      origenPrecio: 'menor_precio',
+    },
+  ],
+  costoTotalProduccionUSD: 4.0,
+  costoTotalProduccionBs: 4000,
+  costoPorPorcionUSD: 0.33,
+  costoPorPorcionBs: 333,
+  margenGananciaPorcentaje: 77.8,
+  gananciaEstimadaUSD: 14.0,
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+};
+const packRecalc = recalculateRecipeCosts(packRecipe, [], EUR_RATE);
+assert.equal(packRecalc.ingredientes[0].costoTotalUSD, 3.0, 'Nuez 2 paquetes -> $3.00 c/u');
+assert.equal(packRecalc.ingredientes[0].costoCompraUSD, 3.0, 'Normalized ref cost for Nuez must be $3.00');
+assert.equal(packRecalc.ingredientes[1].costoTotalUSD, 1.0, '500g from 2kg ($4) -> $1.00');
+assert.equal(packRecalc.ingredientes[1].costoCompraUSD, 2.0, 'Normalized ref cost for Harina must be $2.00/kg');
+
+// TORTA TRES LECHES eggs (cantidadCompraReferencia: 30, costoCompraUSD: 4.25) recalculated with empty expenses
+const tresLechesSeed = INITIAL_RECIPES.find((r) => r.id === 'rec-torta-tres-leches')!;
+const tresLechesRecalc = recalculateRecipeCosts(tresLechesSeed, [], EUR_RATE);
+assert.equal(
+  Number((tresLechesRecalc.ingredientes.find((i) => i.id === 'ing-tl-1')?.costoTotalUSD || 0).toFixed(2)),
+  0.85,
+  '6 eggs from $4.25 carton must stay $0.85 (never $25.50)'
+);
+assert.equal(
+  getNormalizedIngredientUnitRef(tresLechesSeed.ingredientes.find((i) => i.id === 'ing-tl-1')!).unitReferenceCostUSD,
+  0.141667,
+  'Normalized unit cost for Tres Leches eggs must be $0.141667/u'
+);
+
+console.log('✅ All 40+ regression checks (including multi-unit purchase normalization and strict Recetario/Catálogo separation) passed!');
+

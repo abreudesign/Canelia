@@ -21,6 +21,7 @@ import {
   analyzeExpenseUnitCost,
   computeCakePortionProjections,
   computePriceScenarioProjections,
+  getNormalizedIngredientUnitRef,
   isPreparationRecipe,
   normalizeText,
   recalculateAllRecipes,
@@ -1012,15 +1013,18 @@ export function buildAdvisorContextSnapshot(params: {
       gananciaActualUSD: Number((rec.gananciaEstimadaUSD || 0).toFixed(2)),
       opcionesPrecio: priceScenarios,
       divisionPorPedazos: cakePortions,
-      ingredientes: (rec.ingredientes || []).map((ing) => ({
-        nombre: ing.nombreInsumo,
-        cantidad: ing.cantidadConsumo,
-        unidad: ing.unidadConsumo,
-        categoria: ing.categoriaItem || 'materia_prima',
-        costoRefUSD: Number((ing.costoCompraUSD || 0).toFixed(2)),
-        unidadRef: ing.unidadCompraReferencia,
-        costoRecetaUSD: Number((ing.costoTotalUSD || 0).toFixed(2)),
-      })),
+      ingredientes: (rec.ingredientes || []).map((ing) => {
+        const unitRef = getNormalizedIngredientUnitRef(ing);
+        return {
+          nombre: ing.nombreInsumo,
+          cantidad: ing.cantidadConsumo,
+          unidad: ing.unidadConsumo,
+          categoria: ing.categoriaItem || 'materia_prima',
+          costoRefUSD: Number(unitRef.unitReferenceCostUSD.toFixed(2)),
+          unidadRef: unitRef.unitReferenceLabel,
+          costoRecetaUSD: Number((ing.costoTotalUSD || 0).toFixed(2)),
+        };
+      }),
     };
   });
 

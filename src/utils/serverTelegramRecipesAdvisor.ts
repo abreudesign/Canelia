@@ -12,6 +12,7 @@ import {
   computePriceScenarioProjections,
   computeRecipeEscandalloSummary,
   findCheapestExpenseForIngredient,
+  getNormalizedIngredientUnitRef,
   normalizeText,
   recalculateAllRecipes,
 } from './recipeCostEngine.js';
@@ -268,13 +269,14 @@ export function computeRecipeCostBreakdown(params: {
   const baseForPct = totalUSD > 0 ? totalUSD : 1;
   const ingredientesCompletos = (matched.ingredientes || []).map((ing) => {
     const ingUsd = Number((ing.costoTotalUSD || 0).toFixed(2));
+    const unitRef = getNormalizedIngredientUnitRef(ing);
     return {
       nombre: ing.nombreInsumo,
       cantidad: ing.cantidadConsumo,
       unidad: ing.unidadConsumo,
       categoria: ing.categoriaItem || 'materia_prima',
-      costoRefUSD: Number((ing.costoCompraUSD || 0).toFixed(2)),
-      unidadRef: ing.unidadCompraReferencia || ing.unidadConsumo,
+      costoRefUSD: Number(unitRef.unitReferenceCostUSD.toFixed(2)),
+      unidadRef: unitRef.unitReferenceLabel,
       costoUSD: ingUsd,
       costoBs: Math.round(ingUsd * safeUsd),
       porcentajeDelCosto: Number((((ing.costoTotalUSD || 0) / baseForPct) * 100).toFixed(1)),

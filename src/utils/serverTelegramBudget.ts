@@ -14,6 +14,7 @@ import {
   calculateIngredientCost,
   computeRecipeEscandalloSummary,
   findCheapestExpenseForIngredient,
+  getNormalizedIngredientUnitRef,
   isPackagingItem,
   isPreparationRecipe,
   normalizeText,
@@ -438,30 +439,20 @@ export function findFallbackIngredientPriceInRecipes(
       else if (targetTokens.length > 0 && targetTokens.every((t) => ingNorm.includes(t))) score = 4;
 
       if (score > 0) {
-        const uRef = (ing.unidadCompraReferencia || 'kg').toLowerCase();
-        const baseUnit: 'g' | 'ml' | 'unidad' =
-          uRef === 'l' || uRef === 'ml'
-            ? 'ml'
-            : uRef === 'unidad' || uRef === 'unidades'
-            ? 'unidad'
-            : 'g';
-        const refLabel: 'kg' | 'L' | 'unidad' =
-          baseUnit === 'ml' ? 'L' : baseUnit === 'unidad' ? 'unidad' : 'kg';
-        const refCost =
-          ing.costoCompraUSD && ing.costoCompraUSD > 0
-            ? ing.costoCompraUSD
-            : baseUnit === 'unidad'
-            ? ing.costoUnitarioBaseUSD
-            : ing.costoUnitarioBaseUSD * 1000;
+        const unitRef = getNormalizedIngredientUnitRef(ing);
+        if (unitRef.costoBaseUSD <= 0) continue;
+        const baseUnit = unitRef.baseUnit;
+        const refLabel = unitRef.unitReferenceLabel;
+        const refCost = unitRef.unitReferenceCostUSD;
 
         const analysis: UnitCostAnalysis = {
           baseUnit,
-          costoBaseUSD: ing.costoUnitarioBaseUSD,
+          costoBaseUSD: unitRef.costoBaseUSD,
           unitReferenceCostUSD: Number(refCost.toFixed(4)),
           unitReferenceLabel: refLabel,
-          cantidadCompra: ing.cantidadCompraReferencia || 1,
+          cantidadCompra: 1,
           unidadCompra: refLabel,
-          costoCompraUSD: refCost,
+          costoCompraUSD: Number(refCost.toFixed(4)),
           descripcionCompra: `${ing.nombreInsumo} (ref. receta "${rec.nombre}": $${refCost.toFixed(2)}/${refLabel})`,
           expenseId: ing.matchedExpenseId || rec.id,
           fechaCompra: '',

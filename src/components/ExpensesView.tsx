@@ -61,6 +61,7 @@ import {
   detectRecipeIngredientForExpense, 
   doesIngredientMatchTarget,
   getAllUniqueRecipeIngredients, 
+  getNormalizedIngredientUnitRef,
   analyzeExpenseUnitCost,
   POPULAR_BAKERY_INGREDIENTS,
   normalizeText
@@ -2646,6 +2647,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
                   const matchingIng = r.ingredientes.find((i) =>
                     doesIngredientMatchTarget(i.nombreInsumo, effectiveTarget)
                   );
+                  const prevUnitRef = matchingIng ? getNormalizedIngredientUnitRef(matchingIng) : null;
                   return (
                     <li key={r.id} className="py-2 flex items-center justify-between">
                       <div>
@@ -2656,7 +2658,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
                       </div>
                       <div className="text-right">
                         <span className="text-[11px] text-slate-400 block line-through">
-                          ${matchingIng?.costoCompraUSD ? matchingIng.costoCompraUSD.toFixed(2) : '0.00'}
+                          ${prevUnitRef && prevUnitRef.unitReferenceCostUSD > 0 ? `${prevUnitRef.unitReferenceCostUSD.toFixed(2)} / ${prevUnitRef.unitReferenceLabel}` : '0.00'}
                         </span>
                         <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
                           → ${unitRefUSD.toFixed(2)} / {unitRefLabel}

@@ -201,16 +201,18 @@ export function analyzeExpenseUnitCost(expense: ExpenseItem): UnitCostAnalysis |
       const unitPackMatch =
         normPeso.match(/(\d+)\s*(?:piezas?|unidades?|pzas?|u\b|bolsas?|vasos?|tarrinas?|domos?|bases?)/) ||
         normNombre.match(/(\d+)\s*(?:piezas?|unidades?|pzas?|u\b|bolsas?|vasos?|tarrinas?|domos?|bases?)/) ||
-        normPeso.match(/(?:^|\s)(?:de|x|con)\s*(\d+)\b/) ||
-        normNombre.match(/(?:^|\s)x\s*(\d+)\b/);
+        normPeso.match(/(?:^|\s)(?:de|x|con)\s*(\d+)(?!\s*(?:cm|mm|m\b|pulg|in\b|kg|g|gr|l|ml|cc|%))\b/) ||
+        normNombre.match(/(?:^|\s)x\s*(\d+)(?!\s*(?:cm|mm|m\b|pulg|in\b|kg|g|gr|l|ml|cc|%))\b/);
       const packCount = unitPackMatch?.[1] ? parseInt(unitPackMatch[1], 10) : 0;
+      const isDocena = normUnit.includes('docena');
+      const docenaMultiplier = isDocena ? (normUnit.includes('media') ? 6 : 12) : 0;
       const isPackUnit =
         normUnit.includes('paquete') ||
         normUnit.includes('bulto') ||
         normUnit.includes('caja') ||
         normUnit.includes('bolsa') ||
         normUnit.includes('pack') ||
-        normUnit.includes('docena');
+        isDocena;
       const isGenericUnitWord =
         normUnit.includes('unidad') ||
         normUnit === 'u' ||
@@ -221,6 +223,8 @@ export function analyzeExpenseUnitCost(expense: ExpenseItem): UnitCostAnalysis |
 
       if (packCount > 1 && isPackUnit) {
         totalUnits = Math.abs(packCount - cantidad) < 0.001 ? cantidad : cantidad * packCount;
+      } else if (docenaMultiplier > 1 && packCount <= 1) {
+        totalUnits = cantidad * docenaMultiplier;
       } else if (packCount > 1 && isGenericUnitWord && cantidad <= 3) {
         totalUnits = cantidad * packCount;
       } else {
@@ -639,6 +643,140 @@ export function computeRecipeEscandalloSummary(params: {
 }
 
 /**
+ * Normalizes any saved RecipeIngredient's reference cost to a canonical 1-unit / 1-kg / 1-L price.
+ * Never returns raw bulk purchase totals (costoCompraUSD) when cantidadCompraReferencia > 1.
+ */
+export function getNormalizedIngredientUnitRef(ing: RecipeIngredient): {
+  baseUnit: 'g' | 'ml' | 'unidad';
+  unitReferenceLabel: 'kg' | 'L' | 'unidad';
+  costoBaseUSD: number;
+  unitReferenceCostUSD: number;
+} {
+  const normRef = normalizeText(ing.unidadCompraReferencia || '');
+  const consUnit = ing.unidadConsumo;
+
+  const isLiquidRef =
+    normRef === 'l' ||
+    normRef === 'lt' ||
+    normRef === 'lts' ||
+    normRef === 'litro' ||
+    normRef === 'litros' ||
+    normRef === 'ml' ||
+    normRef === 'cc' ||
+    normRef === 'mililitro' ||
+    normRef === 'mililitros';
+  const isWeightRef =
+    normRef === 'g' ||
+    normRef === 'gr' ||
+    normRef === 'gramo' ||
+    normRef === 'gramos' ||
+    normRef === 'kg' ||
+    normRef === 'kilo' ||
+    normRef === 'kilos' ||
+    normRef === 'kilogramo' ||
+    normRef === 'kilogramos';
+
+  let baseUnit: 'g' | 'ml' | 'unidad';
+  let unitReferenceLabel: 'kg' | 'L' | 'unidad';
+
+  if (isLiquidRef) {
+    baseUnit = 'ml';
+    unitReferenceLabel = 'L';
+  } else if (isWeightRef) {
+    baseUnit = 'g';
+    unitReferenceLabel = 'kg';
+  } else if (normRef) {
+    baseUnit = 'unidad';
+    unitReferenceLabel = 'unidad';
+  } else if (consUnit === 'ml' || consUnit === 'l') {
+    baseUnit = 'ml';
+    unitReferenceLabel = 'L';
+  } else if (
+    consUnit === 'g' ||
+    consUnit === 'kg' ||
+    consUnit === 'cucharada' ||
+    consUnit === 'taza' ||
+    consUnit === 'pizca'
+  ) {
+    baseUnit = 'g';
+    unitReferenceLabel = 'kg';
+  } else {
+    baseUnit = 'unidad';
+    unitReferenceLabel = 'unidad';
+  }
+
+  const rawQtyRef = Number(ing.cantidadCompraReferencia);
+  const qtyRef = Number.isFinite(rawQtyRef) && rawQtyRef > 0 ? rawQtyRef : 1;
+  const packMatch = normRef.match(/(\d+)\s*(?:unidades?|huevos?|pzas?|piezas?|u\b|bases?|domos?|bolsas?)/);
+  const packSizeFromRef = packMatch?.[1] ? parseInt(packMatch[1], 10) : 0;
+  const effectiveQtyRef = baseUnit === 'unidad' && qtyRef === 1 && packSizeFromRef > 1 ? packSizeFromRef : qtyRef;
+
+  let refQtyInBase = effectiveQtyRef;
+  if (baseUnit === 'g') {
+    const isGramRef = normRef === 'g' || normRef === 'gr' || normRef === 'gramo' || normRef === 'gramos';
+    refQtyInBase = isGramRef ? effectiveQtyRef : effectiveQtyRef * 1000;
+  } else if (baseUnit === 'ml') {
+    const isMlRef = normRef === 'ml' || normRef === 'cc' || normRef === 'mililitro' || normRef === 'mililitros';
+    refQtyInBase = isMlRef ? effectiveQtyRef : effectiveQtyRef * 1000;
+  }
+
+  const savedBase = Number(ing.costoUnitarioBaseUSD) || 0;
+  const purchaseTotal = Number(ing.costoCompraUSD) || 0;
+  const computedBase = purchaseTotal > 0 && refQtyInBase > 0 ? purchaseTotal / refQtyInBase : 0;
+
+  let costoBaseUSD = 0;
+  if (savedBase > 0) {
+    // Guard against stale multi-unit rows where costoUnitarioBaseUSD accidentally stored the un-divided bulk purchase total
+    const looksInflatedFromBulk =
+      ing.origenPrecio !== 'manual' &&
+      effectiveQtyRef > 1 &&
+      computedBase > 0 &&
+      savedBase > computedBase * 1.1;
+    costoBaseUSD = looksInflatedFromBulk ? computedBase : savedBase;
+  } else if (computedBase > 0) {
+    costoBaseUSD = computedBase;
+  }
+
+  const unitReferenceCostUSD =
+    baseUnit === 'unidad' ? costoBaseUSD : costoBaseUSD * 1000;
+
+  return {
+    baseUnit,
+    unitReferenceLabel,
+    costoBaseUSD,
+    unitReferenceCostUSD,
+  };
+}
+
+/**
+ * Builds a canonical UnitCostAnalysis from an already-saved RecipeIngredient when no matching ExpenseItem is in memory.
+ * Guarantees purchase-linked multi-unit ingredients keep their per-unit cost (costoCompraUSD / cantidadCompraReferencia).
+ */
+export function buildFallbackAnalysisFromSavedIngredient(ing: RecipeIngredient): UnitCostAnalysis | null {
+  const norm = getNormalizedIngredientUnitRef(ing);
+  if (norm.costoBaseUSD <= 0 && (ing.costoCompraUSD || 0) <= 0) {
+    return null;
+  }
+
+  const unitRefRounded = Number(norm.unitReferenceCostUSD.toFixed(4));
+  return {
+    baseUnit: norm.baseUnit,
+    costoBaseUSD: norm.costoBaseUSD,
+    unitReferenceCostUSD: unitRefRounded,
+    unitReferenceLabel: norm.unitReferenceLabel,
+    cantidadCompra: 1,
+    unidadCompra: norm.unitReferenceLabel,
+    costoCompraUSD: unitRefRounded,
+    descripcionCompra:
+      ing.insumoGastoDetalle ||
+      `${ing.nombreInsumo} ($${norm.unitReferenceCostUSD.toFixed(2)}/${norm.unitReferenceLabel})`,
+    expenseId: ing.matchedExpenseId || '',
+    fechaCompra: '',
+    proveedor: '',
+  };
+}
+
+/**
  * Recalculates a recipe's ingredient costs and production totals against the latest expenses
  * Preserves explicit 'manual' ingredient entries while updating Bs conversion using recipe's applied rate or Euro base rate.
  */
@@ -672,11 +810,15 @@ export function recalculateRecipeCosts(
       expenseAnalysis = findCheapestExpenseForIngredient(ing.nombreInsumo, expenses);
     }
 
+    // If no live expense matched, fall back to the saved ingredient's normalized unit cost
+    // (NEVER pass raw bulk costoCompraUSD as a 1-unit price)
+    const effectiveAnalysis = expenseAnalysis || buildFallbackAnalysisFromSavedIngredient(ing);
+
     const calculated = calculateIngredientCost(
       ing.cantidadConsumo,
       ing.unidadConsumo,
-      expenseAnalysis,
-      ing.costoCompraUSD,
+      effectiveAnalysis,
+      effectiveAnalysis ? undefined : getNormalizedIngredientUnitRef(ing).unitReferenceCostUSD,
       effectiveTasa
     );
 
@@ -689,7 +831,7 @@ export function recalculateRecipeCosts(
       costoUnitarioBaseUSD: calculated.costoUnitarioBaseUSD,
       costoTotalUSD: calculated.costoTotalUSD,
       costoTotalBs: calculated.costoTotalBs,
-      origenPrecio: calculated.origenPrecio,
+      origenPrecio: effectiveAnalysis ? 'menor_precio' : calculated.origenPrecio,
       insumoGastoDetalle: calculated.insumoGastoDetalle,
     };
   });

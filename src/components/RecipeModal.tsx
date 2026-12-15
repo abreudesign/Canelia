@@ -9,10 +9,12 @@ import {
 } from '../types';
 import {
   analyzeExpenseUnitCost,
+  buildFallbackAnalysisFromSavedIngredient,
   buildTortaGrandePinaTemplate,
   calculateIngredientCost,
   computeRecipeEscandalloSummary,
   findCheapestExpenseForIngredient,
+  getNormalizedIngredientUnitRef,
   isPackagingItem,
   normalizeText,
 } from '../utils/recipeCostEngine';
@@ -211,43 +213,43 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
             if (!analysis) {
               analysis = findCheapestExpenseForIngredient(ing.nombreInsumo, expenses);
             }
-            if (analysis) {
+            const effectiveAnalysis = analysis || buildFallbackAnalysisFromSavedIngredient(ing);
+            if (effectiveAnalysis) {
               const calc = calculateIngredientCost(
                 ing.cantidadConsumo,
                 ing.unidadConsumo,
-                analysis,
-                ing.costoCompraUSD,
+                effectiveAnalysis,
+                undefined,
                 editRate
               );
               return {
                 ...ing,
                 categoriaItem: baseCat,
-                matchedExpenseId: calc.matchedExpenseId,
+                matchedExpenseId: calc.matchedExpenseId || ing.matchedExpenseId,
                 cantidadCompraReferencia: calc.cantidadCompraReferencia,
                 unidadCompraReferencia: calc.unidadCompraReferencia,
                 costoCompraUSD: calc.costoCompraUSD,
                 costoUnitarioBaseUSD: calc.costoUnitarioBaseUSD,
                 costoTotalUSD: calc.costoTotalUSD,
                 costoTotalBs: calc.costoTotalBs,
-                origenPrecio: calc.origenPrecio,
+                origenPrecio: 'menor_precio',
                 insumoGastoDetalle: calc.insumoGastoDetalle,
               };
             }
           }
           // Normalize legacy manual rows that stored bulk reference (e.g. 30 eggs = $4.50 -> 1 unit = $0.15)
           if (ing.cantidadCompraReferencia > 1 && ing.costoCompraUSD > 0) {
-            const unitRefCost = Number(
-              (ing.costoUnitarioBaseUSD && ing.costoUnitarioBaseUSD > 0 && (ing.unidadConsumo === 'unidad' || ing.unidadConsumo === 'rodaja')
-                ? ing.costoUnitarioBaseUSD
-                : ing.costoCompraUSD / ing.cantidadCompraReferencia
-              ).toFixed(2)
-            );
+            const unitRef = getNormalizedIngredientUnitRef(ing);
             return {
               ...ing,
               categoriaItem: baseCat,
               cantidadCompraReferencia: 1,
-              unidadCompraReferencia: ing.unidadConsumo === 'rodaja' ? 'rodaja' : 'unidad',
-              costoCompraUSD: unitRefCost,
+              unidadCompraReferencia:
+                ing.unidadConsumo === 'rodaja' && unitRef.unitReferenceLabel === 'unidad'
+                  ? 'rodaja'
+                  : unitRef.unitReferenceLabel,
+              costoCompraUSD: Number(unitRef.unitReferenceCostUSD.toFixed(2)),
+              costoUnitarioBaseUSD: unitRef.costoBaseUSD,
             };
           }
           return {
@@ -364,18 +366,20 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
     } else if (field === 'matchedExpenseId') {
       const expId = String(value || '');
       if (!expId) {
-        // Disconnect from expense -> keep current 1-unit price in manual mode
+        // Disconnect from expense -> keep current normalized 1-unit price in manual mode
+        const normalizedRefUSD = Number(getNormalizedIngredientUnitRef(current).unitReferenceCostUSD.toFixed(2));
         current.matchedExpenseId = undefined;
         current.origenPrecio = 'manual';
         const calc = calculateIngredientCost(
           Number(current.cantidadConsumo) || 0,
           current.unidadConsumo,
           null,
-          current.costoCompraUSD ?? 0,
+          normalizedRefUSD,
           effectiveRate
         );
         current.cantidadCompraReferencia = calc.cantidadCompraReferencia;
         current.unidadCompraReferencia = calc.unidadCompraReferencia;
+        current.costoCompraUSD = calc.costoCompraUSD;
         current.costoUnitarioBaseUSD = calc.costoUnitarioBaseUSD;
         current.costoTotalUSD = calc.costoTotalUSD;
         current.costoTotalBs = calc.costoTotalBs;
@@ -452,7 +456,7 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
         Number(current.cantidadConsumo) || 0,
         current.unidadConsumo,
         analysis,
-        current.costoCompraUSD,
+        getNormalizedIngredientUnitRef(current).unitReferenceCostUSD,
         effectiveRate
       );
       current.matchedExpenseId = calc.matchedExpenseId;
@@ -469,24 +473,25 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
     } else if (field === 'cantidadConsumo' || field === 'unidadConsumo') {
       if (current.origenPrecio === 'menor_precio') {
         const linkedExp = current.matchedExpenseId ? expenses.find((e) => e.id === current.matchedExpenseId) : undefined;
-        const analysis = linkedExp
-          ? analyzeExpenseUnitCost(linkedExp)
-          : findCheapestExpenseForIngredient(current.nombreInsumo, expenses);
+        const analysis =
+          (linkedExp ? analyzeExpenseUnitCost(linkedExp) : null) ||
+          findCheapestExpenseForIngredient(current.nombreInsumo, expenses) ||
+          buildFallbackAnalysisFromSavedIngredient(current);
         const calc = calculateIngredientCost(
           Number(current.cantidadConsumo) || 0,
           current.unidadConsumo,
           analysis,
-          current.costoCompraUSD,
+          getNormalizedIngredientUnitRef(current).unitReferenceCostUSD,
           effectiveRate
         );
-        current.matchedExpenseId = calc.matchedExpenseId;
+        current.matchedExpenseId = calc.matchedExpenseId || current.matchedExpenseId;
         current.cantidadCompraReferencia = calc.cantidadCompraReferencia;
         current.unidadCompraReferencia = calc.unidadCompraReferencia;
         current.costoCompraUSD = calc.costoCompraUSD;
         current.costoUnitarioBaseUSD = calc.costoUnitarioBaseUSD;
         current.costoTotalUSD = calc.costoTotalUSD;
         current.costoTotalBs = calc.costoTotalBs;
-        current.origenPrecio = calc.origenPrecio;
+        current.origenPrecio = analysis ? 'menor_precio' : calc.origenPrecio;
         current.insumoGastoDetalle = calc.insumoGastoDetalle;
       } else {
         // Manual row: keep manual 1-unit price or scale proportional cost without overwriting with bulk expenses
@@ -502,11 +507,12 @@ export const RecipeModal: React.FC<RecipeModalProps> = ({
             newQty,
             current.unidadConsumo,
             null,
-            current.costoCompraUSD ?? 0,
+            getNormalizedIngredientUnitRef(current).unitReferenceCostUSD,
             effectiveRate
           );
           current.cantidadCompraReferencia = calc.cantidadCompraReferencia;
           current.unidadCompraReferencia = calc.unidadCompraReferencia;
+          current.costoCompraUSD = calc.costoCompraUSD;
           current.costoUnitarioBaseUSD = calc.costoUnitarioBaseUSD;
           current.costoTotalUSD = calc.costoTotalUSD;
           current.costoTotalBs = calc.costoTotalBs;
