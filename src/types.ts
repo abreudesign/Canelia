@@ -247,7 +247,7 @@ export interface TelegramExpenseDraftItem {
 
 export interface TelegramExpenseDraft {
   id: string;
-  draftKind: 'expense' | 'intent_resolution' | 'quotation';
+  draftKind: 'expense' | 'intent_resolution' | 'quotation' | 'sale';
   chatId: string;
   messageId?: number;
   fromUser?: string;
@@ -272,6 +272,10 @@ export interface TelegramExpenseDraft {
     adicionalesNombres?: string[];
     faltantes?: string[];
     resumenHtml?: string;
+  };
+  saleDraft?: {
+    sale: Sale;
+    tasaCalculada?: boolean;
   };
   estado: 'pendiente' | 'confirmado' | 'cancelado';
   createdExpenseIds?: string[];

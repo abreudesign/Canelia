@@ -17,7 +17,10 @@ import {
   SupplierObservedPrice,
 } from '../types.js';
 import { isPreparationRecipe, normalizeText, recalculateAllRecipes } from './recipeCostEngine.js';
-import { isPriceWatchTelegramMessage } from './serverTelegramExpenses.js';
+import {
+  isPriceWatchTelegramMessage,
+  looksLikeRecipeIngredientList,
+} from './serverTelegramExpenses.js';
 import {
   extractProductFamilyDisplay,
   extractProductFamilyKey,
@@ -28,10 +31,14 @@ import {
   CANONICAL_CAKE_SIZES,
   computeOrderBudgetFromFirebase,
   CustomOrderBudgetCalculation,
+  extractCustomOrderProductHeader,
+  extractDistinctiveProductTokens,
+  fallbackParseIngredientsFromText,
   findBestCatalogMatch,
+  hasSharedProductToken,
   isCakeSizeFragment,
   isQuestionOrSalesFragment,
-  matchExistingRecipeForBudget,
+  resolveProductFirst,
   stripQuestionClauses,
 } from './serverTelegramBudget.js';
 import {
@@ -41,7 +48,9 @@ import {
 import {
   analyzeIngredientQuery,
   analyzeSupplierPriceComparison,
+  cleanProductHintForObserved,
   evaluateSupermarketOffer,
+  extractSupplierFallbackFromObservedText,
   IngredientQueryResult,
   PriceComparisonAdvisorResult,
   SupermarketOfferEvaluation,
@@ -73,6 +82,7 @@ export interface ParsedIntentIngredient {
   nombre: string;
   cantidad?: number;
   unidad?: string;
+  seccion?: string;
 }
 
 export type AdvisorToolName =
@@ -123,6 +133,16 @@ export interface TelegramInlineKeyboardButton {
 
 export interface TelegramInlineKeyboardMarkup {
   inline_keyboard: TelegramInlineKeyboardButton[][];
+}
+
+export function stripNumberedOptionLines(text: string): string {
+  if (!text) return '';
+  return text
+    .split('\n')
+    .filter((line) => !/^\s*(?:[•*-]\s*)?\d+[.)]\s+\S/.test(line.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function buildClarificationInlineKeyboard(
@@ -613,66 +633,57 @@ function extractInlineIngredientsSimple(
   rawText: string,
   activeAddOns: AddOn[] = []
 ): ParsedIntentIngredient[] | undefined {
-  const cleanSource = stripQuestionClauses(rawText);
-  const llevaMatch = cleanSource.match(/\blleva\s+(.+)$/i) || cleanSource.match(/:\s*(.+)$/);
-  const body = (llevaMatch?.[1] || '').trim();
-  if (!body) return undefined;
-
-  const parts = body
-    .split(/,|\n|\sy\s/i)
-    .map((p) => p.trim())
-    .filter((p) => p.length >= 2);
-  if (parts.length === 0) return undefined;
-
-  const parsed: ParsedIntentIngredient[] = [];
-  for (const part of parts) {
-    if (isQuestionOrSalesFragment(part) || isCakeSizeFragment(part)) {
-      continue;
-    }
-    const cleanPart = part.replace(/^(?:lleva|con|de|un|una|unos|unas)\s+/i, '').trim();
-    if (!cleanPart || isQuestionOrSalesFragment(cleanPart) || isCakeSizeFragment(cleanPart)) {
-      continue;
-    }
-
-    const isAddon = activeAddOns.some((a) => {
-      const na = normalizeText(a.nombre);
-      const np = normalizeText(cleanPart);
-      return Boolean(na && np && (na === np || na.includes(np) || (np.length >= 4 && np.includes(na))));
-    });
-    if (isAddon) continue;
-
-    const qtyFirst = cleanPart.match(
-      /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|unidades?|u|huevos?)?\s*(?:de\s+)?(.+)$/i
-    );
-    if (qtyFirst?.[1] && qtyFirst?.[3]) {
-      const cantidad = parseFloat(qtyFirst[1].replace(',', '.'));
-      const rawUnit = qtyFirst[2]?.toLowerCase();
-      const nombre = qtyFirst[3].trim();
-      if (isQuestionOrSalesFragment(nombre) || isCakeSizeFragment(nombre)) {
-        continue;
-      }
-      if (rawUnit && /^huevos?$/i.test(rawUnit)) {
-        parsed.push({ nombre: `${rawUnit} ${nombre}`.trim(), cantidad, unidad: 'unidad' });
-      } else {
-        parsed.push({
-          nombre,
-          cantidad: Number.isFinite(cantidad) && cantidad > 0 ? cantidad : undefined,
-          unidad: rawUnit,
-        });
-      }
-      continue;
-    }
-    parsed.push({ nombre: cleanPart });
-  }
+  const parsed = fallbackParseIngredientsFromText(rawText, activeAddOns);
   return parsed.length > 0 ? parsed : undefined;
+}
+
+function extractCustomHeaderDisplayName(headerText: string): string | undefined {
+  const norm = normalizeText(headerText);
+  const m = norm.match(
+    /\b((?:torta|tarta|ponque|bizcocho|quesillo|marquesa|cheesecake|galletas?|roles?|pie|pay)\s+(?:de\s+)?[a-z0-9\s]{2,40}?)(?:\s+(?:con|de\s+\d|para|que|y|en|a|ya|sacame|presupuest\w*|cotiz\w*|medidas)\b|$)/i
+  );
+  if (m?.[1]) {
+    const cleaned = m[1].trim();
+    if (cleaned && !isCakeSizeFragment(cleaned)) {
+      return cleaned
+        .split(/\s+/)
+        .map((w) => (w.length <= 2 ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+        .join(' ');
+    }
+  }
+
+  // Fallback for bare custom recipe title line (e.g. "Beso de Ángel" or "/presupuesto Beso de Ángel")
+  const stripped = norm
+    .replace(/^(?:presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame|receta)\s*(?:de|del|para)?\s+/i, '')
+    .trim();
+  const words = stripped.split(/\s+/).filter(Boolean);
+  if (
+    stripped &&
+    words.length >= 1 &&
+    words.length <= 5 &&
+    !isCakeSizeFragment(stripped) &&
+    !/^(?:cuanto|como|donde|cual|dime|calcula|medidas)\b/.test(stripped)
+  ) {
+    return words
+      .map((w) => (w.length <= 2 ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+      .join(' ');
+  }
+  return undefined;
 }
 
 function findBestRecipeMatchDeterministic(
   message: string,
   recipes: Recipe[],
-  addOns: AddOn[] = []
+  addOns: AddOn[] = [],
+  catalog: ProductCatalogItem[] = []
 ): Recipe | null {
-  return matchExistingRecipeForBudget(undefined, message, recipes, addOns);
+  const res = resolveProductFirst({
+    query: message,
+    recipes,
+    catalog,
+    activeAddOns: addOns,
+  });
+  return res.kind === 'recipe' ? res.recipe : null;
 }
 
 /**
@@ -718,15 +729,16 @@ export function detectAdvisorIntentDeterministic(params: {
   // 2. Anotar precio observado en proveedor (NO es compra real)
   if (isPriceWatchTelegramMessage(cleanMsg, { isPhotoCaption: hasPhoto })) {
     const offer = extractOfferPriceFromText(cleanMsg);
-    const provMatch = cleanMsg.match(/\ben\s+(?:el\s+|la\s+)?([A-Za-z0-9áéíóúñÁÉÍÓÚÑ\s]{2,30})(?:\s+a\s+|\s+en\s+|$)/i);
+    const supHint = extractSupplierFallbackFromObservedText(cleanMsg, [], hasPhoto);
+    const prodHint = cleanProductHintForObserved(cleanMsg, supHint) || undefined;
     return {
       intencion: 'anotar_precio_proveedor',
-      producto: extractDeterministicIngredientHint(cleanMsg),
+      producto: prodHint,
       cantidad: offer.cantidad,
       unidad: offer.unidad,
       precioOferta: offer.precioOferta,
       monedaOferta: offer.monedaOferta,
-      proveedorOferta: provMatch?.[1]?.trim(),
+      proveedorOferta: supHint,
       confianza: 'alta',
       resolutionSource: 'deterministic',
     };
@@ -798,21 +810,48 @@ export function detectAdvisorIntentDeterministic(params: {
     }
   }
 
-  // 5. Presupuesto / cotización explícita con receta o ingredientes claros
-  if (/\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/.test(norm)) {
+  // 5. Presupuesto / cotización explícita o lista multi-línea de ingredientes con medidas
+  if (
+    /\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/.test(norm) ||
+    looksLikeRecipeIngredientList(cleanMsg)
+  ) {
     // Si pide explícitamente guardar una cotización ("guarda esa cotización"), delegar a Function Calling (save_quote)
     if (/\b(guarda|guardar|guardame|salva|confirma)\b/.test(norm)) {
       return null;
     }
-    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes, addOns);
     const ingredientes = extractInlineIngredientsSimple(cleanMsg, addOns);
-    const adicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
-    const pedazos = extractPedazosFromText(cleanMsg);
-    const tamano = extractSizeHintFromText(cleanMsg);
+    const hasCustomIngredients = Boolean(ingredientes && ingredientes.length >= 2);
+    const headerQuery = hasCustomIngredients ? extractCustomOrderProductHeader(cleanMsg) : cleanMsg;
+
+    const productRes = resolveProductFirst({
+      query: headerQuery,
+      recipes,
+      catalog,
+      activeAddOns: addOns,
+    });
+
+    if (productRes.kind === 'catalog_only' && (!ingredientes || ingredientes.length === 0)) {
+      return {
+        intencion: 'presupuesto_pedido',
+        receta: productRes.catalogItem.nombre,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+
+    const matchedRecipe = productRes.kind === 'recipe' ? productRes.recipe : null;
+    const customTitle = !matchedRecipe && hasCustomIngredients
+      ? extractCustomHeaderDisplayName(headerQuery)
+      : undefined;
+    const adicionales = hasCustomIngredients
+      ? extractActiveAddOnsMentioned(headerQuery, addOns)
+      : extractActiveAddOnsMentioned(cleanMsg, addOns);
+    const pedazos = extractPedazosFromText(headerQuery);
+    const tamano = extractSizeHintFromText(headerQuery);
     if (matchedRecipe || (ingredientes && ingredientes.length > 0)) {
       return {
         intencion: 'presupuesto_pedido',
-        receta: matchedRecipe?.nombre,
+        receta: matchedRecipe?.nombre || customTitle,
         ingredientes,
         adicionales,
         cantidad: pedazos,
@@ -904,7 +943,7 @@ export function detectAdvisorIntentDeterministic(params: {
     return null;
   }
 
-  // 9. Costo / presupuesto de receta cuando coincide con una receta de Firebase
+  // 9. Orden obligatorio: PRODUCTO PRIMERO (Recetario + Catálogo) y después tamaño/modificador
   if (
     /\b(cuanto\s+(?:me\s+)?cuesta(?:\s+hacer)?|costo\s+de|cuanto\s+sale\s+hacer|margen\s+de|en\s+cuanto.*vendo|a\s+cuanto.*vendo)\b/.test(
       norm
@@ -912,8 +951,27 @@ export function detectAdvisorIntentDeterministic(params: {
     hasRecipeWord ||
     hasExplicitSolePrep
   ) {
-    const matchedRecipe = findBestRecipeMatchDeterministic(cleanMsg, recipes, addOns);
-    if (matchedRecipe) {
+    const productRes = resolveProductFirst({
+      query: cleanMsg,
+      recipes,
+      catalog,
+      activeAddOns: addOns,
+    });
+
+    // (c) Si es ítem de Catálogo SIN receta en el Recetario -> responde precio Catálogo + sin receta y FIN (sin preguntas de tamaño)
+    if (productRes.kind === 'catalog_only') {
+      const asksSellingBudget =
+        /\b(vendo|vender|cobro|cobrar|presupuesto|cotiz\w*)\b/.test(norm);
+      return {
+        intencion: asksSellingBudget ? 'presupuesto_pedido' : 'costo_receta',
+        receta: productRes.catalogItem.nombre,
+        confianza: 'alta',
+        resolutionSource: 'deterministic',
+      };
+    }
+
+    if (productRes.kind === 'recipe') {
+      const matchedRecipe = productRes.recipe;
       const pedazos = extractPedazosFromText(cleanMsg);
       const tamano = extractSizeHintFromText(cleanMsg);
       const rawAdicionales = extractActiveAddOnsMentioned(cleanMsg, addOns);
@@ -944,23 +1002,8 @@ export function detectAdvisorIntentDeterministic(params: {
         confianza: 'alta',
         resolutionSource: 'deterministic',
       };
-    } else if (catalog && catalog.length > 0) {
-      const matchedCat = findBestCatalogMatch(cleanMsg, catalog);
-      if (matchedCat) {
-        const pedazos = extractPedazosFromText(cleanMsg);
-        const tamano = extractSizeHintFromText(cleanMsg);
-        const asksSellingBudget =
-          /\b(vendo|vender|cobro|cobrar|precio|cuesta|cuanto|vale|presupuesto|cotiz\w*)\b/.test(norm);
-        return {
-          intencion: asksSellingBudget ? 'presupuesto_pedido' : 'costo_receta',
-          receta: matchedCat.nombre,
-          cantidad: pedazos,
-          unidad: pedazos ? 'porciones' : tamano,
-          confianza: 'alta',
-          resolutionSource: 'deterministic',
-        };
-      }
     }
+
     // Si no coincide con receta ni catálogo -> delegar a Function Calling
     return null;
   }
@@ -1040,8 +1083,13 @@ function collectCloseIngredientCandidates(
 }
 
 export function collectCloseRecipeCandidates(searchText: string, recipes: Recipe[]): PendingClarificationOption[] {
+  const queryDistinctive = extractDistinctiveProductTokens(searchText || '');
+
   const scored = recipes
     .filter((r) => Boolean(r?.nombre))
+    .filter((r) =>
+      queryDistinctive.length === 0 ? true : hasSharedProductToken(searchText || '', r.nombre)
+    )
     .map((r) => ({
       recipe: r,
       isPrep: isPreparationRecipe(r),
@@ -1052,8 +1100,18 @@ export function collectCloseRecipeCandidates(searchText: string, recipes: Recipe
       return b.score - a.score;
     });
 
+  // Cuando la búsqueda pide un producto específico (ej. "pistacho") y ninguna receta comparte tokens,
+  // devolver [] (PROHIBIDO sugerir/reasignar recetas ajenas como Tres Leches).
+  if (queryDistinctive.length > 0) {
+    return scored.slice(0, 5).map((p) => ({
+      id: p.recipe.id,
+      nombre: p.recipe.nombre,
+      tipo: 'receta',
+    }));
+  }
+
   const matching = scored.filter((s) => s.score >= 0.35);
-  const pool = matching.length > 0 ? matching.slice(0, 5) : scored.slice(0, 5);
+  const pool = matching.length > 0 ? matching.slice(0, 5) : scored.filter((r) => !r.isPrep).slice(0, 5);
   return pool.map((p) => ({
     id: p.recipe.id,
     nombre: p.recipe.nombre,
@@ -1086,7 +1144,56 @@ export async function executeAdvisorToolCall(
     const adicionales = asStringArray(args.adicionales);
 
     const recalculated = recalculateAllRecipes(ctx.recipes, expenses, eurRate);
-    const matched = receta ? matchExistingRecipeForBudget(receta, ctx.message, recalculated, ctx.addOns) : null;
+    const productRes = resolveProductFirst({
+      query: ctx.message || receta,
+      recetaHint: receta,
+      recipes: recalculated,
+      catalog: ctx.catalog || [],
+      activeAddOns: ctx.addOns,
+    });
+
+    if (productRes.kind === 'catalog_only') {
+      const matchedCat = productRes.catalogItem;
+      const catRecipeCost = computeRecipeCostBreakdown({
+        question: ctx.message || matchedCat.nombre,
+        intent: {
+          intencion: 'costo_receta',
+          receta: matchedCat.nombre,
+          confianza: 'alta',
+          resolutionSource: 'function_calling',
+          toolCallName: 'get_recipe_cost',
+        },
+        recipes: ctx.recipes,
+        expenses,
+        usdRate,
+        eurRate,
+        catalog: ctx.catalog,
+      });
+
+      return {
+        status: 'ok',
+        intent: {
+          intencion: 'costo_receta',
+          receta: matchedCat.nombre,
+          confianza: 'alta',
+          resolutionSource: 'function_calling',
+          toolCallName: 'get_recipe_cost',
+          precomputed: {
+            toolName: 'get_recipe_cost',
+            toolStatus: 'ok',
+            recipeCost: catRecipeCost,
+          },
+        },
+        modelPayload: {
+          status: 'solo_en_catalogo',
+          producto: matchedCat.nombre,
+          precioVentaUSD: matchedCat.precioSugeridoUSD,
+          mensaje: `${matchedCat.nombre} tiene un precio de venta de $${matchedCat.precioSugeridoUSD} en tu Catálogo, pero no tiene receta en el Recetario, así que no puedo decirte su costo real. ¿Quieres agregarle la receta?`,
+        },
+      };
+    }
+
+    const matched = productRes.kind === 'recipe' ? productRes.recipe : null;
 
     if (
       matched &&
@@ -1100,10 +1207,10 @@ export async function executeAdvisorToolCall(
     }
 
     if (!matched) {
-      const matchedCat = findBestCatalogMatch(receta || ctx.message, ctx.catalog || []);
+      const matchedCat = findBestCatalogMatch(ctx.message || receta, ctx.catalog || []);
       if (matchedCat) {
         const catRecipeCost = computeRecipeCostBreakdown({
-          question: ctx.message,
+          question: ctx.message || matchedCat.nombre,
           intent: {
             intencion: 'costo_receta',
             receta: matchedCat.nombre,
@@ -1141,11 +1248,11 @@ export async function executeAdvisorToolCall(
         };
       }
 
-      const options = collectCloseRecipeCandidates(receta || ctx.message, ctx.recipes);
+      const options = collectCloseRecipeCandidates(ctx.message || receta, ctx.recipes);
       const fallbackText =
         options.length > 0
-          ? `No encontré la receta "${receta || ctx.message}". Elige una opción por número o nombre:`
-          : 'No tienes recetas registradas todavía para calcular ese costo.';
+          ? `No encontré la receta "${receta || ctx.message}". ¿A cuál te refieres?`
+          : `No encontré una receta ni producto para "${receta || ctx.message}" en tu Recetario ni en el Catálogo.`;
       return {
         status: 'sin_registro',
         clarificationOptions: options,
@@ -1170,9 +1277,11 @@ export async function executeAdvisorToolCall(
           status: 'sin_registro',
           entidad: 'receta',
           buscado: receta || ctx.message,
-          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: options.map((o) => o.nombre),
           instruccion:
-            'Indica brevemente al dueño que esa receta exacta no aparece y pídele elegir el número o nombre de la lista disponible.',
+            options.length > 0
+              ? 'Indica brevemente al dueño que esa receta no aparece y pregúntale cuál quiere consultar, SIN incluir ni repetir listas numeradas en el texto (los botones aparecerán debajo).'
+              : 'Indica brevemente al dueño que esa receta no está registrada en su Recetario ni en su Catálogo.',
         },
       };
     }
@@ -1204,7 +1313,7 @@ export async function executeAdvisorToolCall(
 
       if (budget.necesitaAclaracionTamano) {
         const sizeOptions = buildCanonicalSizeClarificationOptions();
-        const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿De qué tamaño quieres la ${matched.nombre}?`;
+        const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿Qué tamaño quieres para ${matched.nombre}?`;
         return {
           status: 'ambiguo',
           clarificationOptions: sizeOptions,
@@ -1226,9 +1335,9 @@ export async function executeAdvisorToolCall(
             entidad: 'tamano',
             receta: matched.nombre,
             buscado: budget.tamanoNoReconocido || tamano,
-            opcionesDisponibles: sizeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+            opcionesDisponibles: sizeOptions.map((o) => o.nombre),
             instruccion:
-              'Pregunta al dueño cuál de los tamaños estándar numerados (1/4 kilo, 1/2 kilo o 1 kilo) quiere calcular.',
+              'Haz UNA sola pregunta corta preguntando qué tamaño quiere para esa torta, SIN listar ni numerar las opciones en el texto (aparecerán como botones).',
           },
         };
       }
@@ -1303,7 +1412,7 @@ export async function executeAdvisorToolCall(
 
     if (ingRes.necesitaAclaracion && ingRes.opcionesAclaracionDetalle?.length) {
       const options = ingRes.opcionesAclaracionDetalle;
-      const fallbackText = ingRes.preguntaAclaracion || 'Elige cuál insumo quieres revisar por número o nombre:';
+      const fallbackText = ingRes.preguntaAclaracion || '¿Cuál de estos insumos quieres revisar?';
       return {
         status: 'ambiguo',
         clarificationOptions: options,
@@ -1323,9 +1432,9 @@ export async function executeAdvisorToolCall(
           status: 'ambiguo',
           entidad: 'insumo',
           buscado: insumo,
-          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: options.map((o) => o.nombre),
           instruccion:
-            'Pregunta al dueño cuál de las opciones numeradas quiere consultar exactamente.',
+            'Haz UNA sola pregunta corta al dueño sobre cuál insumo quiere consultar, SIN numerar opciones en el texto (los botones aparecerán debajo).',
         },
       };
     }
@@ -1387,10 +1496,10 @@ export async function executeAdvisorToolCall(
           status: 'sin_registro',
           entidad: 'insumo',
           buscado: insumo || ctx.message,
-          opcionesDisponibles: closeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: closeOptions.map((o) => o.nombre),
           instruccion:
             closeOptions.length > 0
-              ? 'Pregunta al dueño cuál de los insumos numerados quiere consultar.'
+              ? 'Haz UNA sola pregunta corta al dueño sobre cuál insumo quiere consultar, SIN numerar opciones en el texto (aparecerán como botones).'
               : 'Dile al dueño que aún no hay compras registradas de ese insumo y puede registrarlo con foto de factura o mensaje de gasto.',
         },
       };
@@ -1475,10 +1584,10 @@ export async function executeAdvisorToolCall(
           entidad: 'insumo',
           buscado: producto || ctx.message,
           precioOfertado: buyIntent.precioOferta,
-          opcionesDisponibles: closeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: closeOptions.map((o) => o.nombre),
           instruccion:
             closeOptions.length > 0
-              ? 'Pregunta al dueño contra cuál de los insumos numerados quiere comparar el precio.'
+              ? 'Haz UNA sola pregunta corta al dueño sobre contra cuál insumo comparar, SIN numerar opciones en el texto (aparecerán como botones).'
               : 'Indica que no hay compras previas registradas de ese producto para compararlo.',
         },
       };
@@ -1602,12 +1711,19 @@ export async function executeAdvisorToolCall(
   if (toolName === 'save_quote') {
     const recetaArg = asTrimmedString(args.receta) || ctx.followUpState?.lastReceta;
     const titulo = asTrimmedString(args.titulo);
-    const msgSizeHint = extractSizeHintFromText(ctx.message);
+    const parsedFromMsg = fallbackParseIngredientsFromText(ctx.message, ctx.addOns);
+    const hasMultiFromMsg = parsedFromMsg.filter((i) => i.cantidad !== undefined && i.cantidad > 0).length >= 2;
+    const headerQuery = hasMultiFromMsg ? extractCustomOrderProductHeader(ctx.message) : ctx.message;
+    const msgSizeHint = extractSizeHintFromText(headerQuery);
     let tamano = asTrimmedString(args.tamano) || msgSizeHint;
     let pedazos = asPositiveNumber(args.pedazos);
     const adicionales = asStringArray(args.adicionales);
     const cliente = asTrimmedString(args.cliente);
-    const items = asQuoteItems(args.items);
+    const rawItems = asQuoteItems(args.items);
+    const items =
+      hasMultiFromMsg && (!rawItems || parsedFromMsg.length > rawItems.length)
+        ? parsedFromMsg
+        : rawItems;
 
     const matchedFollowUpRecipe =
       ctx.followUpState?.lastReceta &&
@@ -1644,10 +1760,10 @@ export async function executeAdvisorToolCall(
     });
 
     if (budget.modo === 'receta_no_encontrada') {
-      const options = collectCloseRecipeCandidates(recetaArg || titulo || ctx.message, ctx.recipes);
+      const options = collectCloseRecipeCandidates(ctx.message || recetaArg || titulo || '', ctx.recipes);
       const fallbackText =
         options.length > 0
-          ? 'No ubiqué qué receta o ingredientes cotizar. Elige una opción por número o nombre:'
+          ? 'No ubiqué qué receta o ingredientes cotizar. ¿A cuál receta te refieres?'
           : 'Dime el nombre de la receta o los ingredientes exactos para armar la cotización.';
       return {
         status: 'sin_registro',
@@ -1668,16 +1784,18 @@ export async function executeAdvisorToolCall(
           status: 'sin_registro',
           entidad: 'receta',
           buscado: recetaArg || titulo || ctx.message,
-          opcionesDisponibles: options.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: options.map((o) => o.nombre),
           instruccion:
-            'Pregunta al dueño cuál de las recetas numeradas quiere cotizar o qué ingredientes lleva.',
+            options.length > 0
+              ? 'Haz UNA sola pregunta corta al dueño sobre cuál receta quiere cotizar, SIN numerar opciones en el texto (aparecerán como botones).'
+              : 'Indica que esa receta no existe en el Recetario y pídele los ingredientes con cantidades.',
         },
       };
     }
 
     if (budget.necesitaAclaracionTamano) {
       const sizeOptions = buildCanonicalSizeClarificationOptions();
-      const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿De qué tamaño quieres la ${budget.recetaBaseNombre || 'torta'}?`;
+      const fallbackText = `🤔 No reconocí el tamaño "${budget.tamanoNoReconocido || tamano}". ¿Qué tamaño quieres para ${budget.recetaBaseNombre || 'la torta'}?`;
       return {
         status: 'ambiguo',
         clarificationOptions: sizeOptions,
@@ -1699,9 +1817,9 @@ export async function executeAdvisorToolCall(
           entidad: 'tamano',
           receta: budget.recetaBaseNombre || quoteIntent.receta,
           buscado: budget.tamanoNoReconocido || tamano,
-          opcionesDisponibles: sizeOptions.map((o, idx) => `${idx + 1}. ${o.nombre}`),
+          opcionesDisponibles: sizeOptions.map((o) => o.nombre),
           instruccion:
-            'Pregunta al dueño cuál de los tamaños estándar numerados (1/4 kilo, 1/2 kilo o 1 kilo) quiere cotizar.',
+            'Haz UNA sola pregunta corta preguntando qué tamaño quiere para esa torta, SIN listar ni numerar las opciones en el texto (aparecerán como botones).',
         },
       };
     }
@@ -1865,7 +1983,7 @@ REGLAS OBLIGATORIAS DE FUNCTION CALLING:
 - Usa "get_business_stats" para ventas de hoy/semana, deudores o gastos del mes.
 - Usa "business_analysis" para qué deja más ganancia, tendencias de precios o distribución de gastos.
 - Usa "save_quote" para presupuestos personalizados con ingredientes/ítems o guardar una cotización.
-- Si una tool te responde "sin_registro" o "ambiguo" con opcionesDisponibles, redacta UNA sola pregunta corta al dueño en español venezolano directo usando esa lista numerada. Nunca inventes opciones.
+- Si una tool te responde "sin_registro" o "ambiguo", redacta UNA sola pregunta corta contextual al dueño en español venezolano directo (ej: "🤔 ¿Qué tamaño quieres para VAINILLA (Torta Grande)?"). NO incluyas ni repitas listas numeradas en el texto porque las opciones aparecerán como botones debajo del mensaje.
 - Si es un saludo simple o tema totalmente ajeno al negocio, responde amable en 1 frase sin llamar tools.
 
 REFERENCIA DE CATÁLOGO EN FIREBASE:
@@ -1996,7 +2114,9 @@ REFERENCIA DE CATÁLOGO EN FIREBASE:
           3500,
           'intent-tool-clarify'
         );
-        const clarText = (turn2Res?.text || '').trim();
+        const rawClarText = (turn2Res?.text || '').trim();
+        const hasInlineButtons = (outcome.clarificationOptions?.length || 0) > 0;
+        const clarText = hasInlineButtons ? stripNumberedOptionLines(rawClarText) : rawClarText;
         if (clarText) {
           outcome.intent.preguntaAclaracion = clarText;
         }
@@ -2025,6 +2145,47 @@ export function buildAdvisorOtherMessage(): string {
   return 'No estoy seguro de qué necesitas. Puedo sacarte: presupuesto de un pedido, costo de una receta, comparar precios de un insumo, o tus números del negocio. ¿Cuál de esas es? (/ayuda para ejemplos)';
 }
 
+export function buildBudgetCommandGuideHtml(): string {
+  return (
+    `🧾 <b>Comando /presupuesto — Canelia</b>\n\n` +
+    `Puedes calcular un presupuesto de <b>dos formas</b> (con tus precios reales de gastos y tasa BCV del día):\n\n` +
+    `1️⃣ <b>Por torta del Recetario</b> (un renglón):\n` +
+    `<code>/presupuesto Torta de vainilla 1 kilo con nevado</code>\n\n` +
+    `2️⃣ <b>Por lista de ingredientes y secciones</b> (copia y pega directo, <i>incluso sin escribir /presupuesto</i>):\n` +
+    `<code>/presupuesto Torta Beso de Ángel\n` +
+    `La taza de leche es leche líquida Catatumbo\n` +
+    `Bizcocho\n` +
+    `3 huevos\n` +
+    `240g de azúcar\n` +
+    `240g de harina\n` +
+    `2 tazas de leche\n` +
+    `Quesillo\n` +
+    `1 lata de leche condensada\n` +
+    `250ml de leche\n` +
+    `1 cda de vainilla\n` +
+    `1/2 cdta de maicena</code>\n\n` +
+    `📐 <b>Medidas aceptadas:</b> <code>g</code>, <code>kg</code>, <code>ml</code>, <code>l</code>, <code>tazas</code>, <code>cdas</code>, <code>cdtas</code>, <code>latas</code>, <code>huevos</code> y fracciones (<code>1/2</code>, <code>media</code>, <code>una</code>).\n` +
+    `💡 Si no sabes el total, también puedes pegar solo los ingredientes con sus cantidades y te calculo costo, opciones con margen y botón para guardar cotización.`
+  );
+}
+
+export function buildAnnotateCommandGuideHtml(): string {
+  return (
+    `📌 <b>Comando /anotar — Guardar precio sin registrar compra</b>\n\n` +
+    `Sirve para guardar el precio de un producto en su proveedor como <b>referencia</b> (<i>NO se suma a gastos, compras ni recetas</i>).\n\n` +
+    `📸 <b>Con foto del producto o hablador:</b>\n` +
+    `Envía la foto y pon en la descripción (caption) <b>"en + proveedor"</b>:\n` +
+    `• <code>/anotar en Saturno</code>\n` +
+    `• <code>anotar en Rivas</code>\n` +
+    `• <code>en Familia</code> <i>(también funciona justo después de usar /anotar)</i>\n` +
+    `• <code>en Maraplus</code>\n\n` +
+    `💬 <b>Por texto o nota de voz:</b>\n` +
+    `• <code>/anotar en Saturno: harina 1kg 150 Bs</code>\n` +
+    `• <code>/anotar mantequilla 500g en Maraplus a $2.50</code>\n` +
+    `• <code>Anota en Rivas leche condensada 395g a 280 Bs</code>`
+  );
+}
+
 export function buildAdvisorInternalHelpHtml(chatId: number | string, ownerName: string): string {
   const safeName = (ownerName || 'emprendedor')
     .replace(/&/g, '&amp;')
@@ -2032,23 +2193,25 @@ export function buildAdvisorInternalHelpHtml(chatId: number | string, ownerName:
     .replace(/>/g, '&gt;');
   return (
     `👋 Qué más, <b>${safeName}</b>. Aquí tienes tu panel administrativo rápido de <b>Canelia</b> en Telegram:\n\n` +
-    `🎂 <b>1. Presupuesto de pedido personalizado:</b>\n` +
-    `• <i>"Necesito un presupuesto de torta tres leches: lleva fresa, 500g de azúcar, 400ml de leche, 400g de harina y nevado"</i>\n` +
-    `• <i>"Presupuesto de torta de piña de 1 kilo con crema pastelera"</i>\n\n` +
+    `🎂 <b>1. Presupuesto de pedido o receta por ingredientes (/presupuesto):</b>\n` +
+    `• <code>/presupuesto</code> → guía rápida y plantilla para copiar\n` +
+    `• <code>/presupuesto Torta de piña 1 kilo con nevado</code>\n` +
+    `• O pega directo tus secciones e ingredientes con medidas (<i>tazas, cdas, cdtas, latas, g, ml, huevos</i>)\n\n` +
     `📊 <b>2. Costos y nuevas recetas:</b>\n` +
     `• <i>"¿Cuánto me cuesta hacer la torta de vainilla?"</i>\n` +
     `• <i>"Nueva receta: torta de zanahoria con 300g harina, 250g azúcar y 4 huevos"</i>\n\n` +
-    `🛒 <b>3. Compras, precios anotados y proveedores:</b>\n` +
-    `• Foto de producto/hablador con caption <i>"anotar Saturno"</i> (saca marca, cantidad, capacidad, info y precio sin comprar)\n` +
-    `• Texto/voz: <i>"Anota precio sin comprar: lata de maíz 300g en Saturno a 280 Bs"</i> (NO suma a gastos)\n` +
-    `• <i>"¿Dónde me conviene comprar la harina?"</i> o <i>"¿Qué precios tengo en Saturno?"</i>\n` +
+    `🛒 <b>3. Compras, precios anotados y proveedores (/anotar, /comparar):</b>\n` +
+    `• <code>/anotar</code> → guía para anotar productos sin que cuenten como compra\n` +
+    `• Foto de producto/hablador con caption: <code>/anotar en Saturno</code>, <code>anotar en Rivas</code>, <code>en Familia</code> o <code>en Maraplus</code>\n` +
+    `• Texto/voz: <code>/anotar en Saturno: lata de maíz 300g a 280 Bs</code> (NO suma a gastos)\n` +
+    `• <code>/comparar harina</code> o <i>"¿Qué precios tengo en Saturno?"</i>\n` +
     `• Foto en el súper o texto: <i>"Estoy en el súper, el azúcar está a $3.50, ¿la compro?"</i>\n\n` +
     `📈 <b>4. Datos y análisis del negocio:</b>\n` +
     `• <i>"¿Cuánto vendí hoy? ¿Quiénes me deben?"</i>\n` +
     `• <i>"¿Cuál de mis tortas deja más ganancia?"</i>\n\n` +
     `🧾 <b>5. Registrar ventas y gastos:</b>\n` +
     `• Foto de factura/ticket o nota de voz: <i>"Gasté 5.915 Bs en 30 huevos en Saturno"</i>\n` +
-    `• Pedido: <i>"Entró un pedido de torta de piña con nevado para María por 20$"</i>\n\n` +
+    `• Pedido: <i>"Entró un pedido de torta de piña con nevado para María por 20$"</i> (con botones de confirmar/cancelar)\n\n` +
     `Chat ID: <code>${chatId}</code>`
   );
 }

@@ -38,6 +38,7 @@ export const CANONICAL_CAKE_SIZES: CanonicalCakeSizeSpec[] = [
 
 export interface BudgetIngredientBreakdown {
   nombreSolicitado: string;
+  seccion?: string;
   cantidad?: number;
   unidad?: string;
   estado: 'calculado' | 'falta_cantidad' | 'falta_precio' | 'unidad_incompatible' | 'no_identificado';
@@ -193,6 +194,24 @@ function sanitizeHtml(raw: string): string {
   return text.length > 3700 ? `${text.slice(0, 3650)}…` : text.trim();
 }
 
+export function isTeaspoonUnit(rawUnit?: string): boolean {
+  const u = normalizeText(rawUnit || '');
+  return (
+    u === 'cdta' ||
+    u === 'cdtas' ||
+    u === 'cdita' ||
+    u === 'cditas' ||
+    u.startsWith('cucharadit')
+  );
+}
+
+export function isContainerUnit(rawUnit?: string): boolean {
+  const u = normalizeText(rawUnit || '');
+  return /^(?:lata|latas|pote|potes|frasco|frascos|sobre|sobres|barra|barras|caja|cajas|botella|botellas|paquete|paquetes|bolsa|bolsas)$/.test(
+    u
+  );
+}
+
 export function mapConsumptionUnit(rawUnit?: string): ConsumptionUnit {
   const u = normalizeText(rawUnit || '');
   if (!u || u === 'u' || /^unid/.test(u) || /^huevo/.test(u) || /^pza/.test(u) || /^pieza/.test(u)) {
@@ -202,7 +221,14 @@ export function mapConsumptionUnit(rawUnit?: string): ConsumptionUnit {
   if (u === 'kg' || u.startsWith('kilo')) return 'kg';
   if (u === 'ml' || u === 'cc' || u.startsWith('mililitro')) return 'ml';
   if (u === 'l' || u === 'lt' || u.startsWith('litro')) return 'l';
-  if (u.startsWith('cda') || u.startsWith('cucharad')) return 'cucharada';
+  if (
+    u.startsWith('cda') ||
+    u.startsWith('cdta') ||
+    u.startsWith('cdita') ||
+    u.startsWith('cucharad')
+  ) {
+    return 'cucharada';
+  }
   if (u.startsWith('taza')) return 'taza';
   if (u.startsWith('pizca')) return 'pizca';
   if (u.startsWith('rodaja')) return 'rodaja';
@@ -259,10 +285,11 @@ export function stripQuestionClauses(text: string): string {
     .replace(/¿[^?]*\??/g, ' ')
     .replace(/[^.!,\n]*\?/g, ' ')
     .replace(
-      /,?\s*(?:y\s+)?(?:en\s+cuanto|cuanto|a\s+como|cual\s+es\s+el\s+precio|como\s+(?:la|lo|las|los)\s+vendo|que\s+precio)\b.*$/i,
+      /,?\s*(?:y\s+)?(?:en\s+cuanto|cuanto|a\s+como|cual\s+es\s+el\s+precio|como\s+(?:la|lo|las|los)\s+vendo|que\s+precio)\b[^\n]*$/gim,
       ''
     )
-    .replace(/\s+/g, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -354,13 +381,299 @@ function hasFuzzyCatalogOrIngredientMatch(
   return false;
 }
 
+const WRITTEN_QTY_MAP: Record<string, number> = {
+  un: 1,
+  una: 1,
+  uno: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  doce: 12,
+  medio: 0.5,
+  media: 0.5,
+};
+
+function parseQtyToken(rawQty: string): number | undefined {
+  const s = normalizeKeepingSlashes(rawQty);
+  if (!s) return undefined;
+  if (s in WRITTEN_QTY_MAP) return WRITTEN_QTY_MAP[s];
+  const frac = s.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (frac) {
+    const den = parseFloat(frac[2]);
+    return den > 0 ? parseFloat(frac[1]) / den : undefined;
+  }
+  const num = parseFloat(s);
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+}
+
+const SECTION_HEADER_LINE_RE =
+  /^(?:para\s+(?:mojar|el|la|hacer|decorar|rellenar|cubrir|armar|el\s+caramelo)\s+[^0-9]+|bizcocho(?:\s+base)?|ponque|masa(?:\s+base)?|quesillo|flan|nevado|merengue|betun|frosting|buttercream|chantilly|relleno|cobertura|decoracion|caramelo|salsa(?:\s+[a-z]+)?|ganache|glase(?:ado)?|crema(?:\s+pastelera)?|almibar|tres\s+leches|topping|armado|ingredientes?):?$/i;
+
+const CULINARY_UNIT_PATTERN =
+  'kg|kilos?|kilogramos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdtas?|cditas?|cucharaditas?|cdas?|cucharadas?|tazas?|latas?|potes?|frascos?|sobres?|barras?|cajas?|botellas?|paquetes?|bolsas?|unidades?|unid\\.?|u|huevos?|pzas?|piezas?|rodajas?|pizcas?';
+
+const STANDALONE_CONTAINER_UNIT_RE = new RegExp(
+  `^(latas?|potes?|frascos?|sobres?|barras?|cajas?|botellas?|paquetes?|bolsas?|tazas?|cucharadas?|cdas?|cucharaditas?|cdtas?|cditas?)\\s+(?:de\\s+)?(.+)$`,
+  'i'
+);
+
+const QTY_WITH_UNIT_RE = new RegExp(
+  `^(\\d+(?:\\.\\d+)?(?:\\s*\\/\\s*\\d+(?:\\.\\d+)?)?|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|medio|media)\\s*(${CULINARY_UNIT_PATTERN})\\b\\s*(?:de\\s+)?(.+)$`,
+  'i'
+);
+
+const BARE_QTY_ITEM_RE =
+  /^(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|medio|media)\s+(?:de\s+)?(.+)$/i;
+
+function isLikelyCountableIngredientName(name: string): boolean {
+  const n = normalizeText(name);
+  return /\b(huevos?|yemas?|clara\s+de\s+huevo|limon(?:es)?|naranjas?|manzanas?|pinas?|cambur(?:es)?|bananos?|fresas?|latas?|potes?|paquetes?|cajas?|domos?|bases?|moldes?|bolsas?|unidades?)\b/.test(
+    n
+  );
+}
+
+function isLikelyLiquidIngredientName(name: string): boolean {
+  const n = normalizeText(name);
+  if (n.includes('en polvo') || n.includes('condensada') || n.includes('evaporada')) return false;
+  return /\b(leche|agua|aceite|vainilla|esencia|escencia|ron|licor|vino|jugo|zumo|crema\s+de\s+leche|vinagre|cafe)\b/.test(
+    n
+  );
+}
+
+function parseSingleIngredientSegment(seg: string): ParsedIntentIngredient | null {
+  const trimmed = seg.trim().replace(/^[-•*]\s*/, '').trim();
+  if (!trimmed || isQuestionOrSalesFragment(trimmed)) return null;
+  const cleanedDecimals = trimmed.replace(/(\d),(\d)/g, '$1.$2');
+
+  if (isCakeSizeFragment(cleanedDecimals)) return null;
+
+  // 1) Container/unit at start without explicit digit: "Lata de leche condensada", "Taza de azúcar"
+  const containerStartMatch = cleanedDecimals.match(STANDALONE_CONTAINER_UNIT_RE);
+  if (containerStartMatch) {
+    const itemName = containerStartMatch[2].trim();
+    if (!itemName || isQuestionOrSalesFragment(itemName) || isCakeSizeFragment(itemName)) return null;
+    return {
+      cantidad: 1,
+      unidad: containerStartMatch[1].toLowerCase(),
+      nombre: itemName,
+    };
+  }
+
+  // 2) Numeric or written quantity + explicit culinary unit: "240g de azucar", "Una cucharada de vainilla", "Media cucharadita de maicena"
+  const qtyUnitMatch = cleanedDecimals.match(QTY_WITH_UNIT_RE);
+  if (qtyUnitMatch) {
+    const qty = parseQtyToken(qtyUnitMatch[1]);
+    const rawUnit = qtyUnitMatch[2].toLowerCase();
+    const itemName = qtyUnitMatch[3].trim();
+    if (qty && itemName && !isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(itemName)) {
+      const isEggUnit = /^huevos?$/i.test(rawUnit);
+      return {
+        cantidad: qty,
+        unidad: isEggUnit ? 'unidad' : rawUnit,
+        nombre: isEggUnit ? `${rawUnit} ${itemName}`.trim() : itemName,
+      };
+    }
+  }
+
+  // 3) Bare numeric/written quantity + item name: "3 huevos", "240 de azúcar"
+  const bareMatch = cleanedDecimals.match(BARE_QTY_ITEM_RE);
+  if (bareMatch) {
+    const qty = parseQtyToken(bareMatch[1]);
+    const hasExplicitDe = new RegExp(`^${bareMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+de\\s+`, 'i').test(
+      cleanedDecimals
+    );
+    const itemName = bareMatch[2].trim();
+    if (qty && itemName && !isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(cleanedDecimals)) {
+      const inferWeightOrVol =
+        (qty >= 15 || hasExplicitDe) && !isLikelyCountableIngredientName(itemName);
+      const inferredUnit = inferWeightOrVol
+        ? isLikelyLiquidIngredientName(itemName)
+          ? 'ml'
+          : 'g'
+        : 'unidad';
+      return {
+        cantidad: qty,
+        unidad: inferredUnit,
+        nombre: itemName,
+      };
+    }
+  }
+
+  return null;
+}
+
+export function isIngredientClarificationLine(line: string): boolean {
+  const norm = normalizeText(line || '');
+  if (!norm) return false;
+  if (
+    /\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame|torta|tarta|ponque|quesillo|marquesa)\b/.test(
+      norm
+    )
+  ) {
+    return false;
+  }
+  return (
+    /\b(?:la\s+)?(?:taza\s+de\s+)?leche\s+(?:es|sera|seria|usa|con)\b/.test(norm) ||
+    /^(?:nota|aclaracion|ojo)\s*:/.test((line || '').trim().toLowerCase()) ||
+    /^(?:usa|utiliza|usaremos)\s+(?:leche|harina|mantequilla|azucar)\b/.test(norm)
+  );
+}
+
+/**
+ * Extracts contextual ingredient clarifications anywhere in the message like:
+ * "la taza de leche es leche liquida catatumbo" or "la leche es liquida catatumbo"
+ */
+export function extractIngredientContextHints(question: string): {
+  milkReplacementName?: string;
+} {
+  const norm = normalizeText(question || '');
+  const milkSpec = norm.match(
+    /\b(?:la\s+)?(?:taza\s+de\s+)?leche\s+(?:es|sera|seria|usa|con)\s+(leche(?:\s+(?:liquida|en\s+polvo|completa|descremada|deslactosada|catatumbo|san\s+simon|la\s+pastora))+)/i
+  );
+  if (milkSpec?.[1]) {
+    return { milkReplacementName: milkSpec[1].trim() };
+  }
+  const milkShortSpec = norm.match(
+    /\b(?:la\s+)?(?:taza\s+de\s+)?leche\s+(?:es|sera|seria|usa)\s+((?:liquida|en\s+polvo|completa|descremada|deslactosada)(?:\s+(?:catatumbo|san\s+simon|la\s+pastora))?|(?:catatumbo|san\s+simon|la\s+pastora))/i
+  );
+  if (milkShortSpec?.[1]) {
+    return { milkReplacementName: `leche ${milkShortSpec[1].trim()}` };
+  }
+  if (/\bleche\s+liquida\s+catatumbo\b/.test(norm)) {
+    return { milkReplacementName: 'leche liquida catatumbo' };
+  }
+  return {};
+}
+
+/**
+ * Extracts only the header/product-request clause BEFORE an inline/multi-line ingredient list
+ * so ingredient words (e.g. "Una cucharada de vainilla" or section "Nevado") don't hijack product resolution.
+ */
+export function extractCustomOrderProductHeader(question: string): string {
+  const lines = (question || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length >= 2) {
+    const headerLines: string[] = [];
+    for (const line of lines) {
+      const normLine = normalizeText(line);
+      if (SECTION_HEADER_LINE_RE.test(normLine)) break;
+      if (parseSingleIngredientSegment(line)) break;
+      if (isIngredientClarificationLine(line)) continue;
+      headerLines.push(line);
+    }
+    if (headerLines.length > 0) {
+      const combined = headerLines
+        .join(' ')
+        .replace(/con\s+las\s+medidas[^:\n]*(?::|$)/gi, ' ')
+        .replace(/(?:la\s+)?(?:taza\s+de\s+)?leche\s+(?:es|ser[aá]|usa|con)\s+[^.,:\n]+/gi, ' ')
+        .replace(/ya\s+sabes\s+las\s+medidas\s*:?/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (combined) return combined;
+    }
+  }
+
+  const inlineHeader = (question || '').split(/(?:\blleva\b|\bingredientes\b:?|:)/i)[0]?.trim();
+  return inlineHeader || question;
+}
+
 export function fallbackParseIngredientsFromText(
   question: string,
   activeAddOns: AddOn[]
 ): ParsedIntentIngredient[] {
   const cleanedQ = stripQuestionClauses(question).replace(/(\d),(\d)/g, '$1.$2');
+  const lines = cleanedQ
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 2);
+
+  // Detect multi-line ingredient list (at least 2 quantified ingredient lines across newlines)
+  const quantifiedLineCount = lines.filter((l) => Boolean(parseSingleIngredientSegment(l))).length;
+  const parsed: ParsedIntentIngredient[] = [];
+
+  if (quantifiedLineCount >= 2) {
+    let enteredIngredients = false;
+    let currentSection: string | undefined;
+    for (const line of lines) {
+      const normLine = normalizeText(line);
+      if (!normLine) continue;
+
+      if (isIngredientClarificationLine(line)) {
+        continue;
+      }
+
+      const parsedLine = parseSingleIngredientSegment(line);
+      if (parsedLine) {
+        enteredIngredients = true;
+        parsed.push({
+          ...parsedLine,
+          ...(currentSection ? { seccion: currentSection } : {}),
+        });
+        continue;
+      }
+
+      if (SECTION_HEADER_LINE_RE.test(normLine)) {
+        enteredIngredients = true;
+        const cleanSec = line.replace(/:+$/, '').trim();
+        currentSection = /^ingredientes?$/i.test(cleanSec) ? undefined : cleanSec;
+        continue;
+      }
+
+      if (!enteredIngredients) {
+        // Still in the intro/header lines before ingredients start
+        continue;
+      }
+
+      // Line inside the ingredient block without quantity (check comma-separated items or mark unquantified)
+      const subParts = line
+        .split(/(?:,|\s+y\s+)/i)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2);
+
+      for (const sub of subParts) {
+        if (isQuestionOrSalesFragment(sub) || isCakeSizeFragment(sub) || isIngredientClarificationLine(sub)) {
+          continue;
+        }
+        const subParsed = parseSingleIngredientSegment(sub);
+        if (subParsed) {
+          parsed.push({
+            ...subParsed,
+            ...(currentSection ? { seccion: currentSection } : {}),
+          });
+          continue;
+        }
+        const withoutFiller = sub.replace(/^(?:lleva|con|de|un|una|unos|unas)\s+/i, '').trim();
+        if (
+          !withoutFiller ||
+          isQuestionOrSalesFragment(withoutFiller) ||
+          isCakeSizeFragment(withoutFiller) ||
+          isIngredientClarificationLine(withoutFiller)
+        ) {
+          continue;
+        }
+        if (SECTION_HEADER_LINE_RE.test(normalizeText(withoutFiller))) continue;
+        if (isAddOnToken(withoutFiller, activeAddOns)) continue;
+        parsed.push({
+          nombre: withoutFiller,
+          ...(currentSection ? { seccion: currentSection } : {}),
+        });
+      }
+    }
+    return parsed;
+  }
+
+  // Single-line / inline list fallback ("presupuesto torta: lleva 500g de azúcar y ...")
   const bodyMatch = cleanedQ.match(
-    /(?::|\blleva\b|\bingredientes\b:?|\bcon\b(?=\s+\d+(?:\.\d+)?\s*(?:kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdas?|cucharadas?|tazas?|unidades?|u|huevos?)))\s*(.+)$/i
+    /(?::|\blleva\b|\bingredientes\b:?|\bcon\b(?=\s+\d+(?:\.\d+)?\s*(?:kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdas?|cucharadas?|tazas?|unidades?|u|huevos?)))\s*([\s\S]+)$/i
   );
   const body = bodyMatch?.[1] || '';
   if (!body) return [];
@@ -370,9 +683,14 @@ export function fallbackParseIngredientsFromText(
     .map((s) => s.trim())
     .filter((s) => s.length >= 2);
 
-  const parsed: ParsedIntentIngredient[] = [];
   for (const seg of segments) {
     if (isQuestionOrSalesFragment(seg)) continue;
+
+    const directParsed = parseSingleIngredientSegment(seg);
+    if (directParsed) {
+      parsed.push(directParsed);
+      continue;
+    }
 
     const withoutFiller = seg
       .replace(/^(?:lleva|con|de|un|una|unos|unas)\s+/i, '')
@@ -381,32 +699,9 @@ export function fallbackParseIngredientsFromText(
       continue;
     }
 
-    const qtyUnitMatch = withoutFiller.match(
-      /^(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdas?|cucharadas?|tazas?|unidades?|unid\.?|u|huevos?|pzas?|rodajas?)\s+(?:de\s+)?(.+)$/i
-    );
-    if (qtyUnitMatch) {
-      const itemName = qtyUnitMatch[3].trim();
-      if (!isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(itemName)) {
-        const isEggUnit = /^huevos?$/i.test(qtyUnitMatch[2]);
-        parsed.push({
-          cantidad: parseFloat(qtyUnitMatch[1]),
-          unidad: isEggUnit ? 'unidad' : qtyUnitMatch[2],
-          nombre: isEggUnit ? `${qtyUnitMatch[2]} ${itemName}`.trim() : itemName,
-        });
-      }
-      continue;
-    }
-
-    const bareNumMatch = withoutFiller.match(/^(\d+(?:\.\d+)?)\s+(.+)$/);
-    if (bareNumMatch) {
-      const itemName = bareNumMatch[2].trim();
-      if (!isQuestionOrSalesFragment(itemName) && !isCakeSizeFragment(withoutFiller)) {
-        parsed.push({
-          cantidad: parseFloat(bareNumMatch[1]),
-          unidad: 'unidad',
-          nombre: itemName,
-        });
-      }
+    const afterFillerParsed = parseSingleIngredientSegment(withoutFiller);
+    if (afterFillerParsed) {
+      parsed.push(afterFillerParsed);
       continue;
     }
 
@@ -431,7 +726,6 @@ export function findFallbackIngredientPriceInRecipes(
   let best: { analysis: UnitCostAnalysis; score: number } | null = null;
   for (const rec of recipes) {
     for (const ing of rec.ingredientes || []) {
-      if (!ing.costoUnitarioBaseUSD || ing.costoUnitarioBaseUSD <= 0) continue;
       const ingNorm = normalizeText(ing.nombreInsumo || '');
       let score = 0;
       if (ingNorm === targetNorm) score = 10;
@@ -440,14 +734,37 @@ export function findFallbackIngredientPriceInRecipes(
 
       if (score > 0) {
         const unitRef = getNormalizedIngredientUnitRef(ing);
-        if (unitRef.costoBaseUSD <= 0) continue;
-        const baseUnit = unitRef.baseUnit;
-        const refLabel = unitRef.unitReferenceLabel;
-        const refCost = unitRef.unitReferenceCostUSD;
+        let baseUnit = unitRef.baseUnit;
+        let refLabel = unitRef.unitReferenceLabel;
+        let costoBaseUSD = unitRef.costoBaseUSD;
+        let refCost = unitRef.unitReferenceCostUSD;
+
+        // Support saved manual recipe ingredients that only populated costoTotalUSD (e.g. RON 15 ml = $0.58 in TARTA DE MANZANA)
+        if (costoBaseUSD <= 0 && (ing.costoTotalUSD || 0) > 0 && (ing.cantidadConsumo || 0) > 0) {
+          let consInBase = ing.cantidadConsumo;
+          if (ing.unidadConsumo === 'kg' || ing.unidadConsumo === 'l') {
+            consInBase = ing.cantidadConsumo * 1000;
+            baseUnit = ing.unidadConsumo === 'kg' ? 'g' : 'ml';
+            refLabel = ing.unidadConsumo === 'kg' ? 'kg' : 'L';
+          } else if (ing.unidadConsumo === 'g' || ing.unidadConsumo === 'ml') {
+            baseUnit = ing.unidadConsumo;
+            refLabel = ing.unidadConsumo === 'g' ? 'kg' : 'L';
+          } else if (ing.unidadConsumo === 'cucharada') {
+            consInBase = ing.cantidadConsumo * 15;
+          } else if (ing.unidadConsumo === 'taza') {
+            consInBase = ing.cantidadConsumo * (baseUnit === 'ml' ? 240 : 200);
+          }
+          if (consInBase > 0) {
+            costoBaseUSD = ing.costoTotalUSD / consInBase;
+            refCost = baseUnit === 'unidad' ? costoBaseUSD : costoBaseUSD * 1000;
+          }
+        }
+
+        if (costoBaseUSD <= 0) continue;
 
         const analysis: UnitCostAnalysis = {
           baseUnit,
-          costoBaseUSD: unitRef.costoBaseUSD,
+          costoBaseUSD,
           unitReferenceCostUSD: Number(refCost.toFixed(4)),
           unitReferenceLabel: refLabel,
           cantidadCompra: 1,
@@ -534,142 +851,395 @@ export function findFallbackObservedIngredientPrice(
  * Preparations only become primary if the user explicitly asks solely about them (e.g. "¿cuánto cuesta el nevado solo?")
  * or when no main recipe matches.
  */
-export function matchExistingRecipeForBudget(
-  recetaHint: string | undefined,
-  question: string,
-  recipes: Recipe[],
-  activeAddOns: AddOn[] = []
-): Recipe | null {
-  if (!recipes || recipes.length === 0) return null;
+const GENERIC_PRODUCT_NOUNS = new Set([
+  'torta', 'tortas', 'tarta', 'tartas', 'ponque', 'ponques', 'bizcocho', 'bizcochos',
+  'receta', 'recetas', 'pastel', 'pasteles', 'postre', 'postres', 'dulce', 'dulces',
+  'entera', 'entero', 'completa', 'completo', 'preparacion', 'preparaciones', 'insumo',
+]);
 
-  const stop = new Set([
-    'necesito', 'presupuesto', 'presupuestar', 'presupuestame', 'cotizacion', 'cotizar',
-    'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una', 'unos',
-    'unas', 'por', 'kilo', 'kilos', 'kg', 'gramos', 'gr', 'medio', 'cuarto', 'porciones', 'pedazos',
-    'unidad', 'unidades', 'tortas', 'lleva', 'hacer', 'cuanto', 'cuesta', 'sale', 'cobrar', 'vendo',
-    'vender', 'precio', 'solo', 'sola', 'solamente', 'unicamente', 'preparacion',
-  ]);
+const CATALOG_VARIANT_QUALIFIERS = new Map<string, string>([
+  ['grande', 'grande'],
+  ['grandes', 'grande'],
+  ['pequena', 'pequena'],
+  ['pequenas', 'pequena'],
+  ['pequeno', 'pequena'],
+  ['pequenos', 'pequena'],
+  ['mini', 'pequena'],
+  ['personal', 'pequena'],
+  ['mediana', 'mediana'],
+  ['medianas', 'mediana'],
+  ['mediano', 'mediana'],
+  ['medianos', 'mediana'],
+  ['familiar', 'grande'],
+]);
 
+const PRODUCT_QUERY_STOP_WORDS = new Set([
+  'necesito', 'presupuesto', 'presupuestar', 'presupuestame', 'cotizacion', 'cotizar',
+  'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una',
+  'unos', 'unas', 'las', 'los', 'al', 'lo', 'se', 'me', 'te', 'le', 'nos', 'por', 'en',
+  'a', 'y', 'o', 'e', 'es', 'son', 'esta', 'cual', 'como', 'que', 'quien', 'cuando',
+  'kilo', 'kilos', 'kilogramo', 'kilogramos', 'kg', 'gramos', 'gramo', 'gr', 'mg',
+  'litro', 'litros', 'lt', 'ml', 'mililitros', 'medio', 'media', 'cuarto', 'porcion',
+  'porciones', 'pedazo', 'pedazos', 'rebanada', 'rebanadas', 'trozo', 'trozos',
+  'unidad', 'unidades', 'tanda', 'tandas', 'lleva', 'hacer', 'cuanto', 'cuesta', 'cuestan',
+  'costo', 'sale', 'salen', 'salio', 'vale', 'valen', 'cobrar', 'cobro', 'vendo', 'vender',
+  'vende', 'precio', 'margen', 'ganancia', 'solo', 'sola', 'solamente', 'unicamente',
+  'puro', 'pura', 'dime', 'indicame', 'pasame', 'muestrame', 'calcula', 'calculame',
+  'revisa', 'sabes', 'quiero', 'saber', 'gigante', 'mega', 'super', 'extra', 'xl', 'xxl',
+  'libra', 'libras', 'pisos', 'piso', 'picada', 'picado', 'pico', 'dividida', 'dividido',
+  'divido', 'cortada', 'cortado', 'corto', 'partida', 'partido', 'parto',
+]);
+
+interface ProductTokenProfile {
+  distinctiveTokens: string[];
+  variantTokens: string[];
+}
+
+function buildActiveAddOnTokenSet(activeAddOns: AddOn[] = []): Set<string> {
   const activeAddOnTokens = new Set<string>();
   for (const a of activeAddOns || []) {
     if (!a?.activo || !a?.nombre) continue;
     for (const tok of normalizeText(a.nombre).split(/\s+/)) {
-      if (tok.length >= 3) {
+      if (tok.length >= 3 && !PRODUCT_QUERY_STOP_WORDS.has(tok) && !GENERIC_PRODUCT_NOUNS.has(tok)) {
         activeAddOnTokens.add(singularizeSpanishWord(tok));
       }
     }
   }
+  return activeAddOnTokens;
+}
 
-  const scoreAgainstPool = (
-    pool: Recipe[],
-    textQuery: string,
-    hint: string | undefined,
-    stripAddOnTokens: boolean
-  ): { recipe: Recipe | null; score: number } => {
-    const combinedRaw = [textQuery, hint].filter(Boolean).join(' ');
-    const normQuery = normalizeText(combinedRaw);
-    const queryTokens = normQuery
-      .split(/\s+/)
-      .filter((w) => w.length >= 2 && !stop.has(w) && !/^\d+$/.test(w))
-      .filter((w) => !stripAddOnTokens || !activeAddOnTokens.has(singularizeSpanishWord(w)));
+function extractProductTokenProfile(
+  rawText: string,
+  addOnTokensToStrip?: Set<string>
+): ProductTokenProfile {
+  const cleaned = normalizeText(rawText || '')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:\/\s*\d+)?\s*(?:kg|kilos?|g|gr|gramos?|mg|l|lt|litros?|ml|cm|mm|u|ud|uds|unid|unidades?|pisos?)?\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-    const normHint = hint ? normalizeText(hint) : '';
-    let bestRecipe: Recipe | null = null;
-    let bestScore = 0;
+  if (!cleaned) {
+    return { distinctiveTokens: [], variantTokens: [] };
+  }
 
-    for (const rec of pool) {
-      const normRec = normalizeText(rec.nombre);
-      const recTokens = normRec.split(/\s+/).filter((w) => w.length >= 2);
-      const recSingTokens = recTokens.map(singularizeSpanishWord);
-      let score = 0;
+  const distinctiveSet = new Set<string>();
+  const variantSet = new Set<string>();
 
-      if (normHint && normRec === normHint) {
-        score += 20;
-      } else if (normHint && normHint.length >= 4 && normRec.includes(normHint)) {
-        score += 10;
-      }
+  for (const rawTok of cleaned.split(/\s+/)) {
+    if (!rawTok || rawTok.length < 2 || /^\d+$/.test(rawTok)) continue;
 
-      for (const qt of queryTokens) {
-        const sQt = singularizeSpanishWord(qt);
-        const matched = recTokens.some(
-          (rt, idx) =>
-            rt === qt ||
-            recSingTokens[idx] === sQt ||
-            (qt.length >= 4 && rt.startsWith(qt)) ||
-            (sQt.length >= 4 && recSingTokens[idx].startsWith(sQt))
-        );
-        if (matched) {
-          score += qt === 'torta' ? 1 : 4;
-        }
-      }
-
-      const flavorTokens = queryTokens.filter(
-        (t) => t !== 'torta' && t !== 'grande' && t !== 'pequena' && t !== 'mediana'
-      );
-      if (flavorTokens.length > 0) {
-        const matchedFlavor = flavorTokens.some((ft) => {
-          const sFt = singularizeSpanishWord(ft);
-          return recTokens.some(
-            (rt, idx) =>
-              rt === ft ||
-              recSingTokens[idx] === sFt ||
-              (ft.length >= 4 && rt.startsWith(ft)) ||
-              (sFt.length >= 4 && recSingTokens[idx].startsWith(sFt))
-          );
-        });
-        if (!matchedFlavor && !normRec.includes(flavorTokens.join(' '))) {
-          score = Math.min(score, 1);
-        }
-      }
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestRecipe = rec;
-      }
+    const variantCanon = CATALOG_VARIANT_QUALIFIERS.get(rawTok);
+    if (variantCanon) {
+      variantSet.add(variantCanon);
+      continue;
     }
 
-    return { recipe: bestScore >= 3 ? bestRecipe : null, score: bestScore };
+    const sing = singularizeSpanishWord(rawTok);
+    if (
+      PRODUCT_QUERY_STOP_WORDS.has(rawTok) ||
+      PRODUCT_QUERY_STOP_WORDS.has(sing) ||
+      GENERIC_PRODUCT_NOUNS.has(rawTok) ||
+      GENERIC_PRODUCT_NOUNS.has(sing)
+    ) {
+      continue;
+    }
+
+    if (addOnTokensToStrip && (addOnTokensToStrip.has(rawTok) || addOnTokensToStrip.has(sing))) {
+      continue;
+    }
+
+    distinctiveSet.add(rawTok);
+  }
+
+  return {
+    distinctiveTokens: Array.from(distinctiveSet),
+    variantTokens: Array.from(variantSet),
+  };
+}
+
+export function tokensShareProductConcept(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const sa = singularizeSpanishWord(a);
+  const sb = singularizeSpanishWord(b);
+  if (sa === sb) return true;
+  if (a.length >= 5 && b.length >= 5 && (a.startsWith(b) || b.startsWith(a))) return true;
+  if (sa.length >= 5 && sb.length >= 5 && (sa.startsWith(sb) || sb.startsWith(sa))) return true;
+  return false;
+}
+
+export function extractDistinctiveProductTokens(text: string): string[] {
+  return extractProductTokenProfile(text).distinctiveTokens;
+}
+
+export function hasSharedProductToken(queryText: string, candidateName: string): boolean {
+  const qTokens = extractDistinctiveProductTokens(queryText);
+  if (qTokens.length === 0) return false;
+  const cTokens = extractDistinctiveProductTokens(candidateName);
+  if (cTokens.length === 0) return false;
+  return qTokens.some((qt) => cTokens.some((ct) => tokensShareProductConcept(qt, ct)));
+}
+
+export type ProductResolutionResult =
+  | { kind: 'recipe'; recipe: Recipe }
+  | { kind: 'catalog_only'; catalogItem: ProductCatalogItem }
+  | { kind: 'none' };
+
+interface ScoredProductCandidate<T> {
+  item: T;
+  score: number;
+  matchedDistinctiveCount: number;
+  exactVariantMatch: boolean;
+  variantConflict: boolean;
+}
+
+function scoreProductCandidate<T>(
+  item: T,
+  itemName: string,
+  queryDistinctive: string[],
+  queryVariants: string[],
+  normHint?: string
+): ScoredProductCandidate<T> | null {
+  if (queryDistinctive.length === 0) return null;
+  const candProfile = extractProductTokenProfile(itemName);
+  if (candProfile.distinctiveTokens.length === 0) return null;
+
+  const matchedDistinctive = queryDistinctive.filter((qt) =>
+    candProfile.distinctiveTokens.some((ct) => tokensShareProductConcept(qt, ct))
+  );
+
+  // REGLA INMUTABLE: PROHIBIDO reasignar a una receta/producto sin ningún token distintivo en común
+  if (matchedDistinctive.length === 0) {
+    return null;
+  }
+
+  let score = matchedDistinctive.length * 10;
+
+  // Favor tighter coverage (e.g. "VAINILLA" over "VAINILLA CON X", and "TRES LECHES" matching both tokens)
+  const queryCoverage = matchedDistinctive.length / queryDistinctive.length;
+  const candCoverage = matchedDistinctive.length / candProfile.distinctiveTokens.length;
+  score += Math.round(queryCoverage * 6 + candCoverage * 4);
+
+  const normRec = normalizeText(itemName);
+  if (normHint && normRec === normHint) {
+    score += 4;
+  }
+
+  let exactVariantMatch = false;
+  let variantConflict = false;
+  if (queryVariants.length > 0) {
+    const qvSet = new Set(queryVariants);
+    const matchesQVariant = candProfile.variantTokens.some((cv) => qvSet.has(cv));
+    const hasDifferentVariant =
+      candProfile.variantTokens.length > 0 && !matchesQVariant;
+    if (matchesQVariant) {
+      exactVariantMatch = true;
+      score += 12;
+    } else if (hasDifferentVariant) {
+      variantConflict = true;
+      score -= 14;
+    }
+  }
+
+  return {
+    item,
+    score,
+    matchedDistinctiveCount: matchedDistinctive.length,
+    exactVariantMatch,
+    variantConflict,
+  };
+}
+
+/**
+ * Resuelve en orden obligatorio: PRODUCTO PRIMERO (Recetario + Catálogo con prioridad por token principal),
+ * y SOLO después de resolver el producto permite interpretar el resto del texto como tamaño.
+ * Nunca reasigna a recetas sin tokens distintivos en común.
+ */
+export function resolveProductFirst(params: {
+  query: string;
+  recetaHint?: string;
+  recipes: Recipe[];
+  catalog?: ProductCatalogItem[];
+  activeAddOns?: AddOn[];
+}): ProductResolutionResult {
+  const { query, recetaHint, recipes = [], catalog = [], activeAddOns = [] } = params;
+  const normQuestion = normalizeText(query || '');
+  const activeAddOnTokens = buildActiveAddOnTokenSet(activeAddOns);
+
+  const qStrippedProfile = extractProductTokenProfile(query || '', activeAddOnTokens);
+  const qFullProfile = extractProductTokenProfile(query || '');
+
+  // Validar que recetaHint (si vino de Gemini) comparta al menos un token con el producto mencionado por el usuario
+  // (Si qStrippedProfile no tiene tokens propios, ej. follow-up "¿y con crema pastelera?", conservar el hint de contexto)
+  let effectiveHint = recetaHint?.trim() || undefined;
+  if (effectiveHint && qStrippedProfile.distinctiveTokens.length > 0) {
+    const hintProfileStripped = extractProductTokenProfile(effectiveHint, activeAddOnTokens);
+    const overlapsUserMsg = hintProfileStripped.distinctiveTokens.some((ht) =>
+      qStrippedProfile.distinctiveTokens.some((qt) => tokensShareProductConcept(ht, qt))
+    );
+    if (!overlapsUserMsg) {
+      effectiveHint = undefined;
+    }
+  }
+
+  const prepRecipes = recipes.filter((r) => isPreparationRecipe(r));
+  const mainRecipes = recipes.filter((r) => !isPreparationRecipe(r));
+
+  const explicitSolePrep = /\b(solo|sola|solamente|unicamente|puro|pura|preparacion)\b/.test(
+    normQuestion
+  );
+
+  // Si pregunta por torta + adicional ("torta de vainilla con nevado"), no dejar que recetaHint apunte al nevado
+  if (effectiveHint && !explicitSolePrep) {
+    const nh = normalizeText(effectiveHint);
+    const hintLooksPrep = prepRecipes.some((p) => {
+      const np = normalizeText(p.nombre);
+      return nh && (np === nh || np.includes(nh) || (nh.length >= 4 && nh.includes(np.replace(/^preparacion\s+/, ''))));
+    });
+    if (hintLooksPrep && qStrippedProfile.distinctiveTokens.length > 0) {
+      effectiveHint = undefined;
+    }
+  }
+
+  const hintStrippedProfile = effectiveHint
+    ? extractProductTokenProfile(effectiveHint, activeAddOnTokens)
+    : undefined;
+  const hintFullProfile = effectiveHint ? extractProductTokenProfile(effectiveHint) : undefined;
+
+  const queryVariants =
+    qFullProfile.variantTokens.length > 0
+      ? qFullProfile.variantTokens
+      : hintFullProfile?.variantTokens || [];
+
+  const mainDistinctiveTokens = Array.from(
+    new Set([
+      ...qStrippedProfile.distinctiveTokens,
+      ...(hintStrippedProfile?.distinctiveTokens || []),
+    ])
+  );
+  const fullDistinctiveTokens = Array.from(
+    new Set([
+      ...qFullProfile.distinctiveTokens,
+      ...(hintFullProfile?.distinctiveTokens || []),
+    ])
+  );
+
+  const normHint = effectiveHint ? normalizeText(effectiveHint) : undefined;
+
+  const rankPool = <T>(
+    pool: T[],
+    getName: (x: T) => string,
+    tokens: string[],
+    variants: string[]
+  ): ScoredProductCandidate<T>[] => {
+    const scored: ScoredProductCandidate<T>[] = [];
+    for (const entry of pool) {
+      const hit = scoreProductCandidate(entry, getName(entry), tokens, variants, normHint);
+      if (hit) scored.push(hit);
+    }
+    return scored.sort((a, b) => {
+      if (a.exactVariantMatch !== b.exactVariantMatch) return a.exactVariantMatch ? -1 : 1;
+      if (a.variantConflict !== b.variantConflict) return a.variantConflict ? 1 : -1;
+      if (b.matchedDistinctiveCount !== a.matchedDistinctiveCount) {
+        return b.matchedDistinctiveCount - a.matchedDistinctiveCount;
+      }
+      return b.score - a.score;
+    });
   };
 
-  const mainRecipes = recipes.filter((r) => !isPreparationRecipe(r));
-  const prepRecipes = recipes.filter((r) => isPreparationRecipe(r));
-
-  const normQuestion = normalizeText(question);
-  const hintLooksPrep = Boolean(
-    recetaHint &&
-      prepRecipes.some((p) => {
-        const np = normalizeText(p.nombre);
-        const nh = normalizeText(recetaHint);
-        return nh && (np === nh || np.includes(nh) || (nh.length >= 4 && nh.includes(np.replace(/^preparacion\s+/, ''))));
-      })
-  );
-  const safeHintForMain = hintLooksPrep ? undefined : recetaHint;
-
-  const mainQuestionHit = scoreAgainstPool(mainRecipes, question, safeHintForMain, true);
-  const prepHit = scoreAgainstPool(prepRecipes, question || recetaHint || '', recetaHint, false);
-
-  const explicitSolePrep =
-    Boolean(prepHit.recipe) &&
-    /\b(solo|sola|solamente|unicamente|puro|pura)\b/.test(normQuestion);
-
-  if (explicitSolePrep && prepHit.recipe) {
-    return prepHit.recipe;
+  if (explicitSolePrep) {
+    const prepHits = rankPool(prepRecipes, (r) => r.nombre, fullDistinctiveTokens, queryVariants);
+    if (prepHits[0]) {
+      return { kind: 'recipe', recipe: prepHits[0].item };
+    }
   }
 
-  if (mainQuestionHit.recipe) {
-    return mainQuestionHit.recipe;
+  const tokensForMain =
+    mainDistinctiveTokens.length > 0 ? mainDistinctiveTokens : fullDistinctiveTokens;
+
+  if (tokensForMain.length === 0) {
+    return { kind: 'none' };
   }
 
-  if (safeHintForMain) {
-    const mainHintHit = scoreAgainstPool(mainRecipes, safeHintForMain, safeHintForMain, false);
-    if (mainHintHit.recipe) return mainHintHit.recipe;
+  const mainHits = rankPool(mainRecipes, (r) => r.nombre, tokensForMain, queryVariants);
+  const catHits = rankPool(catalog, (c) => c.nombre, tokensForMain, queryVariants);
+
+  const bestMain = mainHits[0];
+  const bestCat = catHits[0];
+
+  if (bestCat) {
+    // Check if an existing recipe is explicitly linked to this winning catalog item
+    const linkedRecipe = recipes.find((r) => r.catalogProductId === bestCat.item.id);
+    if (linkedRecipe) {
+      return { kind: 'recipe', recipe: linkedRecipe };
+    }
+
+    // Catalog wins cleanly when user asked for a catalog variant (e.g. "VAINILLA Torta Pequeña")
+    // that has NO recipe in Recetario (whereas Recetario only has "VAINILLA (Torta Grande)")
+    const catalogIsStrictlyMoreSpecific =
+      !bestMain ||
+      (bestCat.exactVariantMatch && bestMain.variantConflict) ||
+      (bestCat.variantConflict === false && bestMain.variantConflict === true) ||
+      bestCat.matchedDistinctiveCount > bestMain.matchedDistinctiveCount;
+
+    if (catalogIsStrictlyMoreSpecific && !bestCat.variantConflict) {
+      return { kind: 'catalog_only', catalogItem: bestCat.item };
+    }
   }
 
-  return prepHit.recipe;
+  if (bestMain && !bestMain.variantConflict) {
+    return { kind: 'recipe', recipe: bestMain.item };
+  }
+
+  if (bestCat && !bestCat.variantConflict) {
+    const linkedRecipe = recipes.find((r) => r.catalogProductId === bestCat.item.id);
+    return linkedRecipe
+      ? { kind: 'recipe', recipe: linkedRecipe }
+      : { kind: 'catalog_only', catalogItem: bestCat.item };
+  }
+
+  // Try preparation recipes when no main cake or catalog product matched (e.g. "¿cuánto cuesta la crema pastelera?")
+  const prepHits = rankPool(prepRecipes, (r) => r.nombre, fullDistinctiveTokens, queryVariants);
+  if (prepHits[0] && !prepHits[0].variantConflict) {
+    return { kind: 'recipe', recipe: prepHits[0].item };
+  }
+
+  // Last resort only if both share distinctive tokens (e.g. only size qualifier differed and no catalog item matched)
+  if (bestCat) {
+    const linkedRecipe = recipes.find((r) => r.catalogProductId === bestCat.item.id);
+    return linkedRecipe
+      ? { kind: 'recipe', recipe: linkedRecipe }
+      : { kind: 'catalog_only', catalogItem: bestCat.item };
+  }
+
+  if (bestMain) {
+    return { kind: 'recipe', recipe: bestMain.item };
+  }
+
+  return { kind: 'none' };
+}
+
+export function matchExistingRecipeForBudget(
+  recetaHint: string | undefined,
+  question: string,
+  recipes: Recipe[],
+  activeAddOns: AddOn[] = [],
+  catalog?: ProductCatalogItem[]
+): Recipe | null {
+  if (!recipes || recipes.length === 0) return null;
+  const resolved = resolveProductFirst({
+    query: question || recetaHint || '',
+    recetaHint,
+    recipes,
+    catalog: catalog || [],
+    activeAddOns,
+  });
+  return resolved.kind === 'recipe' ? resolved.recipe : null;
 }
 
 /**
  * Matches a product from the Catalog when no Recipe exists in Recetario.
+ * Prohibits matching when distinctive product tokens don't overlap.
  */
 export function findBestCatalogMatch(
   query: string,
@@ -679,63 +1249,33 @@ export function findBestCatalogMatch(
   const raw = (query || '').trim();
   if (!raw) return null;
 
-  const stop = new Set([
-    'necesito', 'presupuesto', 'presupuestar', 'presupuestame', 'cotizacion', 'cotizar',
-    'cotizame', 'pedido', 'para', 'con', 'sin', 'de', 'del', 'la', 'el', 'un', 'una', 'unos',
-    'unas', 'por', 'kilo', 'kilos', 'kg', 'gramos', 'gr', 'medio', 'cuarto', 'porciones', 'pedazos',
-    'unidad', 'unidades', 'tortas', 'torta', 'lleva', 'hacer', 'cuanto', 'cuesta', 'sale', 'cobrar', 'vendo',
-    'vender', 'precio', 'solo', 'sola', 'solamente', 'unicamente', 'preparacion', 'dime', 'indicame',
-  ]);
+  const qProfile = extractProductTokenProfile(raw);
+  if (qProfile.distinctiveTokens.length === 0) return null;
 
   const normQuery = normalizeText(raw);
-  const qTokens = normQuery.split(/\s+/).filter((w) => w.length >= 2 && !stop.has(w) && !/^\d+$/.test(w));
-
-  let bestItem: ProductCatalogItem | null = null;
-  let bestScore = 0;
+  let bestHit: ScoredProductCandidate<ProductCatalogItem> | null = null;
 
   for (const item of catalog) {
-    const normName = normalizeText(item.nombre);
-    if (!normName) continue;
-
-    if (normName === normQuery) {
-      return item;
-    }
-
-    let score = 0;
-    if (normQuery.length >= 4 && normName.includes(normQuery)) {
-      score += 15;
-    } else if (normName.length >= 4 && normQuery.includes(normName)) {
-      score += 12;
-    }
-
-    const itemTokens = normName.split(/\s+/).filter((w) => w.length >= 2);
-    const itemSingTokens = itemTokens.map(singularizeSpanishWord);
-
-    for (const qt of qTokens) {
-      const sQt = singularizeSpanishWord(qt);
-      const matched = itemTokens.some(
-        (it, idx) =>
-          it === qt ||
-          itemSingTokens[idx] === sQt ||
-          (qt.length >= 4 && it.startsWith(qt)) ||
-          (sQt.length >= 4 && itemSingTokens[idx].startsWith(sQt))
-      );
-      if (matched) {
-        score += 4;
-      }
-    }
-
-    // Size bonus if query mentions grande / pequeña
-    if (/\bgrande\b/.test(normQuery) && /\bgrande\b/.test(normName)) score += 3;
-    if (/\b(pequena|pequeno|mini)\b/.test(normQuery) && /\b(pequena|pequeno)\b/.test(normName)) score += 3;
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestItem = item;
+    const hit = scoreProductCandidate(
+      item,
+      item.nombre,
+      qProfile.distinctiveTokens,
+      qProfile.variantTokens,
+      normQuery
+    );
+    if (!hit) continue;
+    if (
+      !bestHit ||
+      (hit.exactVariantMatch && !bestHit.exactVariantMatch) ||
+      (!hit.variantConflict && bestHit.variantConflict) ||
+      hit.matchedDistinctiveCount > bestHit.matchedDistinctiveCount ||
+      (hit.matchedDistinctiveCount === bestHit.matchedDistinctiveCount && hit.score > bestHit.score)
+    ) {
+      bestHit = hit;
     }
   }
 
-  return bestScore >= 3 ? bestItem : null;
+  return bestHit ? bestHit.item : null;
 }
 
 type DetectedCakeSize =
@@ -1004,27 +1544,47 @@ export function computeOrderBudgetFromFirebase(params: {
 
   const recalculatedRecipes = recalculateAllRecipes(recipes, expenses, safeEur);
   const activeAddOns = (addOns || []).filter((a) => a.activo && a.nombre.trim().length > 0);
-  const matchedAddOns = matchActiveAddOns(question, intent.adicionales, activeAddOns);
-  const matchedAddOnIds = new Set(matchedAddOns.map((a) => a.id));
-
-  // Match main recipe with cake > preparation priority FIRST so spurious recipe echoes/size items can be filtered cleanly
-  const matchedRecipeCandidate = matchExistingRecipeForBudget(
-    intent.receta,
-    question,
-    recalculatedRecipes,
-    activeAddOns
-  );
+  const fallbackParsedIngredients = fallbackParseIngredientsFromText(question, activeAddOns);
 
   // Build ingredient list (combining Gemini extracted ingredients + fallback only when Gemini omitted them)
   const rawIngredients: ParsedIntentIngredient[] =
     intent.ingredientes && intent.ingredientes.length > 0
       ? [...intent.ingredientes]
-      : fallbackParseIngredientsFromText(question, activeAddOns);
+      : fallbackParsedIngredients;
+
+  const isMultiIngredientCustomPrompt =
+    rawIngredients.filter((i) => i.cantidad !== undefined && i.cantidad > 0).length >= 2 ||
+    fallbackParsedIngredients.filter((i) => i.cantidad !== undefined && i.cantidad > 0).length >= 2;
+
+  const productHeaderQuery = isMultiIngredientCustomPrompt
+    ? extractCustomOrderProductHeader(question)
+    : question;
+
+  // When a multi-line custom recipe has section headers like "Nevado\n120g de claras\n240 de azúcar",
+  // only match active add-ons requested in the product header (not ingredient section labels)
+  const matchedAddOns = matchActiveAddOns(
+    isMultiIngredientCustomPrompt ? productHeaderQuery : question,
+    isMultiIngredientCustomPrompt ? undefined : intent.adicionales,
+    activeAddOns
+  );
+  const matchedAddOnIds = new Set(matchedAddOns.map((a) => a.id));
+
+  // Orden obligatorio: PRODUCTO PRIMERO (Recetario + Catálogo por token principal) antes de interpretar tamaño
+  const productResolution = resolveProductFirst({
+    query: productHeaderQuery || intent.receta || '',
+    recetaHint: intent.receta,
+    recipes: recalculatedRecipes,
+    catalog: catalog || [],
+    activeAddOns,
+  });
+  const matchedRecipeCandidate =
+    productResolution.kind === 'recipe' ? productResolution.recipe : null;
 
   // Clean & classify parsed ingredients
   const normMatchedRecName = matchedRecipeCandidate ? normalizeText(matchedRecipeCandidate.nombre) : '';
   const normHintRecName = intent.receta ? normalizeText(intent.receta) : '';
 
+  const contextHints = extractIngredientContextHints(question);
   const filteredIngredients: Array<ParsedIntentIngredient & { noIdentificado?: boolean }> = [];
   for (const ing of rawIngredients) {
     const rawName = (ing?.nombre || '').trim();
@@ -1125,6 +1685,7 @@ export function computeOrderBudgetFromFirebase(params: {
       if (ing.noIdentificado) {
         ingredientRows.push({
           nombreSolicitado: ing.nombre,
+          ...(ing.seccion ? { seccion: ing.seccion } : {}),
           cantidad: ing.cantidad,
           unidad: ing.unidad,
           estado: 'no_identificado',
@@ -1138,14 +1699,21 @@ export function computeOrderBudgetFromFirebase(params: {
         continue;
       }
 
+      const normIngName = normalizeText(ing.nombre);
+      const effectiveSearchName =
+        contextHints.milkReplacementName && normIngName === 'leche'
+          ? contextHints.milkReplacementName
+          : ing.nombre;
+
       const cheapest =
-        findCheapestExpenseForIngredient(ing.nombre, expenses) ||
-        findFallbackIngredientPriceInRecipes(ing.nombre, recalculatedRecipes) ||
-        findFallbackObservedIngredientPrice(ing.nombre, observedPrices, safeUsd);
+        findCheapestExpenseForIngredient(effectiveSearchName, expenses) ||
+        findFallbackIngredientPriceInRecipes(effectiveSearchName, recalculatedRecipes) ||
+        findFallbackObservedIngredientPrice(effectiveSearchName, observedPrices, safeUsd);
 
       if (!cheapest) {
         ingredientRows.push({
           nombreSolicitado: ing.nombre,
+          ...(ing.seccion ? { seccion: ing.seccion } : {}),
           cantidad: ing.cantidad,
           unidad: ing.unidad,
           estado: 'falta_precio',
@@ -1163,6 +1731,7 @@ export function computeOrderBudgetFromFirebase(params: {
       if (ing.cantidad === undefined || ing.cantidad <= 0) {
         ingredientRows.push({
           nombreSolicitado: ing.nombre,
+          ...(ing.seccion ? { seccion: ing.seccion } : {}),
           estado: 'falta_cantidad',
           insumoEncontrado: cheapest.descripcionCompra,
           proveedor: cheapest.proveedor || undefined,
@@ -1178,57 +1747,109 @@ export function computeOrderBudgetFromFirebase(params: {
         continue;
       }
 
-      const cleanUnit = mapConsumptionUnit(ing.unidad);
-      const isWeightCons =
-        cleanUnit === 'g' ||
-        cleanUnit === 'kg' ||
-        cleanUnit === 'cucharada' ||
-        cleanUnit === 'taza' ||
-        cleanUnit === 'pizca';
-      const isLiquidCons = cleanUnit === 'ml' || cleanUnit === 'l';
-      const isUnitCons = cleanUnit === 'unidad' || cleanUnit === 'rodaja';
+      const rawUnitStr = ing.unidad || '';
+      const cleanUnit = mapConsumptionUnit(rawUnitStr);
+      const teaspoon = isTeaspoonUnit(rawUnitStr);
+      const containerUnit = isContainerUnit(rawUnitStr);
+
+      // Culinary measures (cucharada, cucharadita, taza, pizca) work for BOTH solids (g) and liquids (ml)
+      const isCulinaryMeasure =
+        cleanUnit === 'cucharada' || cleanUnit === 'taza' || cleanUnit === 'pizca';
       const isPowderedMilk =
         cheapest.baseUnit === 'g' &&
         normalizeText(cheapest.descripcionCompra).includes('leche') &&
         normalizeText(cheapest.descripcionCompra).includes('polvo');
 
+      const treatAsLiquidMilk =
+        isPowderedMilk &&
+        isCulinaryMeasure &&
+        (normIngName === 'leche' ||
+          normIngName.includes('liquida') ||
+          Boolean(contextHints.milkReplacementName)) &&
+        !normIngName.includes('en polvo');
+
+      // Handle container units ("lata de leche condensada") against weight/volume expenses (e.g. 380g can)
+      let calcQuantity = teaspoon ? ing.cantidad / 3 : ing.cantidad;
+      let calcUnit: ConsumptionUnit = cleanUnit;
+      let effectiveAnalysis: UnitCostAnalysis = cheapest;
+      let displayUnit = rawUnitStr || cleanUnit;
+
+      if (containerUnit && (cheapest.baseUnit === 'g' || cheapest.baseUnit === 'ml')) {
+        const matchedExp = expenses.find((e) => e.id === cheapest.expenseId);
+        const pesoRaw = `${matchedExp?.pesoOContenido || ''} ${cheapest.descripcionCompra || ''}`;
+        const gPerContainer = pesoRaw.match(/(\d+(?:\.\d+)?)\s*(?:g|gr|gramos?)\b/i);
+        const mlPerContainer = pesoRaw.match(/(\d+(?:\.\d+)?)\s*(?:ml|cc|mililitros?)\b/i);
+        if (cheapest.baseUnit === 'g' && gPerContainer?.[1]) {
+          calcQuantity = ing.cantidad * parseFloat(gPerContainer[1]);
+          calcUnit = 'g';
+          displayUnit = `${rawUnitStr} (${Math.round(calcQuantity)} g)`;
+        } else if (cheapest.baseUnit === 'ml' && mlPerContainer?.[1]) {
+          calcQuantity = ing.cantidad * parseFloat(mlPerContainer[1]);
+          calcUnit = 'ml';
+          displayUnit = `${rawUnitStr} (${Math.round(calcQuantity)} ml)`;
+        } else {
+          // Fallback to any per-unit purchase for the same ingredient if available
+          const unitMatchExp = expenses
+            .filter((e) => e.nombre && normalizeText(e.nombre).includes(normIngName))
+            .map((e) => analyzeExpenseUnitCost(e))
+            .find((a): a is UnitCostAnalysis => Boolean(a && a.baseUnit === 'unidad'));
+          if (unitMatchExp) {
+            effectiveAnalysis = unitMatchExp;
+            calcUnit = 'unidad';
+          }
+        }
+      }
+
+      const effIsWeightCons = calcUnit === 'g' || calcUnit === 'kg';
+      const effIsLiquidCons = calcUnit === 'ml' || calcUnit === 'l';
+      const effIsUnitCons = calcUnit === 'unidad' || calcUnit === 'rodaja';
+
       const incompatible =
-        (cheapest.baseUnit === 'g' && isLiquidCons && !isPowderedMilk) ||
-        (cheapest.baseUnit === 'ml' && isWeightCons) ||
-        ((cheapest.baseUnit === 'g' || cheapest.baseUnit === 'ml') && isUnitCons);
+        (effectiveAnalysis.baseUnit === 'g' && effIsLiquidCons && !isPowderedMilk) ||
+        (effectiveAnalysis.baseUnit === 'ml' && effIsWeightCons) ||
+        ((effectiveAnalysis.baseUnit === 'g' || effectiveAnalysis.baseUnit === 'ml') && effIsUnitCons);
 
       if (incompatible) {
         ingredientRows.push({
           nombreSolicitado: ing.nombre,
+          ...(ing.seccion ? { seccion: ing.seccion } : {}),
           cantidad: ing.cantidad,
-          unidad: ing.unidad || cleanUnit,
+          unidad: ing.unidad || calcUnit,
           estado: 'unidad_incompatible',
-          insumoEncontrado: cheapest.descripcionCompra,
-          proveedor: cheapest.proveedor || undefined,
-          fechaCompra: cheapest.fechaCompra || undefined,
+          insumoEncontrado: effectiveAnalysis.descripcionCompra,
+          proveedor: effectiveAnalysis.proveedor || undefined,
+          fechaCompra: effectiveAnalysis.fechaCompra || undefined,
           precioReferenciaLabel: refLabel,
           costoUSD: 0,
           costoBs: 0,
-          nota: `Registrado por ${cheapest.unitReferenceLabel} (${refLabel}); especifica cantidad en ${cheapest.baseUnit === 'ml' ? 'ml/L' : 'g/kg'}`,
+          nota: `Registrado por ${effectiveAnalysis.unitReferenceLabel} (${refLabel}); especifica cantidad en ${effectiveAnalysis.baseUnit === 'ml' ? 'ml/L' : 'g/kg'}`,
         });
         faltantes.push(
-          `${ing.nombre} (${ing.cantidad} ${ing.unidad || cleanUnit}): está comprado por ${cheapest.unitReferenceLabel} (${refLabel}), dime cuántos ${cheapest.baseUnit === 'ml' ? 'ml o L' : 'g o kg'} lleva para calcularlo exacto`
+          `${ing.nombre} (${ing.cantidad} ${ing.unidad || calcUnit}): está comprado por ${effectiveAnalysis.unitReferenceLabel} (${refLabel}), dime cuántos ${effectiveAnalysis.baseUnit === 'ml' ? 'ml o L' : 'g o kg'} lleva para calcularlo exacto`
         );
         continue;
       }
 
-      const calc = calculateIngredientCost(ing.cantidad, cleanUnit, cheapest, undefined, safeEur);
+      const calc = calculateIngredientCost(
+        calcQuantity,
+        calcUnit,
+        effectiveAnalysis,
+        undefined,
+        safeEur,
+        treatAsLiquidMilk
+      );
       const costoUSD = Number(calc.costoTotalUSD.toFixed(2));
       const costoBs = Math.round(calc.costoTotalUSD * safeUsd);
 
       ingredientRows.push({
         nombreSolicitado: ing.nombre,
+        ...(ing.seccion ? { seccion: ing.seccion } : {}),
         cantidad: ing.cantidad,
-        unidad: cleanUnit,
+        unidad: displayUnit,
         estado: 'calculado',
         insumoEncontrado: calc.insumoGastoDetalle,
-        proveedor: cheapest.proveedor || undefined,
-        fechaCompra: cheapest.fechaCompra || undefined,
+        proveedor: effectiveAnalysis.proveedor || undefined,
+        fechaCompra: effectiveAnalysis.fechaCompra || undefined,
         precioReferenciaLabel: refLabel,
         costoUSD,
         costoBs,
@@ -1322,7 +1943,10 @@ export function computeOrderBudgetFromFirebase(params: {
   const matchedRecipe = matchedRecipeCandidate;
 
   if (!matchedRecipe) {
-    const matchedCat = findBestCatalogMatch(intent.receta || question, catalog || []);
+    const matchedCat =
+      productResolution.kind === 'catalog_only'
+        ? productResolution.catalogItem
+        : findBestCatalogMatch(question || intent.receta || '', catalog || []);
     if (matchedCat) {
       return {
         modo: 'solo_en_catalogo',
@@ -1681,8 +2305,35 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
   ].filter(Boolean);
 
   if (budget.modo === 'custom_ingredients') {
-    lines.push('\n🥣 <b>Ingredientes revisados:</b>');
+    const hasSections = budget.ingredientes.some((i) => Boolean(i.seccion));
+    if (!hasSections) {
+      lines.push('\n🥣 <b>Ingredientes revisados:</b>');
+    }
+
+    const sectionTotalsUSD = new Map<string, number>();
+    if (hasSections) {
+      for (const ing of budget.ingredientes) {
+        if (ing.seccion && ing.estado === 'calculado') {
+          sectionTotalsUSD.set(
+            ing.seccion,
+            Number(((sectionTotalsUSD.get(ing.seccion) || 0) + ing.costoUSD).toFixed(2))
+          );
+        }
+      }
+    }
+
+    let lastRenderedSection: string | undefined;
     for (const ing of budget.ingredientes) {
+      if (hasSections && ing.seccion && ing.seccion !== lastRenderedSection) {
+        lastRenderedSection = ing.seccion;
+        const secTotal = sectionTotalsUSD.get(ing.seccion) || 0;
+        const secSubHtml = secTotal > 0 ? ` — <b>$${formatVe(secTotal)}</b>` : '';
+        lines.push(`\n📌 <b>${escapeTelegramHtml(ing.seccion)}</b>${secSubHtml}:`);
+      } else if (hasSections && !ing.seccion && lastRenderedSection === undefined) {
+        lastRenderedSection = '__UNGROUPED__';
+        lines.push('\n🥣 <b>Ingredientes revisados:</b>');
+      }
+
       if (ing.estado === 'calculado') {
         lines.push(
           `• <b>${escapeTelegramHtml(ing.nombreSolicitado)}</b> (${ing.cantidad} ${escapeTelegramHtml(ing.unidad || '')}): <b>$${formatVe(ing.costoUSD)}</b> (<code>${formatVe(ing.costoBs, 0)} Bs</code>)`
@@ -1773,9 +2424,10 @@ export function formatOrderBudgetDeterministicHtml(budget: CustomOrderBudgetCalc
 
   const t = budget.resumenTotales;
   const sizeSourceLabel = budget.tamanoResueltoLabel || (budget.factorEscala === 1 ? '1 tanda' : `${formatVe(budget.factorEscala)} tandas`);
-  const recipeSourceTag = budget.recetaBaseNombre
-    ? ` <i>(costo según Recetario: ${escapeTelegramHtml(budget.recetaBaseNombre)}, ${escapeTelegramHtml(sizeSourceLabel)})</i>`
-    : '';
+  const recipeSourceTag =
+    budget.modo === 'existing_recipe' && budget.recetaBaseNombre
+      ? ` <i>(costo según Recetario: ${escapeTelegramHtml(budget.recetaBaseNombre)}, ${escapeTelegramHtml(sizeSourceLabel)})</i>`
+      : '';
   lines.push(
     `\n💰 <b>Costo total calculado:</b> <b>$${formatVe(t.costoTotalCalculadoUSD)}</b> (<code>${formatVe(t.costoTotalCalculadoBs, 0)} Bs</code> a BCV ${formatVe(safeUsd)})${recipeSourceTag}`
   );
@@ -1851,6 +2503,7 @@ REGLA DE ORO (PROHIBIDO CALCULAR):
 - Si "desgloseRecetaBase.manoObraSinConfigurar" es true, di LITERALMENTE: "MO: sin configurar — mírala en el Recetario".
 - Si "desgloseRecetaBase.empaqueRevisar" es true, di LITERALMENTE: "⚠️ revisar dato de empaque".
 - Muestra el desglose compacto de ingredientes escalados y adicionales cuando existan.
+- Si los ingredientes tienen campo "seccion" (ej. Bizcocho, Quesillo, Nevado), agrúpalos por sección con su encabezado en negrita mostrando CADA ítem y su costo exacto.
 - Si "faltantes" tiene elementos, dilo claramente (qué falta o qué quedó como "no identificado" y por qué no se sumó).
 - Muestra SIEMPRE las cifras en $ USD y en Bolívares BCV tal como vienen en el JSON.
 - Respuesta concisa (ideal para leer en el teléfono), usando SOLO HTML simple de Telegram (<b>, <i>, <code>) y viñetas "•". Cero Markdown (** o ###).`;

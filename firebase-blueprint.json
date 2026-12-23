@@ -111,6 +111,7 @@
         "metodoPago": { "type": "string" },
         "notasGenerales": { "type": "string" },
         "items": { "type": "array" },
+        "saleDraft": { "type": "object" },
         "estado": { "type": "string" },
         "createdExpenseIds": { "type": "array" },
         "updatedRecipeNames": { "type": "array" },

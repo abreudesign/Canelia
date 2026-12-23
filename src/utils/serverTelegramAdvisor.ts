@@ -190,17 +190,20 @@ export function clearPendingClarification(chatId: string): void {
 export function formatNumberedClarificationHtml(
   opciones: PendingClarificationOption[],
   header?: string,
-  includeCancelHint: boolean = false
+  includeCancelHint: boolean = false,
+  includeNumberedListInText: boolean = false
 ): string {
-  const lines: string[] = [header || '🤔 Elige una opción por número o nombre:'];
-  opciones.forEach((opt, idx) => {
-    const priceSuffix =
-      opt.metadata?.precioUnitUSD && opt.metadata?.unitTag
-        ? ` — <b>$${Number(opt.metadata.precioUnitUSD).toFixed(2)}/${escapeTelegramHtml(opt.metadata.unitTag)}</b>`
-        : '';
-    const provSuffix = opt.metadata?.proveedor ? ` (${escapeTelegramHtml(opt.metadata.proveedor)})` : '';
-    lines.push(`${idx + 1}. <b>${escapeTelegramHtml(opt.nombre)}</b>${priceSuffix}${provSuffix}`);
-  });
+  const lines: string[] = [header || '🤔 Elige una opción abajo:'];
+  if (includeNumberedListInText) {
+    opciones.forEach((opt, idx) => {
+      const priceSuffix =
+        opt.metadata?.precioUnitUSD && opt.metadata?.unitTag
+          ? ` — <b>$${Number(opt.metadata.precioUnitUSD).toFixed(2)}/${escapeTelegramHtml(opt.metadata.unitTag)}</b>`
+          : '';
+      const provSuffix = opt.metadata?.proveedor ? ` (${escapeTelegramHtml(opt.metadata.proveedor)})` : '';
+      lines.push(`${idx + 1}. <b>${escapeTelegramHtml(opt.nombre)}</b>${priceSuffix}${provSuffix}`);
+    });
+  }
   if (includeCancelHint) {
     lines.push('Escribe /cancelar para empezar de nuevo.');
   }
@@ -350,7 +353,7 @@ export function resolvePendingClarificationAgainstState(
         intentos: nextAttempts,
         replyHtml: formatNumberedClarificationHtml(
           pending.opciones,
-          '🤔 No logré identificar cuál prefieres. Dime el número de la opción:',
+          '🤔 No logré identificar cuál prefieres. Toca un botón abajo:',
           true
         ),
       },
@@ -368,7 +371,7 @@ export function resolvePendingClarificationAgainstState(
       intentos: nextAttempts,
       replyHtml: formatNumberedClarificationHtml(
         pending.opciones,
-        '🤔 Dime el número o el nombre de cuál quieres revisar:',
+        '🤔 ¿Cuál de estas opciones quieres revisar?',
         false
       ),
     },

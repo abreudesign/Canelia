@@ -1203,10 +1203,8 @@ export function analyzeIngredientQuery(params: {
           const names = opcionesDetalle.map((o) => o.nombre);
           const preguntaAclaracion =
             names.length === 2
-              ? `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?\n1. ${escapeTelegramHtml(names[0])}\n2. ${escapeTelegramHtml(names[1])}`
-              : `Tengo varias familias para <b>${escapeTelegramHtml(productoBuscado)}</b>:\n${names
-                  .map((n, idx) => `${idx + 1}. <b>${escapeTelegramHtml(n)}</b>`)
-                  .join('\n')}`;
+              ? `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?`
+              : `Tengo varias opciones para <b>${escapeTelegramHtml(productoBuscado)}</b>. ¿Cuál quieres revisar?`;
 
           return {
             encontrado: false,
@@ -1327,19 +1325,11 @@ export function analyzeIngredientQuery(params: {
 
       let preguntaAclaracion = '';
       if (names.length === 2 && /\bleche\b/i.test(normTarget) && hasLiquid && hasPowder) {
-        preguntaAclaracion =
-          `¿Leche líquida o leche en polvo?\n` +
-          `1. <b>${escapeTelegramHtml(names[0])}</b>\n` +
-          `2. <b>${escapeTelegramHtml(names[1])}</b>`;
+        preguntaAclaracion = '¿Leche líquida o leche en polvo?';
       } else if (names.length === 2) {
-        preguntaAclaracion =
-          `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?\n` +
-          `1. ${escapeTelegramHtml(names[0])}\n` +
-          `2. ${escapeTelegramHtml(names[1])}`;
+        preguntaAclaracion = `¿Te refieres a <b>${escapeTelegramHtml(names[0])}</b> o <b>${escapeTelegramHtml(names[1])}</b>?`;
       } else {
-        preguntaAclaracion =
-          `Tengo varias opciones para <b>${escapeTelegramHtml(productoBuscado)}</b>. ¿Cuál quieres?\n` +
-          names.map((n, idx) => `${idx + 1}. <b>${escapeTelegramHtml(n)}</b>`).join('\n');
+        preguntaAclaracion = `Tengo varias opciones para <b>${escapeTelegramHtml(productoBuscado)}</b>. ¿Cuál quieres revisar?`;
       }
 
       return {
@@ -2449,15 +2439,15 @@ Reglas de extracción (MUY IMPORTANTE):
   return { items: [] };
 }
 
-function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: string): string {
+export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: string): string {
   const stop = new Set([
     'anota', 'anotar', 'anotame', 'anoteme', 'apunta', 'apuntar', 'apuntame',
     'guarda', 'guardar', 'guardame', 'sube', 'subir', 'subeme', 'registra', 'registrar',
-    'precio', 'precios', 'este', 'esta', 'ese', 'esa', 'un', 'una', 'el', 'la', 'los', 'las',
+    'precio', 'precios', 'producto', 'productos', 'este', 'esta', 'ese', 'esa', 'un', 'una', 'el', 'la', 'los', 'las',
     'sin', 'comprar', 'comprarla', 'comprarlo', 'compre', 'estoy', 'comprando', 'es', 'compra',
     'gasto', 'gastar', 'solo', 'referencia', 'para', 'tener', 'no', 'en', 'de', 'del', 'a', 'por',
-    'vale', 'cuesta', 'bs', 'bolivares', 'usd', 'dolares', 'dolar', 'anotarprecio', 'guardarprecio',
-    'subirprecio', 'precioprov', 'proveedor',
+    'vale', 'cuesta', 'bs', 'bolivares', 'usd', 'dolares', 'dolar', 'anotarprecio', 'anotarproducto',
+    'guardarprecio', 'subirprecio', 'precioprov', 'proveedor',
   ]);
   const supplierTokens = new Set(
     normalizeText(supplierToStrip || '')
@@ -2465,10 +2455,15 @@ function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: stri
       .filter((t) => t.length >= 2)
   );
 
-  // Conservar medidas pegadas tipo 300g o 500ml si acompañan al nombre del producto
+  // Conservar medidas pegadas tipo 300g o 500ml si acompañan al nombre del producto,
+  // pero quitar montos en Bs/USD/$ sin importar si van al medio o al final.
   const stripped = (rawQuestion || '')
-    .replace(/^\/(?:anotar|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)\b/i, '')
-    .replace(/\$?\s*\d+(?:[.,]\d+)?\s*(?:bs|bolivares|usd|dolares?|\$)?\s*$/i, '');
+    .replace(
+      /^\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?\b/i,
+      ''
+    )
+    .replace(/\$\s*\d+(?:[.,]\d+)?/gi, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:bs|bolivares|usd|dolares?|dolar|\$|ref)\b/gi, ' ');
 
   const tokens = normalizeText(stripped)
     .split(/\s+/)
@@ -2481,12 +2476,45 @@ function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: stri
   return tokens.join(' ').trim();
 }
 
-function extractSupplierFallbackFromObservedText(
+const OBSERVED_SUPPLIER_TRAILING_PRODUCT_STOPS = new Set([
+  'de', 'con', 'sin', 'para', 'por', 'a', 'esta', 'vale', 'cuesta', 'no', 'y',
+  'lata', 'frasco', 'pote', 'botella', 'sobre', 'paquete', 'bolsa', 'caja', 'bandeja', 'carton', 'saco', 'bulto',
+  'harina', 'azucar', 'leche', 'huevo', 'huevos', 'mantequilla', 'margarina', 'aceite', 'vainilla', 'maicena',
+  'cacao', 'chocolate', 'queso', 'crema', 'condensada', 'evaporada', 'polvo', 'levadura', 'sal', 'canela',
+  'nuez', 'nueces', 'almendra', 'almendras', 'mani', 'coco', 'pina', 'fresa', 'fresas', 'limon', 'naranja',
+  'arequipe', 'dulce', 'mermelada', 'glucosa', 'colorante', 'esencia', 'base', 'bases', 'domo', 'domos',
+  'envase', 'envases', 'vaso', 'vasos', 'servilleta', 'servilletas', 'producto', 'productos', 'insumo', 'insumos',
+  'kg', 'kilo', 'kilos', 'gr', 'gramo', 'gramos', 'lt', 'litro', 'litros', 'ml', 'oz', 'lb', 'bs', 'usd',
+]);
+
+function trimSupplierCandidateAtProductBoundary(rawCandidate: string): string {
+  const words = (rawCandidate || '').trim().split(/\s+/).filter(Boolean);
+  const kept: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const nw = normalizeText(w);
+    if (!nw) continue;
+    if (/^\d/.test(w) || /^\$/.test(w)) break;
+    if (i > 0 && OBSERVED_SUPPLIER_TRAILING_PRODUCT_STOPS.has(nw)) break;
+    if (i === 0 && OBSERVED_SUPPLIER_TRAILING_PRODUCT_STOPS.has(nw)) return '';
+    kept.push(w);
+    if (kept.length >= 4) break;
+  }
+  return kept.join(' ').trim();
+}
+
+export function extractSupplierFallbackFromObservedText(
   question: string,
   knownSuppliers: string[],
   allowBareCaptionSupplier: boolean = false
 ): string | undefined {
-  const normQ = normalizeText(question);
+  const cleanQuestion = (question || '')
+    .replace(
+      /^\s*\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?\b\s*/i,
+      ''
+    )
+    .trim();
+  const normQ = normalizeText(cleanQuestion);
   // 1. Buscar coincidencias exactas de proveedores conocidos
   const sortedKnown = [...knownSuppliers]
     .filter((s) => s && s.trim().length >= 2)
@@ -2498,27 +2526,28 @@ function extractSupplierFallbackFromObservedText(
     }
   }
 
-  // 2. Patrón explícito "en <Comercio> ..."
-  const match = question.match(
-    /\b(?:en|donde|proveedor|comercio|supermercado|abasto|bodegon)\s+(?:el\s+|la\s+)?([a-zA-Z0-9áéíóúñÁÉÍÓÚÑ][a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s]{1,32}?)(?=\s+(?:a|esta|vale|cuesta|por|sin|no|y|\$|bs|usd|\d)|[,.!?]|$)/i
+  // 2. Patrón explícito "en <Comercio> ..." (acepta "en Saturno", "en Rivas", "en Familia", "en Maraplus", etc.)
+  const match = cleanQuestion.match(
+    /\b(?:en|donde|proveedor|comercio|supermercado|abasto|bodegon)\s+(?:el\s+|la\s+)?([a-zA-Z0-9áéíóúñÁÉÍÓÚÑ][a-zA-Z0-9áéíóúñÁÉÍÓÚÑ\s]{1,36}?)(?=\s+(?:a|esta|vale|cuesta|por|sin|no|y|\$|bs|usd|\d)|[,:;.\n!?]|$)/i
   );
   if (match?.[1]) {
-    const candidate = match[1].trim();
-    const normCand = normalizeText(candidate);
+    const trimmed = trimSupplierCandidateAtProductBoundary(match[1]);
+    const normCand = normalizeText(trimmed);
     if (
+      trimmed &&
       normCand &&
-      !/^(el|la|un|una|precio|precios|bs|usd|super|tienda|esto|foto)$/.test(normCand) &&
+      !/^(el|la|un|una|precio|precios|bs|usd|super|tienda|esto|foto|producto|productos)$/.test(normCand) &&
       !/^\d+$/.test(normCand)
     ) {
-      return candidate;
+      return toTitleCaseWords(trimmed);
     }
   }
 
   // 3. Caption de foto tipo "anotar Saturno", "anotar: Central Madeirense", "anotar precio Bodegon El Sol"
   if (allowBareCaptionSupplier) {
-    const cleaned = (question || '')
+    const cleaned = cleanQuestion
       .replace(
-        /^\s*(?:\/(?:anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)\b|(?:anota|anotar|anotame|anoteme|apunta|apuntar|apuntame|guarda|guardar|guardame|sube|subir|subeme|registra|registrar|registrame)\b)/i,
+        /^\s*(?:anota|anotar|anotame|anoteme|apunta|apuntar|apuntame|guarda|guardar|guardame|sube|subir|subeme|registra|registrar|registrame)\b/i,
         ''
       )
       .replace(/^\s*[:\-–—,]+\s*/, '')
@@ -2532,16 +2561,19 @@ function extractSupplierFallbackFromObservedText(
       .replace(/[.,;:!?]+$/g, '')
       .trim();
 
-    const normClean = normalizeText(cleaned);
-    const wordCount = cleaned ? cleaned.split(/\s+/).length : 0;
+    const trimmedBare = trimSupplierCandidateAtProductBoundary(cleaned);
+    const normClean = normalizeText(trimmedBare);
+    const wordCount = trimmedBare ? trimmedBare.split(/\s+/).length : 0;
     if (
-      cleaned.length >= 2 &&
+      trimmedBare.length >= 2 &&
       wordCount >= 1 &&
       wordCount <= 5 &&
-      !/^\d+(?:[.,]\d+)?$/.test(cleaned) &&
-      !/^(?:precio|precios|foto|imagen|esto|este|esta|uno|una|sin\s+comprar|aqui|hoy)$/.test(normClean)
+      !/^\d+(?:[.,]\d+)?$/.test(trimmedBare) &&
+      !/^(?:precio|precios|foto|imagen|esto|este|esta|uno|una|sin\s+comprar|aqui|hoy|producto|productos)$/.test(
+        normClean
+      )
     ) {
-      return toTitleCaseWords(cleaned);
+      return toTitleCaseWords(trimmedBare);
     }
   }
 

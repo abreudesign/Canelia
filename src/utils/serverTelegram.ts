@@ -45,7 +45,11 @@ import {
   parseVoiceOrder,
   voiceOrderToDraftSale,
 } from './voiceParser.js';
-import { formatTelegramConfirmation } from './telegramFormatting.js';
+import {
+  buildSaleDraftKeyboard,
+  formatTelegramConfirmation,
+  formatTelegramSaleDraftPreviewHtml,
+} from './telegramFormatting.js';
 import { getAllUniqueRecipeIngredients, POPULAR_BAKERY_INGREDIENTS } from './recipeCostEngine.js';
 import {
   applyConfirmedExpensesToRecipes,
@@ -94,11 +98,14 @@ import {
   buildAdvisorClarificationMessage,
   buildAdvisorInternalHelpHtml,
   buildAdvisorOtherMessage,
+  buildAnnotateCommandGuideHtml,
+  buildBudgetCommandGuideHtml,
   buildCanonicalSizeClarificationOptions,
   buildClarificationInlineKeyboard,
   buildResolvedClarificationDispatch,
   collectCloseRecipeCandidates,
   detectAdvisorIntentWithGemini,
+  stripNumberedOptionLines,
 } from './serverTelegramAdvisorIntents.js';
 import {
   computeOrderBudgetFromFirebase,
@@ -1066,8 +1073,19 @@ async function registerSaleFromTelegramText(params: {
   fromUser: string;
   token: string;
   replaceMessageId?: number;
-}): Promise<Sale> {
+}): Promise<Sale | null> {
   const { orderText, updateId, chatId, fromUser, token, replaceMessageId } = params;
+
+  let activeMessageId = replaceMessageId;
+  if (!activeMessageId) {
+    const statusSent = await sendServerTelegramMessage(
+      token,
+      chatId,
+      '🎂 <i>Analizando los datos del pedido para mostrarte la vista previa...</i>'
+    );
+    activeMessageId = statusSent.messageId;
+  }
+
   const [currentTasa, , { recipes }] = await Promise.all([
     fetchLiveTasa(),
     refreshCatalogAndCostConfigFromFirestore(),
@@ -1224,28 +1242,62 @@ async function registerSaleFromTelegramText(params: {
     fromUser
   );
 
-  const finalSale: Sale = {
+  const pendingSale: Sale = {
     ...draftSale,
     id: `telegram-${updateId}`,
     createdAt: Date.now(),
   };
 
-  await persistSaleToFirestore(finalSale);
-  recentProcessedSales = [finalSale, ...recentProcessedSales.filter((s) => s.id !== finalSale.id)].slice(0, 50);
-  state.lastProcessedAt = Date.now();
-  state.lastError = null;
+  const saleDraftId = `sale_${generateShortDraftId()}`;
+  const saleDraft: TelegramExpenseDraft = {
+    id: saleDraftId,
+    draftKind: 'sale',
+    chatId: String(chatId),
+    messageId: activeMessageId,
+    fromUser,
+    rawInputType: 'text',
+    rawText: orderText,
+    fecha: pendingSale.fecha,
+    tasaDolar: pendingSale.tasaCambio,
+    tasaFuente: parsed.tasaCalculada ? 'Calculada automáticamente' : 'BCV / Referencia',
+    proveedor: pendingSale.cliente || 'Cliente General',
+    metodoPago: pendingSale.metodoPago || 'pagomovil',
+    items: [],
+    saleDraft: {
+      sale: pendingSale,
+      tasaCalculada: parsed.tasaCalculada,
+    },
+    estado: 'pendiente',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
 
-  await syncSaleToGoogleSheetsServer(finalSale);
+  await saveExpenseDraftToFirestore(saleDraft);
 
-  const replyHtml = formatTelegramConfirmation(finalSale, parsed.tasaCalculada);
-  if (replaceMessageId) {
-    await editServerTelegramMessage(token, chatId, replaceMessageId, replyHtml, { inline_keyboard: [] });
+  const previewHtml = formatTelegramSaleDraftPreviewHtml(pendingSale, parsed.tasaCalculada);
+  const keyboard = buildSaleDraftKeyboard(saleDraftId);
+
+  if (activeMessageId) {
+    const edited = await editServerTelegramMessage(token, chatId, activeMessageId, previewHtml, keyboard);
+    if (!edited) {
+      const sent = await sendServerTelegramMessage(token, chatId, previewHtml, keyboard);
+      if (sent.messageId && sent.messageId !== activeMessageId) {
+        await saveExpenseDraftToFirestore({ ...saleDraft, messageId: sent.messageId });
+      }
+    }
   } else {
-    await sendServerTelegramMessage(token, chatId, replyHtml);
+    const sent = await sendServerTelegramMessage(token, chatId, previewHtml, keyboard);
+    if (sent.messageId) {
+      await saveExpenseDraftToFirestore({ ...saleDraft, messageId: sent.messageId });
+    }
   }
 
-  console.log(`[ServerTelegram] ✅ Sale ${finalSale.id} saved & confirmed (${finalSale.nombreProducto} - $${finalSale.totalVentaUSD})`);
-  return finalSale;
+  state.lastProcessedAt = Date.now();
+  state.lastError = null;
+  console.log(
+    `[ServerTelegram] 📝 Sale preview ${saleDraftId} awaiting confirmation (${pendingSale.nombreProducto} - $${pendingSale.totalVentaUSD})`
+  );
+  return null;
 }
 
 async function processExpenseInputAndSendPreview(params: {
@@ -1514,28 +1566,11 @@ async function processQueryAndReplyOnTelegram(params: {
         (detectedIntent.intencion === 'costo_receta' ||
           detectedIntent.intencion === 'presupuesto_pedido')
       ) {
-        const scoredRecipes = recipes
-          .map((r) => ({
-            rec: r,
-            score: scoreFuzzyProductSimilarity(
-              detectedIntent.receta || question,
-              r.nombre
-            ).score,
-          }))
-          .sort((a, b) => b.score - a.score);
-        const topRecs =
-          scoredRecipes[0]?.score >= FUZZY_SIMILARITY_THRESHOLD
-            ? scoredRecipes
-                .filter((x) => x.score >= FUZZY_SIMILARITY_THRESHOLD)
-                .slice(0, 4)
-            : scoredRecipes.slice(0, 4);
-        for (const item of topRecs) {
-          clarOptions.push({
-            id: item.rec.id,
-            nombre: item.rec.nombre,
-            tipo: 'receta',
-          });
-        }
+        const closeRecs = collectCloseRecipeCandidates(
+          detectedIntent.receta || question,
+          recipes
+        ).slice(0, 4);
+        clarOptions.push(...closeRecs);
       } else if (
         clarOptions.length === 0 &&
         (detectedIntent.intencion === 'consulta_insumo' ||
@@ -1568,10 +1603,10 @@ async function processQueryAndReplyOnTelegram(params: {
         }
       }
 
-      if (clarOptions.length >= 2 && !/\n1\.\s/.test(clarMsg)) {
-        clarMsg = `${clarMsg}\n${clarOptions
-          .map((o, idx) => `${idx + 1}. <b>${escapeTelegramHtml(o.nombre)}</b>`)
-          .join('\n')}`;
+      const clarKb = buildClarificationInlineKeyboard(chatKey, clarOptions);
+      if (clarKb) {
+        const stripped = stripNumberedOptionLines(clarMsg);
+        if (stripped) clarMsg = stripped;
       }
 
       if (clarOptions.length > 0) {
@@ -1584,7 +1619,6 @@ async function processQueryAndReplyOnTelegram(params: {
         });
       }
 
-      const clarKb = buildClarificationInlineKeyboard(chatKey, clarOptions);
       await deliverReply(clarMsg, clarKb);
       pushChatHistory(String(chatId), question, clarMsg);
       state.lastProcessedAt = Date.now();
@@ -1706,7 +1740,7 @@ async function processQueryAndReplyOnTelegram(params: {
         const sizeOptions = buildCanonicalSizeClarificationOptions();
         const sizeClarHtml = formatNumberedClarificationHtml(
           sizeOptions,
-          `🤔 No reconocí el tamaño "<b>${escapeTelegramHtml(budget.tamanoNoReconocido || detectedIntent.unidad || '')}</b>" para <b>${escapeTelegramHtml(budget.recetaBaseNombre || 'la torta')}</b>. ¿Qué tamaño estándar quieres?`
+          `🤔 No reconocí el tamaño "<b>${escapeTelegramHtml(budget.tamanoNoReconocido || detectedIntent.unidad || '')}</b>". ¿Qué tamaño quieres para <b>${escapeTelegramHtml(budget.recetaBaseNombre || 'la torta')}</b>?`
         );
         setPendingClarification(chatKey, {
           intencionOriginal: 'presupuesto_pedido',
@@ -1804,7 +1838,7 @@ async function processQueryAndReplyOnTelegram(params: {
         if (closeRecOpts.length > 0) {
           const clarHtml = formatNumberedClarificationHtml(
             closeRecOpts,
-            '🤔 No conseguí esa receta exacta en tu recetario. Elige una por número, toca un botón o pásame los ingredientes con cantidades:'
+            '🤔 No conseguí esa receta exacta en tu recetario. ¿A cuál te refieres? (O pásame los ingredientes con cantidades)'
           );
           setPendingClarification(chatKey, {
             intencionOriginal: 'presupuesto_pedido',
@@ -1856,18 +1890,22 @@ async function processQueryAndReplyOnTelegram(params: {
       let recipeClarKb: TelegramInlineKeyboardMarkup | undefined;
       if (!costRes.encontrada && !costRes.soloEnCatalogo && recipes.length > 0) {
         const recipeOpts = collectCloseRecipeCandidates(detectedIntent.receta || question, recipes).slice(0, 5);
-        answerHtml = formatNumberedClarificationHtml(
-          recipeOpts,
-          '🤔 No ubiqué esa receta exacta. Elige cuál quieres revisar por número, nombre o botón:'
-        );
-        setPendingClarification(chatKey, {
-          intencionOriginal: 'costo_receta',
-          preguntaTexto: answerHtml,
-          originalQuestion: question,
-          originalIntent: detectedIntent,
-          opciones: recipeOpts,
-        });
-        recipeClarKb = buildClarificationInlineKeyboard(chatKey, recipeOpts);
+        if (recipeOpts.length > 0) {
+          answerHtml = formatNumberedClarificationHtml(
+            recipeOpts,
+            '🤔 No ubiqué esa receta exacta. ¿Cuál quieres revisar?'
+          );
+          setPendingClarification(chatKey, {
+            intencionOriginal: 'costo_receta',
+            preguntaTexto: answerHtml,
+            originalQuestion: question,
+            originalIntent: detectedIntent,
+            opciones: recipeOpts,
+          });
+          recipeClarKb = buildClarificationInlineKeyboard(chatKey, recipeOpts);
+        } else {
+          clearPendingClarification(chatKey);
+        }
       } else {
         clearPendingClarification(chatKey);
       }
@@ -2151,10 +2189,10 @@ async function processQueryAndReplyOnTelegram(params: {
   }
 }
 
-async function handleTelegramCallbackQuery(update: any): Promise<void> {
+async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
   const cb = update.callback_query;
   const token = state.botToken.trim();
-  if (!cb || !token) return;
+  if (!cb || !token) return null;
 
   const callbackId: string = cb.id;
   const data: string = String(cb.data || '');
@@ -2164,7 +2202,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
 
   if (state.authorizedChatId && chatId && String(chatId) !== String(state.authorizedChatId)) {
     await answerTelegramCallbackQuery(token, callbackId, 'Chat no autorizado para modificar Canelia.', true);
-    return;
+    return null;
   }
 
   const parts = data.split(':');
@@ -2173,7 +2211,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
 
   if (!draftId) {
     await answerTelegramCallbackQuery(token, callbackId, 'Acción no reconocida.');
-    return;
+    return null;
   }
 
   // Handle inline clarification buttons: clar:<chatId>:<idx>
@@ -2183,7 +2221,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
     const effectiveChatId = chatId ?? targetChatId;
     if (!targetChatId || isNaN(optIdx) || optIdx < 0) {
       await answerTelegramCallbackQuery(token, callbackId, 'Opción no válida.');
-      return;
+      return null;
     }
 
     const clarResult = handlePendingClarificationTurn(String(effectiveChatId), String(optIdx + 1));
@@ -2198,7 +2236,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
           { inline_keyboard: [] }
         );
       }
-      return;
+      return null;
     }
 
     const dispatched = buildResolvedClarificationDispatch(clarResult);
@@ -2227,7 +2265,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       preDetectedIntent: dispatched.intent,
       preResolvedCandidate: dispatched.preResolvedCandidate,
     });
-    return;
+    return null;
   }
 
   // Handle draft recipe deletion from Telegram (B3)
@@ -2249,7 +2287,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
       await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
     }
-    return;
+    return null;
   }
 
   // Handle deleting all observed prices saved from one multi-item photo ("🗑️ Borrar todos")
@@ -2272,7 +2310,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         (prevText.length + note.length > 3950 ? prevText.slice(0, 3950 - note.length) : prevText) + note;
       await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
     }
-    return;
+    return null;
   }
 
   // Handle observed supplier price deletion from Telegram ("🗑️ Borrar nota")
@@ -2318,13 +2356,13 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         inline_keyboard: finalRows,
       });
     }
-    return;
+    return null;
   }
 
   const draft = await getExpenseDraftFromFirestore(draftId);
   if (!draft) {
     await answerTelegramCallbackQuery(token, callbackId, 'Este borrador ya expiró o no existe.', true);
-    return;
+    return null;
   }
 
   // Handle ambiguous intent resolution buttons
@@ -2332,7 +2370,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
     const choice = parts[2];
     if (draft.estado !== 'pendiente') {
       await answerTelegramCallbackQuery(token, callbackId, 'Este mensaje ya fue clasificado.');
-      return;
+      return null;
     }
 
     draft.estado = 'confirmado';
@@ -2358,11 +2396,11 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         text: draft.rawText,
         statusMessageId: messageId,
       });
-      return;
+      return null;
     }
 
     if (choice === 'sale') {
-      await answerTelegramCallbackQuery(token, callbackId, 'Registrando como pedido...');
+      await answerTelegramCallbackQuery(token, callbackId, 'Preparando vista previa de la venta...');
       await registerSaleFromTelegramText({
         orderText: draft.rawText || '',
         updateId: update.update_id,
@@ -2371,7 +2409,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         token,
         replaceMessageId: messageId,
       });
-      return;
+      return null;
     }
 
     if (choice === 'query') {
@@ -2392,7 +2430,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         fromUser: draft.fromUser || senderName,
         statusMessageId: messageId,
       });
-      return;
+      return null;
     }
   }
 
@@ -2403,17 +2441,92 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       draft.estado === 'confirmado'
         ? draft.draftKind === 'quotation'
           ? 'Esta cotización ya fue guardada.'
+          : draft.draftKind === 'sale'
+          ? 'Esta venta ya fue ejecutada y registrada.'
           : 'Esta factura ya fue confirmada y guardada.'
         : 'Este borrador fue cancelado.'
     );
-    return;
+    return null;
+  }
+
+  if (action === 'sx') {
+    await saveExpenseDraftToFirestore({
+      ...draft,
+      estado: 'cancelado',
+      updatedAt: Date.now(),
+    });
+    if (chatId && messageId) {
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        '❌ <b>Venta cancelada.</b>\n<i>No se registró ningún pedido en Canelia. Puedes enviarlo de nuevo corregido cuando quieras.</i>',
+        { inline_keyboard: [] }
+      );
+    }
+    await answerTelegramCallbackQuery(token, callbackId, '❌ Venta cancelada');
+    return null;
+  }
+
+  if (action === 'sc') {
+    if (draft.draftKind !== 'sale' || !draft.saleDraft?.sale) {
+      await answerTelegramCallbackQuery(token, callbackId, 'No se encontraron los datos de esta venta.', true);
+      return null;
+    }
+
+    const claimed = await claimExpenseDraftForConfirmation(draft.id);
+    if (!claimed || !claimed.saleDraft?.sale) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Esta venta ya fue ejecutada y registrada.');
+      return null;
+    }
+
+    const finalSale: Sale = {
+      ...claimed.saleDraft.sale,
+      createdAt: Date.now(),
+    };
+
+    const saved = await persistSaleToFirestore(finalSale);
+    if (!saved) {
+      await saveExpenseDraftToFirestore({
+        ...claimed,
+        estado: 'pendiente',
+        updatedAt: Date.now(),
+      });
+      await answerTelegramCallbackQuery(
+        token,
+        callbackId,
+        '⏳ Error al guardar la venta en la base de datos. Intenta tocar Ejecutar venta de nuevo.',
+        true
+      );
+      return null;
+    }
+
+    recentProcessedSales = [finalSale, ...recentProcessedSales.filter((s) => s.id !== finalSale.id)].slice(0, 50);
+    state.lastProcessedAt = Date.now();
+    state.lastError = null;
+
+    await answerTelegramCallbackQuery(token, callbackId, '✅ ¡Venta ejecutada y registrada!');
+
+    const confirmHtml = formatTelegramConfirmation(finalSale, claimed.saleDraft.tasaCalculada);
+    if (chatId && messageId) {
+      await editServerTelegramMessage(token, chatId, messageId, confirmHtml, { inline_keyboard: [] });
+    } else if (chatId) {
+      await sendServerTelegramMessage(token, chatId, confirmHtml);
+    }
+
+    await syncSaleToGoogleSheetsServer(finalSale);
+
+    console.log(
+      `[ServerTelegram] ✅ Sale ${finalSale.id} confirmed & saved (${finalSale.nombreProducto} - $${finalSale.totalVentaUSD})`
+    );
+    return finalSale;
   }
 
   if (action === 'cs') {
     const claimed = await claimExpenseDraftForConfirmation(draft.id);
     if (!claimed) {
       await answerTelegramCallbackQuery(token, callbackId, 'Esta cotización ya fue guardada.');
-      return;
+      return null;
     }
     await answerTelegramCallbackQuery(token, callbackId, '💾 Cotización guardada en Firestore');
     const baseHtml =
@@ -2429,7 +2542,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
     if (chatId && messageId) {
       await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
     }
-    return;
+    return null;
   }
 
   if (action === 'cx') {
@@ -2450,14 +2563,14 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
           : baseHtml) + dropFooter;
       await editServerTelegramMessage(token, chatId, messageId, finalHtml, { inline_keyboard: [] });
     }
-    return;
+    return null;
   }
 
   if (action === 'et') {
     const idx = parseInt(parts[2] || '-1', 10);
     if (isNaN(idx) || idx < 0 || idx >= draft.items.length) {
       await answerTelegramCallbackQuery(token, callbackId, 'Artículo inválido.');
-      return;
+      return null;
     }
     const updatedDraft = toggleExpenseDraftItem(draft, idx);
     await saveExpenseDraftToFirestore(updatedDraft);
@@ -2472,7 +2585,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       callbackId,
       `${item.seleccionado ? '✅ Incluido' : '⬜ Excluido'}: ${item.nombre.slice(0, 32)}`
     );
-    return;
+    return null;
   }
 
   if (action === 'eb') {
@@ -2488,7 +2601,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       );
     }
     await answerTelegramCallbackQuery(token, callbackId, 'Solo insumos de repostería marcados.');
-    return;
+    return null;
   }
 
   if (action === 'ea') {
@@ -2504,7 +2617,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       );
     }
     await answerTelegramCallbackQuery(token, callbackId, 'Todos los artículos marcados.');
-    return;
+    return null;
   }
 
   if (action === 'ex') {
@@ -2524,7 +2637,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       );
     }
     await answerTelegramCallbackQuery(token, callbackId, 'Cancelado');
-    return;
+    return null;
   }
 
   if (action === 'ec') {
@@ -2536,14 +2649,14 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
         'Marca al menos un artículo con ✅ antes de confirmar.',
         true
       );
-      return;
+      return null;
     }
 
     // Atomically lock draft in Firestore before writing expenses to prevent duplicate double-tap saves
     const claimedDraft = await claimExpenseDraftForConfirmation(draft.id);
     if (!claimedDraft) {
       await answerTelegramCallbackQuery(token, callbackId, 'Esta factura ya fue confirmada y guardada.');
-      return;
+      return null;
     }
 
     await answerTelegramCallbackQuery(token, callbackId, 'Guardando gastos y actualizando Recetario...');
@@ -2622,6 +2735,7 @@ async function handleTelegramCallbackQuery(update: any): Promise<void> {
       `[ServerTelegram] ✅ Confirmed ${savedExpenses.length} expense(s) from draft ${draft.id}; updated ${recipeResult.changedRecipes.length} recipe(s).`
     );
   }
+  return null;
 }
 
 /**
@@ -2659,8 +2773,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
   try {
     // 1. Handle Inline Keyboard button presses (callback_query)
     if (update.callback_query) {
-      await handleTelegramCallbackQuery(update);
-      return null;
+      return await handleTelegramCallbackQuery(update);
     }
 
     const msg = update.message;
@@ -2693,9 +2806,11 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
-    // Commands /start, /ayuda, or /cancelar
-    if (msg.text && (msg.text.startsWith('/start') || msg.text.startsWith('/ayuda'))) {
+    // Commands /start, /ayuda, /cancelar, /presupuesto, or /anotar (sin argumentos = guía y plantilla)
+    const trimmedCmdText = msg.text ? msg.text.trim() : '';
+    if (trimmedCmdText && /^\/(?:start|ayuda)(?:@\w+)?(?:\s|$)/i.test(trimmedCmdText)) {
       clearPendingClarification(String(chatId));
+      pendingAnnotatePhotoChats.delete(String(chatId));
       await sendServerTelegramMessage(
         token,
         chatId,
@@ -2704,8 +2819,9 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
-    if (msg.text && /^\/cancelar\b/i.test(msg.text.trim())) {
+    if (trimmedCmdText && /^\/cancelar(?:@\w+)?(?:\s|$)/i.test(trimmedCmdText)) {
       clearPendingClarification(String(chatId));
+      pendingAnnotatePhotoChats.delete(String(chatId));
       await sendServerTelegramMessage(
         token,
         chatId,
@@ -2714,20 +2830,55 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
+    const budgetCmdMatch = trimmedCmdText.match(
+      /^\/(?:presupuesto|presupuestar|cotizar|cotizacion)(?:@\w+)?(?:\s+([\s\S]*))?$/i
+    );
+    if (budgetCmdMatch) {
+      const budgetBody = (budgetCmdMatch[1] || '').trim();
+      if (!budgetBody || /^(?:ayuda|help|\?)$/i.test(budgetBody)) {
+        clearPendingClarification(String(chatId));
+        pendingAnnotatePhotoChats.delete(String(chatId));
+        await sendServerTelegramMessage(token, chatId, buildBudgetCommandGuideHtml());
+        return null;
+      }
+    }
+
+    const annotateCmdMatch = trimmedCmdText.match(
+      /^\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?(?:\s+([\s\S]*))?$/i
+    );
+    if (annotateCmdMatch) {
+      const annotateBody = (annotateCmdMatch[1] || '').trim();
+      if (!annotateBody || /^(?:ayuda|help|\?)$/i.test(annotateBody)) {
+        clearPendingClarification(String(chatId));
+        pendingAnnotatePhotoChats.set(String(chatId), Date.now());
+        await sendServerTelegramMessage(token, chatId, buildAnnotateCommandGuideHtml());
+        return null;
+      }
+    }
+
     // Show immediate typing feedback on any incoming message
     sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
 
-    // 2. Photo or image document -> Evaluate supermarket buy-check only if caption asks; else route to Invoice/Receipt Expense Preview!
+    // 2. Photo or image document -> Price watch (/anotar or pending annotate flow), buy-check, or Invoice/Receipt Expense Preview
     const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
     const hasImageDoc = Boolean(msg.document?.file_id && String(msg.document?.mime_type || '').startsWith('image/'));
 
     if (hasPhoto || hasImageDoc) {
       const captionText = String(msg.caption || '').trim();
-      const looksLikePriceWatchPhoto = Boolean(
-        captionText && isPriceWatchTelegramMessage(captionText, { isPhotoCaption: true })
-      );
+      const pendingAnnotateAt = pendingAnnotatePhotoChats.get(String(chatId));
+      const hasPendingAnnotate =
+        typeof pendingAnnotateAt === 'number' && Date.now() - pendingAnnotateAt <= 5 * 60 * 1000;
+      const captionNorm = normalizeText(captionText);
+      const captionLooksLikeSpendOrSale =
+        /\b(gaste|gasto|compre|compra|pague|factura|recibo|boleta|ticket|venta|ventas|pedido|pedidos|encargo|vendi|vendio|vendimos)\b/.test(
+          captionNorm
+        );
+      const looksLikePriceWatchPhoto =
+        Boolean(captionText && isPriceWatchTelegramMessage(captionText, { isPhotoCaption: true })) ||
+        (hasPendingAnnotate && !captionLooksLikeSpendOrSale);
 
       if (looksLikePriceWatchPhoto) {
+        pendingAnnotatePhotoChats.delete(String(chatId));
         isReadOnlyQuery = true;
         const fileId = hasPhoto
           ? msg.photo[msg.photo.length - 1].file_id
@@ -2746,7 +2897,7 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
           await processQueryAndReplyOnTelegram({
             token,
             chatId,
-            question: captionText,
+            question: captionText || 'anotar',
             fromUser,
             statusMessageId: obsStatusSent.messageId,
             preDetectedIntent: {
@@ -2833,9 +2984,13 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         }
 
         if (photoIntent.confianza === 'baja') {
-          const clarMsg = buildAdvisorClarificationMessage(photoIntent);
+          let clarMsg = buildAdvisorClarificationMessage(photoIntent);
           const photoClarOpts = photoIntent.precomputed?.clarificationOptions || [];
-          let photoClarKb: TelegramInlineKeyboardMarkup | undefined;
+          const photoClarKb = buildClarificationInlineKeyboard(String(chatId), photoClarOpts);
+          if (photoClarKb) {
+            const stripped = stripNumberedOptionLines(clarMsg);
+            if (stripped) clarMsg = stripped;
+          }
           if (photoClarOpts.length > 0) {
             setPendingClarification(String(chatId), {
               intencionOriginal: photoIntent.intencion,
@@ -2844,7 +2999,6 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
               originalIntent: photoIntent,
               opciones: photoClarOpts,
             });
-            photoClarKb = buildClarificationInlineKeyboard(String(chatId), photoClarOpts);
           }
           await sendServerTelegramMessage(token, chatId, clarMsg, photoClarKb);
           pushChatHistory(String(chatId), captionText, clarMsg);
@@ -2987,23 +3141,39 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       activeAddOnNames,
       hasRecentChatContext(String(chatId))
     );
-    const isComparisonCommand = /^\/(?:comparar|compara|comparativa)\b/i.test(incomingText.trim())
+    const isComparisonCommand = /^\/(?:comparar|compara|comparativa)(?:@\w+)?\b/i.test(incomingText.trim())
       || /\b(?:comparar|compara|comparame|comparacion|comparativa)\b/i.test(incomingText);
+    const isBudgetCommand = /^\/(?:presupuesto|presupuestar|cotizar|cotizacion)(?:@\w+)?\b/i.test(
+      incomingText.trim()
+    );
+    const isAnnotateCommand = /^\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?\b/i.test(
+      incomingText.trim()
+    );
 
     const cleanedText = incomingText
-      .replace(/^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa)\s*/i, '')
+      .replace(
+        /^\/(?:gasto|gastos|compra|compras|factura|pedido|pedidos|venta|ventas|consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa|presupuesto|presupuestar|cotizar|cotizacion|anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?\s*/i,
+        ''
+      )
       .trim();
 
     if (intent === 'query') {
       isReadOnlyQuery = true;
+      let queryQuestion = isAnnotateCommand ? incomingText.trim() : cleanedText || incomingText;
+      if (!isAnnotateCommand && cleanedText) {
+        if (isComparisonCommand && !/\bcompar/i.test(cleanedText)) {
+          queryQuestion = `Compara ${cleanedText}`;
+        } else if (
+          isBudgetCommand &&
+          !/\b(?:presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/i.test(cleanedText)
+        ) {
+          queryQuestion = `Presupuesto: ${cleanedText}`;
+        }
+      }
       await processQueryAndReplyOnTelegram({
         token,
         chatId,
-        question: cleanedText
-          ? (isComparisonCommand && !/\bcompar/i.test(cleanedText)
-              ? `Compara ${cleanedText}`
-              : cleanedText)
-          : incomingText,
+        question: queryQuestion,
         fromUser,
         isComparisonCommand,
       });
@@ -3240,6 +3410,35 @@ function startServerPollingLoop() {
   tick();
 }
 
+let lastCommandsSyncedToken = '';
+const pendingAnnotatePhotoChats = new Map<string, number>();
+
+async function syncTelegramBotCommands(token: string): Promise<void> {
+  if (!token || lastCommandsSyncedToken === token) return;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { command: 'presupuesto', description: 'Sacar presupuesto por receta o ingredientes' },
+          { command: 'anotar', description: 'Anotar producto en proveedor (sin compra)' },
+          { command: 'comparar', description: 'Comparar precios de un insumo' },
+          { command: 'ayuda', description: 'Ver guía y ejemplos del asesor Canelia' },
+          { command: 'cancelar', description: 'Reiniciar la consulta actual' },
+        ],
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (data?.ok) {
+      lastCommandsSyncedToken = token;
+    }
+  } catch {
+    // Non-critical; ignore transient errors
+  }
+}
+
 async function syncWebhookOrStartPolling(): Promise<void> {
   const token = state.botToken.trim();
   if (!state.isConnected || !token) {
@@ -3247,6 +3446,8 @@ async function syncWebhookOrStartPolling(): Promise<void> {
     state.mode = 'idle';
     return;
   }
+
+  syncTelegramBotCommands(token).catch(() => {});
 
   const info = await fetchWebhookInfo(token);
   if (info?.url) {

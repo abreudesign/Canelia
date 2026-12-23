@@ -313,65 +313,115 @@ export function findCheapestExpenseForIngredient(
     return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(haystack);
   };
 
-  const matches: UnitCostAnalysis[] = [];
+  const culinaryExpandedTarget = targetNorm
+    .replace(/\bmaicena\b/g, 'maizina')
+    .replace(/\bescencia\b/g, 'esencia');
+  const expandedTokens = culinaryExpandedTarget
+    .split(/\s+/)
+    .filter((t) => t.length > 2 && !stopWords.has(t));
 
-  for (const exp of expenses) {
-    if (!exp.nombre) continue;
-    const expNorm = normalizeText(exp.nombre);
+  const runSearch = (allowPowderedMilkWhenLiquidRequested: boolean): UnitCostAnalysis[] => {
+    const found: UnitCostAnalysis[] = [];
 
-    // Prevent false cross-category matches
-    if (hasWord(targetNorm, 'sal') && !targetNorm.includes('sin sal') && expNorm.includes('sin sal')) {
-      continue;
-    }
-    if (targetNorm.includes('morena') && !expNorm.includes('morena')) {
-      continue;
-    }
-    if ((targetNorm.includes('glass') || targetNorm.includes('pulverizada') || targetNorm.includes('impalpable')) && !expNorm.includes('glass') && !expNorm.includes('pulverizada') && !expNorm.includes('impalpable')) {
-      continue;
-    }
-    if (targetNorm.includes('polvo') && !expNorm.includes('polvo')) {
-      continue;
-    }
-    if ((targetNorm.includes('cacao') || targetNorm.includes('chocolate')) && expNorm.includes('hornear')) {
-      continue;
-    }
-    if (targetNorm.includes('oliva') && !expNorm.includes('oliva')) {
-      continue;
-    }
-    if ((targetNorm.includes('liquida') || targetNorm.includes('descremada') || targetNorm.includes('deslactosada')) && expNorm.includes('en polvo')) {
-      continue;
-    }
-    if ((targetNorm.includes('de fuerza') || targetNorm.includes('panadera')) && expNorm.includes('leudante')) {
-      continue;
-    }
-    const targetIsYemaClara = targetNorm.includes('yema') || targetNorm.includes('clara');
-    const expIsYemaClara = expNorm.includes('yema') || expNorm.includes('clara');
-    if (targetIsYemaClara !== expIsYemaClara) {
-      continue;
-    }
-    if (expNorm.includes('anime') && !targetNorm.includes('anime')) {
-      continue;
-    }
+    for (const exp of expenses) {
+      if (!exp.nombre) continue;
+      const expNorm = normalizeText(exp.nombre);
 
-    // Matching criteria:
-    // 1. Direct contains or reverse contains (exact word boundaries for short targets like "sal")
-    // 2. Or token intersection (e.g. "azucar" and "blanca" in "azucar refinada blanca montalban")
-    // 3. Or whole-egg singular/plural equivalence ("Huevo" / "Huevos" / "30 HUEVOS")
-    const hasFullMatch = targetNorm.length <= 4
-      ? hasWord(expNorm, targetNorm)
-      : (expNorm.includes(targetNorm) || (expNorm.length > 4 && targetNorm.includes(expNorm)));
-    const tokenMatchCount = targetTokens.filter((token) =>
-      token.length <= 4 ? hasWord(expNorm, token) : expNorm.includes(token)
-    ).length;
-    const isTokenMatch = tokenMatchCount >= Math.min(2, targetTokens.length);
-    const targetIsWholeEgg = (hasWord(targetNorm, 'huevo') || hasWord(targetNorm, 'huevos')) && !targetIsYemaClara;
-    const expIsWholeEgg = (hasWord(expNorm, 'huevo') || hasWord(expNorm, 'huevos')) && !expIsYemaClara;
-    const isWholeEggMatch = targetIsWholeEgg && expIsWholeEgg;
+      // Prevent false cross-category matches
+      if (hasWord(targetNorm, 'sal') && !targetNorm.includes('sin sal') && expNorm.includes('sin sal')) {
+        continue;
+      }
+      if (targetNorm.includes('morena') && !expNorm.includes('morena')) {
+        continue;
+      }
+      if ((targetNorm.includes('glass') || targetNorm.includes('pulverizada') || targetNorm.includes('impalpable')) && !expNorm.includes('glass') && !expNorm.includes('pulverizada') && !expNorm.includes('impalpable')) {
+        continue;
+      }
+      if (targetNorm.includes('polvo') && !expNorm.includes('polvo')) {
+        continue;
+      }
+      if ((targetNorm.includes('cacao') || targetNorm.includes('chocolate')) && expNorm.includes('hornear')) {
+        continue;
+      }
+      if (targetNorm.includes('oliva') && !expNorm.includes('oliva')) {
+        continue;
+      }
+      if (
+        !allowPowderedMilkWhenLiquidRequested &&
+        (targetNorm.includes('liquida') || targetNorm.includes('descremada') || targetNorm.includes('deslactosada')) &&
+        expNorm.includes('en polvo')
+      ) {
+        continue;
+      }
+      if ((targetNorm.includes('de fuerza') || targetNorm.includes('panadera')) && expNorm.includes('leudante')) {
+        continue;
+      }
+      const targetIsYemaClara = targetNorm.includes('yema') || targetNorm.includes('clara');
+      const expIsYemaClara = expNorm.includes('yema') || expNorm.includes('clara');
+      if (targetIsYemaClara !== expIsYemaClara) {
+        continue;
+      }
+      if (expNorm.includes('anime') && !targetNorm.includes('anime')) {
+        continue;
+      }
 
-    if (hasFullMatch || isTokenMatch || isWholeEggMatch) {
-      const analysis = analyzeExpenseUnitCost(exp);
-      if (analysis && analysis.costoBaseUSD > 0) {
-        matches.push(analysis);
+      const normTargetsToTry =
+        culinaryExpandedTarget !== targetNorm ? [targetNorm, culinaryExpandedTarget] : [targetNorm];
+      const tokenSetsToTry =
+        culinaryExpandedTarget !== targetNorm ? [targetTokens, expandedTokens] : [targetTokens];
+
+      let matchedExp = false;
+      for (let i = 0; i < normTargetsToTry.length; i++) {
+        const tn = normTargetsToTry[i];
+        const toks = tokenSetsToTry[i];
+        const hasFullMatch = tn.length <= 4
+          ? hasWord(expNorm, tn)
+          : (expNorm.includes(tn) || (expNorm.length > 4 && tn.includes(expNorm)));
+        const tokenMatchCount = toks.filter((token) =>
+          token.length <= 4 ? hasWord(expNorm, token) : expNorm.includes(token)
+        ).length;
+        const isTokenMatch = toks.length > 0 && tokenMatchCount >= Math.min(2, toks.length);
+        const targetIsWholeEgg = (hasWord(tn, 'huevo') || hasWord(tn, 'huevos')) && !targetIsYemaClara;
+        const expIsWholeEgg = (hasWord(expNorm, 'huevo') || hasWord(expNorm, 'huevos')) && !expIsYemaClara;
+        const isWholeEggMatch = targetIsWholeEgg && expIsWholeEgg;
+
+        if (hasFullMatch || isTokenMatch || isWholeEggMatch) {
+          matchedExp = true;
+          break;
+        }
+      }
+
+      if (matchedExp) {
+        const analysis = analyzeExpenseUnitCost(exp);
+        if (analysis && analysis.costoBaseUSD > 0) {
+          found.push(analysis);
+        }
+      }
+    }
+    return found;
+  };
+
+  let matches = runSearch(false);
+
+  // If user requested a specific brand of liquid milk (e.g. "leche liquida catatumbo") and either no liquid match
+  // or no brand match was found, prefer powdered milk of that exact brand so calculateIngredientCost reconstitutes it.
+  if (targetNorm.includes('leche') && targetNorm.includes('liquida')) {
+    const brandTokens = targetTokens.filter(
+      (t) => !['leche', 'liquida', 'completa', 'entera', 'descremada', 'deslactosada'].includes(t)
+    );
+    if (brandTokens.length > 0) {
+      const hasBrandMatchInLiquid = matches.some((m) => {
+        const dn = normalizeText(m.descripcionCompra);
+        return brandTokens.some((bt) => dn.includes(bt));
+      });
+      if (!hasBrandMatchInLiquid) {
+        const brandMatches = runSearch(true).filter((m) => {
+          const dn = normalizeText(m.descripcionCompra);
+          return brandTokens.some((bt) => dn.includes(bt));
+        });
+        if (brandMatches.length > 0) {
+          matches = brandMatches;
+        }
       }
     }
   }
@@ -393,7 +443,8 @@ export function calculateIngredientCost(
   unidadConsumo: ConsumptionUnit,
   unitCostAnalysis: UnitCostAnalysis | null,
   fallbackCostoCompraUSD?: number,
-  tasaCambio: number = 865
+  tasaCambio: number = 865,
+  treatAsLiquid: boolean = false
 ): {
   costoTotalUSD: number;
   costoTotalBs: number;
@@ -422,6 +473,8 @@ export function calculateIngredientCost(
     unidadConsumo === 'taza' ||
     unidadConsumo === 'pizca';
 
+  const isLiquidBaseUnit = unitCostAnalysis?.baseUnit === 'ml' || treatAsLiquid;
+
   if (unitCostAnalysis) {
     const normDesc = normalizeText(unitCostAnalysis.descripcionCompra || '');
     const isDiscreteUnitItem =
@@ -439,7 +492,10 @@ export function calculateIngredientCost(
       unitCostAnalysis.baseUnit === 'g' &&
       normDesc.includes('leche') &&
       normDesc.includes('polvo');
-    const isLiquidConsumption = unidadConsumo === 'ml' || unidadConsumo === 'l';
+    const isLiquidConsumption =
+      unidadConsumo === 'ml' ||
+      unidadConsumo === 'l' ||
+      (treatAsLiquid && (unidadConsumo === 'taza' || unidadConsumo === 'cucharada' || unidadConsumo === 'pizca'));
 
     // Reconstituted powdered milk conversion: 4 tbsp (48 g) yields 500 ml -> 0.096 g per ml (96 g per L)
     if (isPowderedMilk && isLiquidConsumption) {
@@ -508,8 +564,8 @@ export function calculateIngredientCost(
       consumptionInBaseUnits = cantidadConsumo * 15;
       break;
     case 'taza':
-      // 1 cup ≈ 200 g / 240 ml
-      consumptionInBaseUnits = cantidadConsumo * 200;
+      // 1 cup ≈ 240 ml for liquids / 200 g for dry ingredients
+      consumptionInBaseUnits = cantidadConsumo * (isLiquidBaseUnit ? 240 : 200);
       break;
     case 'pizca':
       consumptionInBaseUnits = cantidadConsumo * 1;

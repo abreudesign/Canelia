@@ -124,7 +124,7 @@ export function isPriceWatchTelegramMessage(
 ): boolean {
   const raw = (text || '').trim();
   if (!raw) return false;
-  if (/^\/(?:anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)\b/i.test(raw)) {
+  if (/^\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov)(?:@\w+)?\b/i.test(raw)) {
     return true;
   }
 
@@ -156,7 +156,7 @@ export function isPriceWatchTelegramMessage(
       norm
     );
 
-  if (/^\/anotar\b/i.test(raw) && !hasRealSpendOrSaleWord) {
+  if (/^\/anotar(?:@\w+)?\b/i.test(raw) && !hasRealSpendOrSaleWord) {
     return true;
   }
 
@@ -184,6 +184,64 @@ export function isPriceWatchTelegramMessage(
 }
 
 /**
+ * Detects multi-line culinary ingredient lists (e.g. "Bizcocho\n3 huevos\n240g de azucar\n2 tazas de leche...")
+ * even when the user does not write the word "presupuesto", while rejecting receipts/expenses with money totals.
+ */
+export function looksLikeRecipeIngredientList(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  const lines = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 2);
+  if (lines.length < 2) return false;
+
+  const normAll = normalizeText(raw);
+  // Reject texts that clearly contain prices, currency amounts, payment methods, or explicit spend/sale actions
+  if (
+    /\$\s*\d|\d+(?:[.,]\d+)?\s*(?:bs|bolivares|usd|dolares?|dolar|\$|eur|euros?)\b/i.test(raw) ||
+    /\b(gaste|gasto|compre|compra|pague|pagamos|pago\s*movil|debito|credito|transferencia|factura|recibo|ticket|boleta|nota\s+de\s+entrega|total\s*:|subtotal|iva|vendi|vendio|vendimos|me\s+pidio|me\s+encargo|entro\s+un\s+pedido)\b/.test(
+      normAll
+    )
+  ) {
+    return false;
+  }
+
+  const unitRe =
+    /^(?:\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|medio|media)\s*(?:kg|kilos?|kilogramos?|g|gr|gramos?|ml|mililitros?|l|lt|litros?|cc|cdtas?|cditas?|cucharaditas?|cdas?|cucharadas?|tazas?|latas?|potes?|frascos?|sobres?|barras?|huevos?|pizcas?|rodajas?)\b\s*(?:de\s+)?[a-z]/i;
+  const containerStartRe =
+    /^(?:latas?|potes?|frascos?|sobres?|barras?|tazas?|cucharadas?|cdas?|cucharaditas?|cdtas?|cditas?)\s+(?:de\s+)?[a-z]/i;
+  const bareDeQtyRe =
+    /^(?:\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|medio|media)\s+de\s+[a-z]/i;
+  const countableKitchenRe =
+    /^(?:\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce)\s+(?:huevos?|yemas?|claras?|limon(?:es)?|naranjas?|manzanas?|pinas?|fresas?)\b/i;
+
+  let quantifiedLines = 0;
+  let hasCulinaryUnitOrSection =
+    /\b(bizcocho|quesillo|nevado|merengue|relleno|betun|frosting|ganache|crema\s+pastelera|para\s+mojar|ingredientes?|torta|tarta|ponque|marquesa)\b/.test(
+      normAll
+    );
+
+  for (const line of lines) {
+    const cleanLine = line.replace(/^[-•*]\s*/, '').trim();
+    const normLine = normalizeText(cleanLine);
+    if (!normLine) continue;
+
+    if (
+      containerStartRe.test(normLine) ||
+      unitRe.test(normLine)
+    ) {
+      quantifiedLines += 1;
+      hasCulinaryUnitOrSection = true;
+    } else if (bareDeQtyRe.test(normLine) || countableKitchenRe.test(normLine)) {
+      quantifiedLines += 1;
+    }
+  }
+
+  return quantifiedLines >= 2 && (hasCulinaryUnitOrSection || quantifiedLines >= 3);
+}
+
+/**
  * Classifies incoming Telegram text/transcript as 'expense', 'sale', 'query', or 'ambiguous'.
  */
 export function classifyTelegramMessageIntent(
@@ -203,7 +261,7 @@ export function classifyTelegramMessageIntent(
   if (/^\/(?:pedido|pedidos|venta|ventas)\b/i.test(raw)) {
     return 'sale';
   }
-  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa|presupuesto|cotizar|cotizacion|ayuda|start)\b/i.test(raw)) {
+  if (/^\/(?:consulta|pregunta|precio|precios|costo|costos|margen|margenes|tasa|bcv|comparar|compara|comparativa|presupuesto|presupuestar|cotizar|cotizacion|ayuda|start)\b/i.test(raw)) {
     return 'query';
   }
 
@@ -266,7 +324,7 @@ export function classifyTelegramMessageIntent(
   if (
     !isExplicitTransactionLog &&
     !looksLikePurchaseReportWithMoney &&
-    queryStrongPatterns.some((pat) => pat.test(norm))
+    (queryStrongPatterns.some((pat) => pat.test(norm)) || looksLikeRecipeIngredientList(raw))
   ) {
     return 'query';
   }

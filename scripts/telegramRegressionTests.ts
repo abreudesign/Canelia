@@ -18,8 +18,12 @@ import {
   recalculateAllRecipes,
   recalculateRecipeCosts,
 } from '../src/utils/recipeCostEngine.js';
-import { classifyTelegramMessageIntent } from '../src/utils/serverTelegramExpenses.js';
 import {
+  classifyTelegramMessageIntent,
+  isPriceWatchTelegramMessage,
+} from '../src/utils/serverTelegramExpenses.js';
+import {
+  formatNumberedClarificationHtml,
   buildAdvisorContextSnapshot,
   clearPendingClarification,
   getPendingClarification,
@@ -36,21 +40,35 @@ import {
 } from '../src/utils/serverTelegramRecipesAdvisor.js';
 import {
   analyzeIngredientQuery,
+  cleanProductHintForObserved,
+  evaluateAndBuildObservedPrice,
+  extractSupplierFallbackFromObservedText,
   formatIngredientQueryHtml,
 } from '../src/utils/serverTelegramPurchasesAdvisor.js';
 import {
   ADVISOR_TOOL_DECLARATIONS,
+  buildAdvisorInternalHelpHtml,
+  buildAnnotateCommandGuideHtml,
+  buildBudgetCommandGuideHtml,
   buildCanonicalSizeClarificationOptions,
   buildClarificationInlineKeyboard,
   buildResolvedClarificationDispatch,
+  collectCloseRecipeCandidates,
   detectAdvisorIntentDeterministic,
   detectAdvisorIntentWithGemini,
   executeAdvisorToolCall,
 } from '../src/utils/serverTelegramAdvisorIntents.js';
 import {
   computeOrderBudgetFromFirebase,
+  findBestCatalogMatch,
   formatOrderBudgetDeterministicHtml,
+  matchExistingRecipeForBudget,
 } from '../src/utils/serverTelegramBudget.js';
+import {
+  buildSaleDraftKeyboard,
+  formatTelegramConfirmation,
+  formatTelegramSaleDraftPreviewHtml,
+} from '../src/utils/telegramFormatting.js';
 
 const USD_RATE = 928.55;
 const EUR_RATE = 995.12;
@@ -769,7 +787,9 @@ assert.equal(fcQuoteRes.status, 'ok');
 assert.equal(fcQuoteRes.intent.precomputed?.autoSaveQuote, true);
 assert.ok((fcQuoteRes.intent.precomputed?.orderBudget?.resumenTotales.costoTotalCalculadoUSD || 0) > 0);
 
-// 6d) Doubtful args -> returns "sin_registro" to model via functionResponse -> produces B8 numbered clarification
+// 6d) Doubtful args -> returns "sin_registro" to model via functionResponse
+//     Unrelated flavor ("pistacho") returns 0 close recipe suggestions (zero-reassignment rule);
+//     when inline buttons exist, numbered list is stripped from message text.
 let turnCalls = 0;
 let receivedSinRegistroStatus = false;
 const sinRegistroFlow = await detectAdvisorIntentWithGemini({
@@ -802,15 +822,18 @@ const sinRegistroFlow = await detectAdvisorIntentWithGemini({
       receivedSinRegistroStatus = true;
     }
     return {
-      text: 'No encontré "torta de pistacho". ¿Cuál de estas quieres revisar?\n1. Torta de Piña\n2. Torta de Chocolate',
+      text: 'No encontré "torta de pistacho" en tu Recetario ni en el Catálogo.',
     } as unknown as GenerateContentResponse;
   },
 });
 assert.equal(turnCalls, 2, 'sin_registro must execute a Turn-2 functionResponse round-trip');
 assert.equal(receivedSinRegistroStatus, true, 'Model must receive status: "sin_registro" in functionResponse');
 assert.equal(sinRegistroFlow.confianza, 'baja');
-assert.ok((sinRegistroFlow.precomputed?.clarificationOptions?.length || 0) > 0);
-assert.ok(sinRegistroFlow.preguntaAclaracion?.includes('1.'));
+assert.equal(
+  sinRegistroFlow.precomputed?.clarificationOptions?.length || 0,
+  0,
+  'Unrelated flavor "pistacho" must NOT suggest unrelated recipes like Tres Leches'
+);
 
 // 6e) B6 Timeout + Single Retry: primary fails -> retry with gemini-3.5-flash-lite succeeds
 let retryAttemptedModel = '';
@@ -823,6 +846,7 @@ const b6RetryRes = await detectAdvisorIntentWithGemini({
   sales: sampleSales,
   usdRate: USD_RATE,
   eurRate: EUR_RATE,
+  todayDate: TODAY,
   forceToolCalling: true,
   _generateContentOverride: async (req) => {
     if (req.model === 'gemini-4-hydrogen') {
@@ -1461,5 +1485,527 @@ assert.equal(
   'Normalized unit cost for Tres Leches eggs must be $0.141667/u'
 );
 
-console.log('✅ All 40+ regression checks (including multi-unit purchase normalization and strict Recetario/Catálogo separation) passed!');
+// ---------------------------------------------------------------------------
+// 11. TAREA: Fix resolución producto-primero + formato limpio sin duplicar opciones
+// ---------------------------------------------------------------------------
+console.log('11. Probando resolución producto-primero y aclaraciones sin listas repetidas...');
 
+// (a) "¿Cuánto cuesta la VAINILLA Torta Pequeña?" -> Catálogo $8, sin receta (NUNCA Tres Leches ni pregunta de tamaño)
+const detVainillaPeq = detectAdvisorIntentDeterministic({
+  message: '¿Cuánto cuesta la VAINILLA Torta Pequeña?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(detVainillaPeq, 'Must resolve VAINILLA Torta Pequeña deterministically');
+assert.equal(detVainillaPeq?.receta, 'VAINILLA (Torta Pequeña)');
+assert.equal(detVainillaPeq?.unidad, undefined, 'Must NOT interpret "pequeña" as recipe size prompt when catalog item matches');
+
+const vainillaPeqCostRes = computeRecipeCostBreakdown({
+  question: '¿Cuánto cuesta la VAINILLA Torta Pequeña?',
+  intent: detVainillaPeq!,
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(vainillaPeqCostRes.encontrada, false);
+assert.equal(vainillaPeqCostRes.soloEnCatalogo, true);
+assert.equal(vainillaPeqCostRes.catalogoProductoNombre, 'VAINILLA (Torta Pequeña)');
+assert.equal(vainillaPeqCostRes.catalogoPrecioVentaUSD, 8);
+
+const vainillaPeqHtml = formatRecipeCostDeterministicHtml(vainillaPeqCostRes);
+assert.ok(vainillaPeqHtml.includes('$8,00') || vainillaPeqHtml.includes('$8'));
+assert.ok(vainillaPeqHtml.includes('no tiene receta en el Recetario'));
+assert.equal(/tres\s+leches/i.test(vainillaPeqHtml), false, 'Must NEVER mention Tres Leches');
+
+// Presupuesto route for VAINILLA Torta Pequeña -> also solo_en_catalogo without size question
+const vainillaPeqBudget = computeOrderBudgetFromFirebase({
+  question: 'Presupuesto de VAINILLA Torta Pequeña',
+  intent: { intencion: 'presupuesto_pedido', receta: 'VAINILLA (Torta Pequeña)', confianza: 'alta' },
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(vainillaPeqBudget.modo, 'solo_en_catalogo');
+assert.equal(vainillaPeqBudget.catalogoPrecioUSD, 8);
+assert.equal(Boolean(vainillaPeqBudget.necesitaAclaracionTamano), false, 'Must NOT ask for size on catalog-only item');
+
+// Even if Gemini FC hallucinates wrong receta ("TORTA TRES LECHES") or grande variant for "VAINILLA Torta Pequeña", code overrides to catalog_only
+for (const badArgs of [
+  { receta: 'TORTA TRES LECHES', tamano: 'pequena' },
+  { receta: 'VAINILLA (Torta Grande)', tamano: 'pequena' },
+  { receta: 'VAINILLA (Torta Pequeña)' },
+]) {
+  const fcVainillaPeq = await executeAdvisorToolCall('get_recipe_cost', badArgs, {
+    message: '¿Cuánto cuesta la VAINILLA Torta Pequeña?',
+    recipes,
+    addOns: INITIAL_ADDONS,
+    catalog: DEFAULT_CATALOG,
+    expenses: INITIAL_EXPENSES,
+    usdRate: USD_RATE,
+    eurRate: EUR_RATE,
+  });
+  assert.equal(fcVainillaPeq.status, 'ok');
+  assert.equal(fcVainillaPeq.modelPayload?.status, 'solo_en_catalogo');
+  assert.equal(fcVainillaPeq.modelPayload?.producto, 'VAINILLA (Torta Pequeña)');
+  assert.equal(fcVainillaPeq.modelPayload?.precioVentaUSD, 8);
+  assert.equal(fcVainillaPeq.intent.precomputed?.recipeCost?.soloEnCatalogo, true);
+}
+
+// (b) "Presupuesto de tres leches de medio kilo" -> receta correcta + factor por tamaño (0.50)
+const detTresLechesHalf = detectAdvisorIntentDeterministic({
+  message: 'Presupuesto de tres leches de medio kilo',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(detTresLechesHalf);
+assert.equal(detTresLechesHalf?.intencion, 'presupuesto_pedido');
+assert.equal(detTresLechesHalf?.receta, 'TORTA TRES LECHES 🥛 (Completa)');
+assert.equal(detTresLechesHalf?.unidad, 'medio kilo');
+
+const tresLechesHalfBudget = computeOrderBudgetFromFirebase({
+  question: 'Presupuesto de tres leches de medio kilo',
+  intent: detTresLechesHalf!,
+  recipes,
+  expenses: INITIAL_EXPENSES,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(tresLechesHalfBudget.modo, 'existing_recipe');
+assert.equal(tresLechesHalfBudget.recetaBaseNombre, 'TORTA TRES LECHES 🥛 (Completa)');
+assert.equal(tresLechesHalfBudget.factorEscala, 0.5);
+assert.ok(
+  tresLechesHalfBudget.escalaDescripcion?.includes('Receta base: 1 tanda (12 porciones) → pediste medio kilo (≈6 porciones) → factor 0,50'),
+  `Unexpected scaling formula: ${tresLechesHalfBudget.escalaDescripcion}`
+);
+
+// (c) Toda aclaración con botones NO repite opciones numeradas en el texto
+const sizeClarTextWithButtons = formatNumberedClarificationHtml(
+  buildCanonicalSizeClarificationOptions(),
+  '🤔 ¿Qué tamaño quieres para VAINILLA (Torta Grande)?'
+);
+assert.equal(/^\s*1\./m.test(sizeClarTextWithButtons), false, 'Button-backed size clarification must NOT repeat 1. in text');
+assert.ok(!ambigRes.preguntaAclaracion?.includes('1.'), 'Button-backed milk clarification must NOT repeat 1. in text');
+
+// Turn-2 Gemini tool clarification returning numbered options gets stripped automatically when buttons exist
+let buttonTurnCalls = 0;
+const strippedButtonFlow = await detectAdvisorIntentWithGemini({
+  message: 'presupuesto torta de vainilla gigante',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+  expenses: INITIAL_EXPENSES,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+  forceToolCalling: true,
+  _generateContentOverride: async () => {
+    buttonTurnCalls += 1;
+    if (buttonTurnCalls === 1) {
+      return {
+        functionCalls: [{ id: 'call-sz-1', name: 'get_recipe_cost', args: { receta: 'VAINILLA (Torta Grande)', tamano: 'gigante' } }],
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ functionCall: { id: 'call-sz-1', name: 'get_recipe_cost', args: { receta: 'VAINILLA (Torta Grande)', tamano: 'gigante' } } }],
+            },
+          },
+        ],
+      } as unknown as GenerateContentResponse;
+    }
+    return {
+      text: '🤔 ¿Qué tamaño quieres para VAINILLA (Torta Grande)?\n1. 1/4 kilo\n2. 1/2 kilo / medio kilo\n3. 1 kilo',
+    } as unknown as GenerateContentResponse;
+  },
+});
+assert.equal(strippedButtonFlow.confianza, 'baja');
+assert.equal((strippedButtonFlow.precomputed?.clarificationOptions?.length || 0), 3);
+assert.equal(
+  /^\s*\d+\./m.test(strippedButtonFlow.preguntaAclaracion || ''),
+  false,
+  'Numbered lines must be stripped when inline clarification buttons exist'
+);
+
+// (d) Ningún fuzzy match a recetas/catálogo sin tokens distintivos en común con lo pedido
+assert.equal(
+  matchExistingRecipeForBudget('torta de pistacho', '¿Cuánto cuesta la torta de pistacho?', recipes, INITIAL_ADDONS, DEFAULT_CATALOG),
+  null
+);
+assert.equal(
+  matchExistingRecipeForBudget('TORTA TRES LECHES', '¿Cuánto cuesta la torta de pistacho?', recipes, INITIAL_ADDONS, DEFAULT_CATALOG),
+  null
+);
+assert.deepEqual(collectCloseRecipeCandidates('torta de pistacho', recipes), []);
+assert.equal(findBestCatalogMatch('torta de pistacho', DEFAULT_CATALOG), null);
+assert.equal(findBestCatalogMatch('torta pequeña', DEFAULT_CATALOG), null);
+
+// ---------------------------------------------------------------------------
+// 12. Presupuesto multi-sección con medidas naturales ("Torta Beso de Ángel")
+// ---------------------------------------------------------------------------
+console.log('12. Probando presupuesto multi-sección con medidas naturales (Torta Beso de Ángel)...');
+
+const besoAngelExpenses: ExpenseItem[] = [
+  ...INITIAL_EXPENSES,
+  makeExpense({
+    id: 'ba-leche-catatumbo',
+    nombre: 'Leche en Polvo Catatumbo',
+    cantidad: 1,
+    unidad: 'paquete',
+    pesoOContenido: '380 g',
+    costoUSD: 3.25,
+    costoBs: 3.25 * USD_RATE,
+  }),
+  makeExpense({
+    id: 'ba-leche-cond-tigo',
+    nombre: 'Leche Condensada Tigo Azucarada',
+    cantidad: 2,
+    unidad: 'unidades',
+    pesoOContenido: '380g',
+    costoUSD: 3.62,
+    costoBs: 3.62 * USD_RATE,
+  }),
+  makeExpense({
+    id: 'ba-maizina',
+    nombre: 'Maizina Detallada',
+    cantidad: 2,
+    unidad: 'paquete',
+    pesoOContenido: '250 g',
+    costoUSD: 2.32,
+    costoBs: 2.32 * USD_RATE,
+  }),
+];
+
+const besoAngelMsg = `ok sacame el presupuesto de esta torta beso de angel con las medidas que te dire la taza de leche es leche liquida catatumbo ya sabes las medidas:
+Sácame el presupuesto para hacer esta torta de beso de ángel
+Bizcocho
+3 huevos
+240g de azucar
+240g de harina
+2 Taza de leche
+
+Para mojar el bizcocho
+200g de leche condensada
+3 tazas de leche
+
+Quesillo
+Lata de leche condensada
+6 huevos
+250ml de leche
+1 taza de azúcar
+Una cucharada de vainilla
+2 cucharadas de ron
+Media cucharadita de maicena
+
+Nevado
+120g de claras
+240 de azúcar`;
+
+const detBeso = detectAdvisorIntentDeterministic({
+  message: besoAngelMsg,
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(detBeso, 'Multi-section custom cake prompt must resolve deterministically');
+assert.equal(detBeso?.intencion, 'presupuesto_pedido');
+assert.equal(detBeso?.receta, 'Torta Beso de Angel');
+assert.equal(detBeso?.adicionales, undefined, 'Section header Nevado must not inject addon-2');
+assert.equal(detBeso?.unidad, undefined, 'Ingredient weights must not hijack cake size');
+assert.equal(detBeso?.ingredientes?.length, 15, 'All 15 custom ingredients must be extracted cleanly');
+
+const besoBudget = computeOrderBudgetFromFirebase({
+  question: besoAngelMsg,
+  intent: detBeso!,
+  recipes,
+  expenses: besoAngelExpenses,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(besoBudget.modo, 'custom_ingredients');
+assert.equal(besoBudget.recetaBaseNombre, undefined, 'Must NOT hijack to VAINILLA or TRES LECHES');
+assert.equal(besoBudget.adicionales.length, 0);
+
+const lataRow = besoBudget.ingredientes.find((i) => i.nombreSolicitado === 'leche condensada' && i.cantidad === 1);
+assert.equal(lataRow?.estado, 'calculado', 'Lata de leche condensada must convert using 380g tin weight');
+assert.equal(lataRow?.costoUSD, 1.81);
+
+const leche2TazasRow = besoBudget.ingredientes.find((i) => i.nombreSolicitado === 'leche' && i.cantidad === 2);
+assert.equal(leche2TazasRow?.estado, 'calculado', '2 Taza de leche must resolve as reconstituted liquid Catatumbo milk');
+assert.equal(leche2TazasRow?.costoUSD, 0.39, '2 tazas (480ml) reconstituted Catatumbo must be $0.39, not dry powder');
+
+const maicenaRow = besoBudget.ingredientes.find((i) => i.nombreSolicitado === 'maicena');
+assert.equal(maicenaRow?.estado, 'calculado', 'Media cucharadita de maicena must match Maizina Detallada');
+assert.equal(maicenaRow?.cantidad, 0.5);
+assert.equal(maicenaRow?.costoUSD, 0.01);
+
+const clarasRow = besoBudget.ingredientes.find((i) => i.nombreSolicitado === 'claras');
+assert.equal(clarasRow?.estado, 'falta_precio', 'Claras without direct expense must remain unpriced ($0)');
+assert.equal(clarasRow?.costoUSD, 0);
+
+const azucarNevadoRow = besoBudget.ingredientes.filter((i) => /az[uú]car/.test(i.nombreSolicitado)).pop();
+assert.equal(azucarNevadoRow?.unidad, 'g', '240 de azúcar without explicit unit must infer g');
+assert.equal(azucarNevadoRow?.costoUSD, 0.22);
+
+// ---------------------------------------------------------------------------
+// 13. Comando /presupuesto + pegado directo sin palabra "presupuesto" + secciones en HTML
+// ---------------------------------------------------------------------------
+console.log('13. Probando comando /presupuesto y detección automática de listas de ingredientes...');
+
+const testActiveAddOnNames = INITIAL_ADDONS.filter((a) => a.activo).map((a) => a.nombre);
+
+// (a) Guía /presupuesto y /ayuda actualizadas
+const budgetGuideHtml = buildBudgetCommandGuideHtml();
+assert.ok(budgetGuideHtml.includes('/presupuesto Torta de vainilla'), 'Budget guide must include single-line example');
+assert.ok(budgetGuideHtml.includes('/presupuesto Torta Beso de Ángel'), 'Budget guide must include multi-line template');
+assert.ok(buildAdvisorInternalHelpHtml(123, 'Canelia').includes('/presupuesto'), '/ayuda must mention /presupuesto');
+
+// (b) Pegado directo SIN la palabra "presupuesto" ni comando "/" + nota aclaratoria al final
+const rawPasteWithoutKeyword = `Torta Beso de Ángel
+Bizcocho
+3 huevos
+240g de azucar
+240g de harina
+2 tazas de leche
+
+Para mojar el bizcocho
+200g de leche condensada
+3 tazas de leche
+
+Quesillo
+Lata de leche condensada
+6 huevos
+250ml de leche
+1 taza de azúcar
+Una cucharada de vainilla
+2 cucharadas de ron
+Media cucharadita de maicena
+
+Nevado
+120g de claras
+240 de azúcar
+
+La taza de leche es leche líquida Catatumbo`;
+
+assert.equal(
+  classifyTelegramMessageIntent(rawPasteWithoutKeyword, testActiveAddOnNames, false),
+  'query',
+  'Raw multi-line recipe paste WITHOUT "presupuesto" must classify as query (not expense)'
+);
+
+const detRawPaste = detectAdvisorIntentDeterministic({
+  message: rawPasteWithoutKeyword,
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.ok(detRawPaste, 'Raw multi-line recipe paste must resolve deterministically');
+assert.equal(detRawPaste?.intencion, 'presupuesto_pedido');
+assert.equal(detRawPaste?.receta, 'Torta Beso de Angel');
+assert.equal(detRawPaste?.ingredientes?.length, 15, 'Clarification line at bottom must NOT become a missing ingredient');
+
+const rawPasteBudget = computeOrderBudgetFromFirebase({
+  question: rawPasteWithoutKeyword,
+  intent: detRawPaste!,
+  recipes,
+  expenses: besoAngelExpenses,
+  catalog: DEFAULT_CATALOG,
+  addOns: INITIAL_ADDONS,
+  usdRate: USD_RATE,
+  eurRate: EUR_RATE,
+});
+assert.equal(rawPasteBudget.modo, 'custom_ingredients');
+assert.ok(
+  !rawPasteBudget.ingredientes.some((i) => /taza de leche es/i.test(i.nombreSolicitado)),
+  'Clarification line must not appear in budget rows'
+);
+assert.equal(
+  rawPasteBudget.ingredientes.find((i) => i.nombreSolicitado === 'leche' && i.cantidad === 2)?.costoUSD,
+  0.39,
+  'Bottom clarification line must still switch leche to Catatumbo ($0.39 for 2 cups)'
+);
+
+// (c) Agrupación por secciones en el HTML determinista de Telegram
+const rawPasteHtml = formatOrderBudgetDeterministicHtml(rawPasteBudget);
+assert.ok(rawPasteHtml.includes('<b>Bizcocho</b>'), 'Telegram HTML must render Bizcocho section header');
+assert.ok(rawPasteHtml.includes('<b>Para mojar el bizcocho</b>'), 'Telegram HTML must render Para mojar section header');
+assert.ok(rawPasteHtml.includes('<b>Quesillo</b>'), 'Telegram HTML must render Quesillo section header');
+assert.ok(rawPasteHtml.includes('<b>Nevado</b>'), 'Telegram HTML must render Nevado section header');
+
+// (d) Comando /presupuesto con título simple o lista de ingredientes
+assert.equal(
+  classifyTelegramMessageIntent('/presupuesto\nTorta Beso de Ángel\nBizcocho\n3 huevos\n240g azúcar', testActiveAddOnNames, false),
+  'query'
+);
+const detShortSlashBudget = detectAdvisorIntentDeterministic({
+  message: 'Presupuesto: Torta de vainilla 1 kilo con nevado',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detShortSlashBudget?.intencion, 'presupuesto_pedido');
+assert.equal(detShortSlashBudget?.receta, 'VAINILLA (Torta Grande)');
+
+// (e) Guard anti-falso positivo: gastos reales multi-línea con dinero SIGUEN siendo 'expense'
+assert.equal(
+  classifyTelegramMessageIntent(
+    'Gasté 4500 Bs en Saturno:\n2kg harina\n30 huevos\n1kg azúcar',
+    testActiveAddOnNames,
+    false
+  ),
+  'expense',
+  'Multi-line expense with Bs amount must STILL classify as expense'
+);
+assert.equal(
+  classifyTelegramMessageIntent(
+    'Factura:\n2kg harina $3\n30 huevos $5',
+    testActiveAddOnNames,
+    false
+  ),
+  'expense',
+  'Multi-line receipt with $ prices must STILL classify as expense'
+);
+
+console.log('✅ All 65+ regression checks (including /presupuesto & raw recipe paste) passed!');
+
+// ---------------------------------------------------------------------------
+// 14. Confirmación interactiva de ventas en Telegram (Ejecutar / Cancelar)
+// ---------------------------------------------------------------------------
+console.log('14. Probando vista previa y botones de confirmación de venta en Telegram...');
+
+const samplePendingSale: Sale = {
+  id: 'telegram-999001',
+  fecha: TODAY,
+  nombreProducto: 'VAINILLA (Torta Grande)',
+  cantidad: 1,
+  cliente: 'María Pérez',
+  descripcion: 'Con nevado blanco',
+  delivery: true,
+  deliveryCosto: 0,
+  precioUnitario: 14 * USD_RATE,
+  totalVenta: 16 * USD_RATE,
+  tasaCambio: USD_RATE,
+  totalVentaUSD: 16,
+  reabastecimientoPorcentaje: 40,
+  reabastecimientoBs: 6.4 * USD_RATE,
+  pagoMamaPorcentaje: 20,
+  pagoMamaBs: 3.2 * USD_RATE,
+  luzGasPorcentaje: 10,
+  luzGasBs: 1.6 * USD_RATE,
+  gananciaLimpiaPorcentaje: 30,
+  gananciaLimpiaBs: 4.8 * USD_RATE,
+  metodoPago: 'pagomovil',
+  createdAt: Date.now(),
+  items: [
+    {
+      id: 'item-1',
+      nombre: 'VAINILLA (Torta Grande)',
+      cantidad: 1,
+      precioUnitarioUSD: 14,
+      precioUnitarioBs: 14 * USD_RATE,
+      subtotalBs: 16 * USD_RATE,
+      addOns: [{ id: 'addon-2', nombre: 'Nevado', costoBs: 500, precioBs: 2 * USD_RATE }],
+    },
+  ],
+};
+
+const salePreviewHtml = formatTelegramSaleDraftPreviewHtml(samplePendingSale, false);
+assert.ok(salePreviewHtml.includes('Vista Previa de Venta'), 'Preview must clearly indicate pending confirmation');
+assert.ok(salePreviewHtml.includes('María Pérez'), 'Preview must show client');
+assert.ok(salePreviewHtml.includes('VAINILLA (Torta Grande)'), 'Preview must show product');
+assert.ok(salePreviewHtml.includes('Nevado'), 'Preview must show add-on');
+assert.ok(salePreviewHtml.includes('Pago Móvil'), 'Preview must show payment method');
+assert.ok(salePreviewHtml.includes('$16.00 USD'), 'Preview must show USD total');
+
+const saleKb = buildSaleDraftKeyboard('sale_abc123');
+assert.equal(saleKb.inline_keyboard.length, 1);
+assert.equal(saleKb.inline_keyboard[0][0].text, '✅ Ejecutar venta');
+assert.equal(saleKb.inline_keyboard[0][0].callback_data, 'sc:sale_abc123');
+assert.equal(saleKb.inline_keyboard[0][1].text, '❌ Cancelar venta');
+assert.equal(saleKb.inline_keyboard[0][1].callback_data, 'sx:sale_abc123');
+
+const saleFinalHtml = formatTelegramConfirmation(samplePendingSale, false);
+assert.ok(saleFinalHtml.includes('¡Pedido Registrado con Éxito en Canelia!'));
+
+console.log('✅ All 70+ regression checks (including Telegram sale confirmation buttons) passed!');
+
+// ---------------------------------------------------------------------------
+// 15. Comando /anotar y detección por palabra "en <Proveedor>"
+// ---------------------------------------------------------------------------
+console.log('15. Probando /anotar, guía y detección "en Saturno/Rivas/Familia/Maraplus"...');
+
+assert.equal(isPriceWatchTelegramMessage('/anotar en Saturno', { isPhotoCaption: true }), true);
+assert.equal(isPriceWatchTelegramMessage('/anotar_producto en Rivas', { isPhotoCaption: true }), true);
+assert.equal(isPriceWatchTelegramMessage('anotar en Familia', { isPhotoCaption: true }), true);
+assert.equal(isPriceWatchTelegramMessage('anotar en Maraplus', { isPhotoCaption: true }), true);
+assert.equal(classifyTelegramMessageIntent('/anotar en Maraplus mantequilla 500g a 350 Bs', testActiveAddOnNames, false), 'query');
+assert.equal(classifyTelegramMessageIntent('/anotar_producto en Familia leche condensada 395g a $2.50', testActiveAddOnNames, false), 'query');
+
+assert.equal(extractSupplierFallbackFromObservedText('/anotar en Saturno', [], true), 'Saturno');
+assert.equal(extractSupplierFallbackFromObservedText('/anotar_producto en Rivas', [], true), 'Rivas');
+assert.equal(extractSupplierFallbackFromObservedText('anotar en Familia', [], true), 'Familia');
+assert.equal(extractSupplierFallbackFromObservedText('en Maraplus', ['Saturno', 'Rivas'], true), 'Maraplus');
+assert.equal(
+  extractSupplierFallbackFromObservedText('/anotar en Maraplus mantequilla 500g a 350 Bs', ['Saturno', 'Rivas'], false),
+  'Maraplus',
+  'Must stop supplier extraction cleanly before product words like mantequilla'
+);
+assert.equal(
+  cleanProductHintForObserved('/anotar mantequilla 500g a $2.50 en Maraplus', 'Maraplus'),
+  'mantequilla 500g'
+);
+
+const detAnotarRivas = detectAdvisorIntentDeterministic({
+  message: '/anotar en Rivas: harina 1kg a 150 Bs',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detAnotarRivas?.intencion, 'anotar_precio_proveedor');
+assert.equal(detAnotarRivas?.proveedorOferta, 'Rivas');
+assert.equal(detAnotarRivas?.producto, 'harina 1kg');
+assert.equal(detAnotarRivas?.precioOferta, 150);
+assert.equal(detAnotarRivas?.monedaOferta, 'Bs');
+
+const obsMaraplus = await evaluateAndBuildObservedPrice({
+  question: '/anotar en Maraplus mantequilla 500g a $2.50',
+  intent: { intencion: 'anotar_precio_proveedor', confianza: 'alta' },
+  expenses: INITIAL_EXPENSES,
+  observedPrices: [],
+  suppliers: [{ id: 'sup-saturno', nombre: 'Saturno', createdAt: Date.now() }],
+  usdRate: USD_RATE,
+});
+assert.equal(obsMaraplus.ok, true);
+assert.equal(obsMaraplus.entry?.proveedor, 'Maraplus');
+assert.equal(obsMaraplus.entry?.esCompraReal, false);
+assert.equal(obsMaraplus.entry?.precioUSD, 2.5);
+
+const obsSaturnoKnown = await evaluateAndBuildObservedPrice({
+  question: '/anotar_producto leche condensada 395g en Saturno a 280 Bs',
+  intent: { intencion: 'anotar_precio_proveedor', confianza: 'alta' },
+  expenses: INITIAL_EXPENSES,
+  observedPrices: [],
+  suppliers: [{ id: 'sup-saturno', nombre: 'Saturno', createdAt: Date.now() }],
+  usdRate: USD_RATE,
+});
+assert.equal(obsSaturnoKnown.ok, true);
+assert.equal(obsSaturnoKnown.entry?.proveedor, 'Saturno');
+assert.equal(obsSaturnoKnown.entry?.proveedorId, 'sup-saturno');
+assert.equal(obsSaturnoKnown.entry?.esCompraReal, false);
+
+const annotateGuideHtml = buildAnnotateCommandGuideHtml();
+assert.ok(annotateGuideHtml.includes('/anotar en Saturno'));
+assert.ok(annotateGuideHtml.includes('en Maraplus'));
+const updatedHelpHtml = buildAdvisorInternalHelpHtml('123', 'Canelia');
+assert.ok(updatedHelpHtml.includes('/anotar'));
+
+console.log('✅ All 80+ regression checks (including /anotar and supplier word matching) passed!');

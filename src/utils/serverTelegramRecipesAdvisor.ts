@@ -23,7 +23,7 @@ import {
   findBestCatalogMatch,
   findFallbackIngredientPriceInRecipes,
   mapConsumptionUnit,
-  matchExistingRecipeForBudget,
+  resolveProductFirst,
 } from './serverTelegramBudget.js';
 
 export interface RecipeCostAdvisorResult {
@@ -201,10 +201,31 @@ export function computeRecipeCostBreakdown(params: {
   const safeEur = eurRate > 0 ? eurRate : 1016.3;
 
   const recalculated = recalculateAllRecipes(recipes, expenses, safeEur);
-  const matched = matchExistingRecipeForBudget(intent.receta, question, recalculated);
+  const resolved = resolveProductFirst({
+    query: question || intent.receta || '',
+    recetaHint: intent.receta,
+    recipes: recalculated,
+    catalog,
+  });
+
+  if (resolved.kind === 'catalog_only') {
+    const matchedCat = resolved.catalogItem;
+    return {
+      encontrada: false,
+      soloEnCatalogo: true,
+      catalogoProductoNombre: matchedCat.nombre,
+      catalogoPrecioVentaUSD: matchedCat.precioSugeridoUSD,
+      tasaDolarBCV: safeUsd,
+      tasaEuroBCV: safeEur,
+      topIngredientesCostosos: [],
+      advertencias: [],
+    };
+  }
+
+  const matched = resolved.kind === 'recipe' ? resolved.recipe : null;
 
   if (!matched) {
-    const matchedCat = findBestCatalogMatch(intent.receta || question, catalog);
+    const matchedCat = findBestCatalogMatch(question || intent.receta || '', catalog);
     if (matchedCat) {
       return {
         encontrada: false,
