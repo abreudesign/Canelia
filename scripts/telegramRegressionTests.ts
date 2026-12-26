@@ -21,6 +21,7 @@ import {
 import {
   classifyTelegramMessageIntent,
   isPriceWatchTelegramMessage,
+  normalizeExpenseCurrencyTag,
 } from '../src/utils/serverTelegramExpenses.js';
 import {
   formatNumberedClarificationHtml,
@@ -40,10 +41,15 @@ import {
 } from '../src/utils/serverTelegramRecipesAdvisor.js';
 import {
   analyzeIngredientQuery,
+  analyzeSupplierPriceComparison,
   cleanProductHintForObserved,
   evaluateAndBuildObservedPrice,
   extractSupplierFallbackFromObservedText,
   formatIngredientQueryHtml,
+  formatObservedPriceSavedHtml,
+  formatSupplierComparisonHtml,
+  normalizeObservedCurrencyTag,
+  normalizeVeNumericTokens,
 } from '../src/utils/serverTelegramPurchasesAdvisor.js';
 import {
   ADVISOR_TOOL_DECLARATIONS,
@@ -2009,3 +2015,280 @@ const updatedHelpHtml = buildAdvisorInternalHelpHtml('123', 'Canelia');
 assert.ok(updatedHelpHtml.includes('/anotar'));
 
 console.log('✅ All 80+ regression checks (including /anotar and supplier word matching) passed!');
+
+// ---------------------------------------------------------------------------
+// 16. Moneda en imágenes y textos: REF = USD y Bs ÷ BCV = USD
+// ---------------------------------------------------------------------------
+console.log('16. Probando conversión REF = USD y Bs ÷ BCV = USD...');
+
+assert.equal(normalizeObservedCurrencyTag('REF'), 'USD');
+assert.equal(normalizeObservedCurrencyTag('Ref.'), 'USD');
+assert.equal(normalizeObservedCurrencyTag('R.'), 'USD');
+assert.equal(normalizeObservedCurrencyTag('Divisa'), 'USD');
+assert.equal(normalizeObservedCurrencyTag('$'), 'USD');
+assert.equal(normalizeObservedCurrencyTag('Bs.D'), 'Bs');
+assert.equal(normalizeObservedCurrencyTag('Bs.S'), 'Bs');
+assert.equal(normalizeObservedCurrencyTag('VES'), 'Bs');
+
+assert.equal(normalizeExpenseCurrencyTag('REF'), 'USD');
+assert.equal(normalizeExpenseCurrencyTag('Ref.'), 'USD');
+assert.equal(normalizeExpenseCurrencyTag('Bs.D'), 'Bs');
+assert.equal(normalizeExpenseCurrencyTag('VES'), 'Bs');
+
+assert.equal(normalizeVeNumericTokens('1.857,10 Bs'), '1857.10 Bs');
+assert.equal(normalizeVeNumericTokens('2.500 Bs'), '2500 Bs');
+assert.equal(normalizeVeNumericTokens('REF 2,50'), 'REF 2.50');
+
+// (a) Foto con REF (sin "$") => USD directo + equivalente en Bs
+const photoRefObs = await evaluateAndBuildObservedPrice({
+  question: '/anotar en Saturno',
+  intent: { intencion: 'anotar_precio_proveedor', confianza: 'alta' },
+  expenses: INITIAL_EXPENSES,
+  observedPrices: [],
+  suppliers: [{ id: 'sup-saturno', nombre: 'Saturno', createdAt: Date.now() }],
+  usdRate: USD_RATE,
+  preExtractedPhoto: {
+    comercio: 'Saturno',
+    items: [
+      {
+        nombreConMarca: 'Harina de Trigo Robin Hood',
+        cantidad: 1,
+        unidad: 'paquete',
+        capacidad: '1 kg',
+        precio: 2.5,
+        moneda: 'USD',
+        info: 'REF 2,50',
+      },
+    ],
+  },
+});
+assert.equal(photoRefObs.ok, true);
+assert.equal(photoRefObs.monedaDetectada, 'USD');
+assert.equal(photoRefObs.entry?.precioUSD, 2.5);
+assert.equal(photoRefObs.entry?.precioBs, Math.round(2.5 * USD_RATE * 100) / 100);
+const photoRefHtml = formatObservedPriceSavedHtml(photoRefObs);
+assert.ok(photoRefHtml.includes('(REF)'), `Expected REF indicator in HTML, got:\n${photoRefHtml}`);
+
+// (b) Foto con Bs => dividido entre tasa BCV = USD
+const bsLabelAmount = Number((2 * USD_RATE).toFixed(2));
+const photoBsObs = await evaluateAndBuildObservedPrice({
+  question: '/anotar en Rivas',
+  intent: { intencion: 'anotar_precio_proveedor', confianza: 'alta' },
+  expenses: INITIAL_EXPENSES,
+  observedPrices: [],
+  suppliers: [{ id: 'sup-rivas', nombre: 'Rivas', createdAt: Date.now() }],
+  usdRate: USD_RATE,
+  preExtractedPhoto: {
+    comercio: 'Rivas',
+    items: [
+      {
+        nombreConMarca: 'Azúcar Refinada Montalbán',
+        cantidad: 1,
+        unidad: 'paquete',
+        capacidad: '1 kg',
+        precio: bsLabelAmount,
+        moneda: 'Bs',
+      },
+    ],
+  },
+});
+assert.equal(photoBsObs.ok, true);
+assert.equal(photoBsObs.monedaDetectada, 'Bs');
+assert.equal(photoBsObs.entry?.precioBs, bsLabelAmount);
+assert.equal(photoBsObs.entry?.precioUSD, 2);
+const photoBsHtml = formatObservedPriceSavedHtml(photoBsObs);
+assert.ok(photoBsHtml.includes('÷ BCV'), `Expected Bs ÷ BCV breakdown in HTML, got:\n${photoBsHtml}`);
+assert.ok(photoBsHtml.includes('$2,00 USD') || photoBsHtml.includes('$2.00 USD'));
+
+// (c) Texto con prefijo REF y texto con miles venezolanos en Bs
+const detTextRef = detectAdvisorIntentDeterministic({
+  message: '/anotar en Familia harina 1kg REF 1,80',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detTextRef?.monedaOferta, 'USD');
+assert.equal(detTextRef?.precioOferta, 1.8);
+assert.equal(detTextRef?.proveedorOferta, 'Familia');
+assert.equal(detTextRef?.producto, 'harina 1kg');
+
+const detTextBsMiles = detectAdvisorIntentDeterministic({
+  message: '/anotar en Maraplus mantequilla 500g a 1.857,10 Bs',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detTextBsMiles?.monedaOferta, 'Bs');
+assert.equal(detTextBsMiles?.precioOferta, 1857.1);
+assert.equal(detTextBsMiles?.proveedorOferta, 'Maraplus');
+assert.equal(detTextBsMiles?.producto, 'mantequilla 500g');
+
+console.log('✅ All 90+ regression checks (including REF=USD & Bs÷BCV=USD) passed!');
+
+// 17. Historial completo multi-mes y multi-marca ("¿Qué precio tengo de la crema de leche?" + /comparar crema de leche)
+console.log('17. Probando búsqueda en historial completo multi-mes para "crema de leche"...');
+
+assert.equal(
+  classifyTelegramMessageIntent('¿Qué precio tengo de la crema de leche?', [], false),
+  'query'
+);
+assert.equal(
+  classifyTelegramMessageIntent(
+    'Busca en el historial completo de la crema de leche en los meses anteriores, qué día la compré y dónde',
+    [],
+    false
+  ),
+  'query'
+);
+
+const detCremaPrecio = detectAdvisorIntentDeterministic({
+  message: '¿Qué precio tengo de la crema de leche?',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detCremaPrecio?.intencion, 'consulta_insumo');
+assert.equal(detCremaPrecio?.producto, 'crema de leche');
+
+const detCremaHistorial = detectAdvisorIntentDeterministic({
+  message: 'Busca en el historial completo de la crema de leche de meses anteriores',
+  recipes,
+  addOns: INITIAL_ADDONS,
+  catalog: DEFAULT_CATALOG,
+});
+assert.equal(detCremaHistorial?.intencion, 'consulta_insumo');
+assert.equal(detCremaHistorial?.producto, 'crema de leche');
+
+const cremaExpenses: ExpenseItem[] = [
+  makeExpense({
+    id: 'crema-jul',
+    nombre: 'Crema de Leche Puratos 1L',
+    proveedor: 'Saturno',
+    cantidad: 1,
+    unidad: 'L',
+    pesoOContenido: '1 L',
+    costoUSD: 4.8,
+    costoBs: 4.8 * USD_RATE,
+    fecha: '2026-07-10',
+  }),
+  makeExpense({
+    id: 'crema-sep',
+    nombre: 'Crema de Leche Parmalat 200ml',
+    proveedor: 'Rivas',
+    cantidad: 1,
+    unidad: 'ml',
+    pesoOContenido: '200 ml',
+    costoUSD: 1.65,
+    costoBs: 1.65 * USD_RATE,
+    fecha: '2026-09-18',
+  }),
+  makeExpense({
+    id: 'crema-nov',
+    nombre: 'Crema de Leche Nestlé 300g',
+    proveedor: 'Familia',
+    cantidad: 1,
+    unidad: 'g',
+    pesoOContenido: '300 g',
+    costoUSD: 2.9,
+    costoBs: 2.9 * USD_RATE,
+    fecha: '2026-11-05',
+  }),
+  makeExpense({
+    id: 'crema-dec',
+    nombre: 'Crema de Leche Puratos 1L',
+    proveedor: 'Saturno',
+    cantidad: 1,
+    unidad: 'L',
+    pesoOContenido: '1 L',
+    costoUSD: 5.5,
+    costoBs: 5.5 * USD_RATE,
+    fecha: '2026-12-18',
+  }),
+  makeExpense({
+    id: 'no-match-leche-cond',
+    nombre: 'Leche Condensada Natulac 397g',
+    proveedor: 'Saturno',
+    cantidad: 1,
+    unidad: 'g',
+    pesoOContenido: '397 g',
+    costoUSD: 2.1,
+    costoBs: 2.1 * USD_RATE,
+    fecha: '2026-12-19',
+  }),
+];
+
+const cremaObserved = [
+  {
+    id: 'obs-crema-maraplus',
+    nombre: 'Crema de Leche Puratos 1L',
+    productoNormalizado: 'crema de leche puratos 1l',
+    proveedor: 'Maraplus',
+    cantidad: 1,
+    unidad: 'L',
+    pesoOContenido: '1 L',
+    precioUSD: 5.1,
+    precioBs: 5.1 * USD_RATE,
+    tasaDolar: USD_RATE,
+    fecha: '2026-12-20',
+    fuente: 'telegram' as const,
+    esCompraReal: false as const,
+    createdAt: Date.parse('2026-12-20T12:00:00Z'),
+  },
+];
+
+const cremaQueryRes = analyzeIngredientQuery({
+  question: '¿Qué precio tengo de la crema de leche?',
+  intent: detCremaPrecio!,
+  expenses: cremaExpenses,
+  observedPrices: cremaObserved,
+  usdRate: USD_RATE,
+  todayDate: '2026-12-25',
+});
+
+assert.equal(Boolean(cremaQueryRes.necesitaAclaracion), false, 'Crema de leche multi-brand history must NOT pause for clarification');
+assert.equal(cremaQueryRes.encontrado, true);
+assert.equal(cremaQueryRes.esConsultaHistorial, true);
+assert.equal(cremaQueryRes.incluyoFueraDeVentana, true);
+assert.equal(cremaQueryRes.historialCompras?.length, 5, 'Expected all 4 expenses + 1 observed (NOT truncated at 90 days and NOT mixed with Leche Condensada)');
+assert.equal(cremaQueryRes.historialCompras?.[0].fechaDDMMYYYY, '20/12/2026');
+assert.equal(cremaQueryRes.historialCompras?.[0].fuenteTipo, 'observado');
+assert.equal(cremaQueryRes.historialCompras?.[4].fechaDDMMYYYY, '10/07/2026');
+assert.equal(cremaQueryRes.historialCompras?.[4].proveedor, 'Saturno');
+assert.equal(cremaQueryRes.historialCompras?.[3].fechaDDMMYYYY, '18/09/2026');
+assert.equal(cremaQueryRes.historialCompras?.[3].proveedor, 'Rivas');
+assert.equal(cremaQueryRes.historialCompras?.[2].fechaDDMMYYYY, '05/11/2026');
+assert.equal(cremaQueryRes.historialCompras?.[2].proveedor, 'Familia');
+
+const cremaQueryHtml = formatIngredientQueryHtml(cremaQueryRes);
+assert.ok(cremaQueryHtml.includes('10/07/2026'), 'July purchase date missing');
+assert.ok(cremaQueryHtml.includes('18/09/2026'), 'September purchase date missing');
+assert.ok(cremaQueryHtml.includes('05/11/2026'), 'November purchase date missing');
+assert.ok(cremaQueryHtml.includes('18/12/2026'), 'December purchase date missing');
+assert.ok(cremaQueryHtml.includes('20/12/2026'), 'December observed date missing');
+assert.ok(
+  cremaQueryHtml.includes('Saturno') &&
+    cremaQueryHtml.includes('Rivas') &&
+    cremaQueryHtml.includes('Familia') &&
+    cremaQueryHtml.includes('Maraplus'),
+  `Expected all suppliers in HTML:\n${cremaQueryHtml}`
+);
+assert.ok(!/Leche Condensada/i.test(cremaQueryHtml), 'Must NOT leak unrelated Leche Condensada');
+
+// /comparar crema de leche debe mostrar también historial completo con fechas y meses anteriores
+const cremaCompRes = analyzeSupplierPriceComparison({
+  question: '/comparar crema de leche',
+  intent: { intencion: 'comparar_precios', producto: 'crema de leche', confianza: 'alta' },
+  expenses: cremaExpenses,
+  observedPrices: cremaObserved,
+  usdRate: USD_RATE,
+});
+assert.equal(cremaCompRes.encontrado, true);
+assert.equal(cremaCompRes.historialCompleto?.length, 5);
+const cremaCompHtml = formatSupplierComparisonHtml(cremaCompRes);
+assert.ok(
+  cremaCompHtml.includes('10/07/2026') && cremaCompHtml.includes('18/09/2026'),
+  `Expected July and September dates in /comparar output:\n${cremaCompHtml}`
+);
+
+console.log('✅ All 100+ regression checks (including full multi-month history search) passed!');
+

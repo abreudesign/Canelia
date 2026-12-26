@@ -294,7 +294,8 @@ export function classifyTelegramMessageIntent(
   const queryStrongPatterns = [
     /\b(compara|comparar|comparame|comparacion|comparativa)\b/,
     /\bprecios?\s+(?:tengo|anotados?|guardados?|observados?|en)\b/,
-    /\b(que\s+precios|cuales\s+precios)\b/,
+    /\b(que\s+precios?|cuales\s+precios?)\b/,
+    /\b(historial(?:\s+completo)?\s+(?:de\s+)?(?:compras?|precios?)|meses?\s+anteriores?|que\s+dia\s+(?:l[oa]s?\s+)?compre|cuando\s+(?:y\s+donde\s+)?(?:l[oa]s?\s+)?compre|a\s+que\s+precio\s+(?:l[oa]s?\s+)?compre)\b/,
     /\b(presupuesto|presupuestar|presupuestame|cotizacion|cotizar|cotizame)\b/,
     /\b(nueva\s+receta|crear\s+receta|agregar\s+receta|guardar\s+receta|armar\s+receta)\b/,
     /\b(me\s+deben|quien(?:es)?\s+me\s+deben|deudores|fiados?|cuentas?\s+por\s+cobrar)\b/,
@@ -614,6 +615,18 @@ function cleanJsonText(rawText: string): string {
   return trimmed;
 }
 
+export function normalizeExpenseCurrencyTag(raw?: string): 'Bs' | 'USD' | undefined {
+  const s = String(raw || '').toUpperCase().trim();
+  if (!s) return undefined;
+  if (/\b(?:BS\.?[DFSV]?|BSD|BSS|BSF|VES|VEF|BOLIVAR(?:ES)?)\b/.test(s)) {
+    return 'Bs';
+  }
+  if (/(?:^|\b)(?:USD|REF\.?|DOLAR(?:ES)?|DIVISAS?|R\.?)(?:\b|$)|\$/.test(s)) {
+    return 'USD';
+  }
+  return undefined;
+}
+
 /**
  * Uses Gemini (gemini-4-hydrogen) server-side with strict Type JSON schema
  * to extract purchase items from receipt photos, voice transcripts, or text.
@@ -652,7 +665,11 @@ Reglas estrictas:
 1. FECHA: Fecha de hoy en Venezuela es ${todayDate}. Si la factura muestra fecha o el usuario dice "ayer", normalízala a YYYY-MM-DD. Si no hay fecha visible, usa ${todayDate}.
 2. PROVEEDOR: Si la usuaria escribió un comentario/caption en la imagen o mensaje, úsalo como fuente PRIORITARIA para identificar el proveedor. Si coincide o es similar a alguno de los proveedores registrados [${supplierListStr || 'ninguno'}], usa ese nombre exacto registrado. Si no aparece proveedor ni en el caption ni en la factura, escribe "Sin proveedor".
 3. MÉTODO DE PAGO: Elige uno de: 'pagomovil', 'efectivo_bs', 'punto', 'efectivo_usd', 'transferencia'. Si el ticket o mensaje dice débito/tarjeta/biopago usa 'punto'; si dice pago móvil usa 'pagomovil'; si no se indica usa 'pagomovil'.
-4. MONTOS Y MONEDA: En Venezuela las facturas suelen usar punto para miles y coma para decimales (ej. "1.682,00" = 1682, "5.915,00" = 5915, "841,00" = 841). Extrae el monto TOTAL pagado por esa línea (si compró 2 unidades a 841 Bs c/u, cantidad=2 y monto=1682).
+4. MONTOS Y MONEDA (VENEZUELA):
+   - En Venezuela las facturas suelen usar punto para miles y coma para decimales (ej. "1.682,00" = 1682, "5.915,00" = 5915, "841,00" = 841). Extrae el monto TOTAL pagado por esa línea (si compró 2 unidades a 841 Bs c/u, cantidad=2 y monto=1682).
+   - Si un precio o total dice **"Ref"**, **"REF"**, **"Ref."**, **"R."**, **"Divisa"** o **"$"** (aunque no tenga "$"), es **USD** ("moneda": "USD").
+   - Si un precio o total dice **"Bs"**, **"Bs."**, **"Bs.D"**, **"Bs.S"** o **"VES"**, son **Bolívares** ("moneda": "Bs"), que el sistema dividirá automáticamente entre la tasa BCV del día.
+   - Si muestra ambos (REF y Bs), usa "Bs" cuando sea un ticket pagado en Bs (pago móvil/punto) o "USD" si la nota/factura está emitida en dólares/REF.
 5. NOMBRE CORTO, CANTIDAD Y UNIDAD:
    - En "nombre", escribe SOLO un nombre corto, limpio y directo (ej. "Harina Mary Todo Uso", "Huevos Tipo A El Tunal", "Leche San Simón"). NO incluyas códigos de barras, precios, descripciones largas ni textos de relleno del ticket.
    - Usa "unidad" en ['kg', 'g', 'litros', 'ml', 'unidades', 'paquete', 'carton30', 'bulto', 'pieza'].
@@ -701,7 +718,7 @@ Reglas estrictas:
         proveedor: { type: Type.STRING, description: 'Nombre del comercio o proveedor, o "Sin proveedor".' },
         fecha: { type: Type.STRING, description: 'Fecha de compra en formato YYYY-MM-DD.' },
         metodoPago: { type: Type.STRING, description: 'pagomovil | efectivo_bs | punto | efectivo_usd | transferencia' },
-        monedaFactura: { type: Type.STRING, description: 'Bs o USD' },
+        monedaFactura: { type: Type.STRING, description: 'USD (incluye REF/Ref./$) o Bs (para Bs/Bs.D/Bs.S/VES)' },
         totalFactura: { type: Type.NUMBER, description: 'Total impreso o mencionado en la compra.' },
         notasGenerales: { type: Type.STRING, description: 'Vacío salvo observación muy breve e indispensable.' },
         items: {
@@ -714,7 +731,7 @@ Reglas estrictas:
               unidad: { type: Type.STRING, description: 'kg | g | litros | ml | unidades | paquete | carton30 | bulto | pieza' },
               pesoOContenido: { type: Type.STRING, description: 'Presentación o peso por unidad, ej: 900 g, 1 L, cartón (30 unidades).' },
               monto: { type: Type.NUMBER, description: 'Monto total pagado por este renglón.' },
-              moneda: { type: Type.STRING, description: 'Bs o USD' },
+              moneda: { type: Type.STRING, description: 'USD (para $, USD o REF/Ref.) o Bs (para Bs/Bs.D/Bs.S/VES)' },
               categoriaInsumo: { type: Type.STRING, description: 'ingredientes | empaques | decoracion | equipamiento | servicios | otro' },
               tipo: { type: Type.STRING, description: 'reabastecimiento | inversion | operativo' },
               esReposteriaSugerido: { type: Type.BOOLEAN, description: 'true si es insumo o artículo de repostería, false si es compra personal.' },
@@ -770,6 +787,7 @@ Reglas estrictas:
     throw new Error('No se pudo interpretar la respuesta estructurada de la factura.');
   }
 
+  const monedaFactura: 'Bs' | 'USD' = normalizeExpenseCurrencyTag(parsed.monedaFactura) || 'Bs';
   const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
   const normalizedItems: GeminiExtractedExpenseLine[] = rawItems
     .filter((it: any) => it && typeof it.nombre === 'string' && it.nombre.trim().length > 0)
@@ -782,7 +800,10 @@ Reglas estrictas:
         : cat === 'servicios'
         ? 'operativo'
         : 'reabastecimiento';
-      const moneda: 'Bs' | 'USD' = String(it.moneda || parsed.monedaFactura || 'Bs').toUpperCase() === 'USD' ? 'USD' : 'Bs';
+      const moneda: 'Bs' | 'USD' =
+        normalizeExpenseCurrencyTag(it.moneda) ||
+        normalizeExpenseCurrencyTag(it.notaItem) ||
+        monedaFactura;
       const normalizedEgg = normalizeEggExtractionFields({
         nombre: String(it.nombre).trim(),
         cantidad: Number(it.cantidad) > 0 ? Number(it.cantidad) : 1,
@@ -808,7 +829,6 @@ Reglas estrictas:
   const rawDate = String(parsed.fecha || todayDate).trim();
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayDate;
   const metodoPago = VALID_PAYMENT_METHODS.includes(parsed.metodoPago) ? parsed.metodoPago : 'pagomovil';
-  const monedaFactura: 'Bs' | 'USD' = String(parsed.monedaFactura || 'Bs').toUpperCase() === 'USD' ? 'USD' : 'Bs';
 
   const cleanProveedor = String(parsed.proveedor || '').trim();
   const isUnknownProv = !cleanProveedor || /^(?:por definir|sin proveedor|desconocido|no especificado|n\/a)$/i.test(cleanProveedor);

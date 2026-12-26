@@ -534,13 +534,19 @@ function extractActiveAddOnsMentioned(text: string, addOns: AddOn[]): string[] |
 function extractOfferPriceFromText(
   text: string
 ): { precioOferta?: number; monedaOferta?: 'USD' | 'Bs'; cantidad?: number; unidad?: string } {
-  const clean = text.replace(/(\d),(\d)/g, '$1.$2');
+  const clean = (text || '')
+    .replace(/\b(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,4}))?\b/g, (_m, intPart: string, decPart?: string) => {
+      const whole = intPart.replace(/\./g, '');
+      return decPart ? `${whole}.${decPart}` : whole;
+    })
+    .replace(/(\d),(\d)/g, '$1.$2');
   let precioOferta: number | undefined;
   let monedaOferta: 'USD' | 'Bs' | undefined;
 
   const usdMatch =
     clean.match(/\$\s*(\d+(?:\.\d+)?)/) ||
-    clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|usd|dolares?|dolar|ref)\b/i);
+    clean.match(/\b(?:ref\.?|usd|r\.)\s*:?\s*(\d+(?:\.\d+)?)/i) ||
+    clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|(?:usd|dolares?|dolar|ref\.?|divisas?)\b)/i);
   if (usdMatch?.[1]) {
     const val = parseFloat(usdMatch[1]);
     if (val > 0) {
@@ -550,7 +556,9 @@ function extractOfferPriceFromText(
   }
 
   if (!precioOferta) {
-    const bsMatch = clean.match(/(\d+(?:\.\d+)?)\s*(?:bs|bolivares)\b/i);
+    const bsMatch =
+      clean.match(/(\d+(?:\.\d+)?)\s*(?:bs\.?[dfsv]?|bolivares|bsf|bsd|bss|ves|vef)\b/i) ||
+      clean.match(/\b(?:bs\.?[dfsv]?|bolivares|bsf|bsd|bss|ves|vef)\s*:?\s*(\d+(?:\.\d+)?)/i);
     if (bsMatch?.[1]) {
       const val = parseFloat(bsMatch[1]);
       if (val > 0) {
@@ -595,24 +603,28 @@ function extractDeterministicIngredientHint(message: string): string | undefined
   // Strip common leading question phrases
   const stripped = norm
     .replace(
-      /^(?:oye|dime|por favor|hola|sabes|quiero saber|indicame|muestrame|pasame|calcula|calculame|revisa)(?:\s+|$)/g,
+      /^(?:oye|dime|por favor|hola|sabes|quiero saber|indicame|muestrame|pasame|calcula|calculame|revisa|revisame|busca|buscame)(?:\s+|$)/g,
       ''
     )
     .replace(
-      /^(?:cual\s+(?:es|fue|era|sera)|como\s+(?:estuvo|esta|salio|anda)|donde\s+(?:compro|compre|comprar|conviene|consigo|es|esta|sale)|que\s+precio\s+tiene|cuanto\s+(?:me\s+|nos\s+)?(?:salio|costo|cuesta|sale|vale))(?:\s+|$)/g,
+      /^(?:cual\s+(?:es|fue|era|sera)|como\s+(?:estuvo|esta|salio|anda)|donde\s+(?:y\s+cuando\s+)?(?:compro|compre|comprar|conviene|consigo|es|esta|sale)|cuando\s+(?:y\s+donde\s+)?(?:l[ao]s?\s+)?compre|que\s+dia\s+(?:l[ao]s?\s+)?compre|a\s+que\s+precio\s+(?:l[ao]s?\s+)?compre|que\s+precios?\s+(?:tiene|tengo|tenemos|hay|manejamos)|(?:en\s+(?:el\s+)?)?historial(?:\s+completo)?(?:\s+de\s+(?:compras?|precios?))?|cuanto\s+(?:me\s+|nos\s+)?(?:salio|costo|cuesta|sale|vale))(?:\s+|$)/g,
       ''
     )
     .replace(/^(?:el\s+precio\s+de(?:l|los|las)?|el\s+costo\s+de(?:l|los|las)?|precio\s+de(?:l|los|las)?|costo\s+de(?:l|los|las)?)(?:\s+|$)/g, '')
-    .replace(/^(?:el|la|los|las|un|una|unos|unas|de|del)(?:\s+|$)/g, '')
-    .replace(/\b(?:mas\s+barat[oa]|mas\s+car[oa]|mejor\s+precio|por\s+favor|ultimamente|este\s+mes|hoy|ayer|ultimos\s+dias)\b/g, '')
+    .replace(/^(?:en\s+)?(?:los\s+)?meses?\s+(?:anteriores?|pasados?)\s+(?:de(?:l|la|los|las)?|para)?\s*/g, '')
+    .replace(/\b(?:(?:en|de)\s+(?:los\s+)?meses?\s+(?:anteriores?|pasados?)|meses?\s+(?:anteriores?|pasados?)|en\s+el\s+historial(?:\s+completo)?|historial(?:\s+completo)?|que\s+dia\s+(?:l[ao]s?\s+)?compre|a\s+que\s+precio|donde\s+(?:l[ao]s?\s+)?compre|mas\s+barat[oa]|mas\s+car[oa]|mejor\s+precio|por\s+favor|ultimamente|este\s+mes|hoy|ayer|ultimos\s+dias)\b/g, '')
     .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:(?:de(?:l)?|en|a|el|la|los|las|un|una|unos|unas)\s+)+/g, '')
+    .replace(/(?:\s+(?:de|del|en|a|el|la|los|las))+$/g, '')
     .trim();
 
   if (!stripped || stripped.length < 2) return undefined;
 
   const genericWords = new Set([
-    'eso', 'esto', 'algo', 'todo', 'nada', 'cosa', 'producto', 'insumo', 'precio', 'costo',
+    'eso', 'esto', 'algo', 'todo', 'nada', 'cosa', 'producto', 'insumo', 'precio', 'precios', 'costo',
     'salio', 'cuesta', 'vale', 'compro', 'compre', 'comprar', 'barato', 'barata', 'caro', 'cara',
+    'tengo', 'tenemos', 'hay', 'historial', 'completo', 'dia', 'mes', 'meses', 'anteriores', 'fecha',
   ]);
   const tokens = stripped.split(' ').filter((t) => t.length >= 2 && !genericWords.has(t));
   if (tokens.length === 0) return undefined;
@@ -919,9 +931,9 @@ export function detectAdvisorIntentDeterministic(params: {
       )
     );
 
-  // 8. Consulta de insumo clara (donde compro / cuál fue el costo / precio de <insumo>)
+  // 8. Consulta de insumo clara (donde compro / cuál fue el costo / qué precio tengo / historial de <insumo>)
   const isClearIngredientQuery =
-    /\b(donde\s+(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat)|quien.*barato|mejor precio)\b/.test(
+    /\b(donde\s+(?:y\s+cuando\s+)?(?:compro|compre|comprar|conviene|consigo|esta\s+mas\s+barat)|quien.*barato|mejor precio|que\s+precios?\s+(?:tengo|tenemos|hay|manejamos)|historial(?:\s+completo)?\s+(?:de\s+)?(?:compras?|precios?)|cuando\s+(?:y\s+donde\s+)?(?:l[ao]s?\s+)?compre|que\s+dia\s+(?:l[ao]s?\s+)?compre|meses?\s+anteriores?)\b/.test(
       norm
     ) ||
     (!hasRecipeWord &&
