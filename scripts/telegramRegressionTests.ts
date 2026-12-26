@@ -19,7 +19,9 @@ import {
   recalculateRecipeCosts,
 } from '../src/utils/recipeCostEngine.js';
 import {
+  buildExpenseDraftFromExtraction,
   classifyTelegramMessageIntent,
+  formatTelegramExpenseDraftHtml,
   isPriceWatchTelegramMessage,
   normalizeExpenseCurrencyTag,
 } from '../src/utils/serverTelegramExpenses.js';
@@ -2291,4 +2293,43 @@ assert.ok(
 );
 
 console.log('✅ All 100+ regression checks (including full multi-month history search) passed!');
+
+// 18. Factura larga (30 artículos) nunca excede el límite de 4096 caracteres de Telegram
+console.log('18. Probando límite seguro de Telegram en vista previa de facturas largas...');
+const longReceiptExtraction = {
+  proveedor: 'Supermercado Saturno',
+  fecha: '2026-12-25',
+  metodoPago: 'pagomovil',
+  monedaFactura: 'Bs' as const,
+  items: Array.from({ length: 30 }, (_, idx) => ({
+    nombre: `Insumo Repostería Largo Marca Premium Número ${idx + 1} Presentación Especial`,
+    cantidad: 2,
+    unidad: 'kg',
+    pesoOContenido: '1 kg',
+    monto: 1850 + idx * 100,
+    moneda: 'Bs' as const,
+    categoriaInsumo: 'ingredientes' as const,
+    tipo: 'reabastecimiento' as const,
+    esReposteriaSugerido: true,
+    ingredienteSugerido: 'Harina de trigo todo uso',
+  })),
+};
+const longReceiptDraft = buildExpenseDraftFromExtraction({
+  chatId: 'test-chat',
+  rawInputType: 'photo',
+  extraction: longReceiptExtraction,
+  tasaDolar: USD_RATE,
+  tasaFuente: 'BCV Dólar (hoy)',
+  suppliers: [],
+  knownIngredients: ['Harina de trigo todo uso'],
+});
+const longReceiptHtml = formatTelegramExpenseDraftHtml(longReceiptDraft);
+assert.ok(
+  longReceiptHtml.length <= 4096,
+  `Long receipt HTML exceeded Telegram 4096 limit (${longReceiptHtml.length})`
+);
+assert.ok(longReceiptHtml.includes('Total Seleccionado'));
+
+console.log('✅ All 105+ regression checks (including receipt photo hang protection) passed!');
+
 

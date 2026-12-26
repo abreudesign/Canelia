@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   AddOn,
   ExpenseCategory,
@@ -111,6 +111,22 @@ function getAI(): GoogleGenAI {
         'User-Agent': 'aistudio-build',
       },
     },
+  });
+}
+
+function withExpenseTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
   });
 }
 
@@ -472,12 +488,12 @@ export async function fetchBcvUsdRateForDateServer(
   const month = parseInt(monthStr, 10);
   const day = parseInt(dayStr, 10);
 
-  // 1. If today, check current.json and exchange-rate
+  // 1. If today, check current.json and exchange-rate (skip redundant historical calls)
   if (cleanDate === today) {
     try {
       const res = await fetch('https://rates.dolarvzla.com/bcv/current.json', {
         headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(3500),
       });
       if (res.ok) {
         const data: any = await res.json();
@@ -489,67 +505,67 @@ export async function fetchBcvUsdRateForDateServer(
         }
       }
     } catch {}
-  }
-
-  // 2. Day-specific historical endpoint
-  try {
-    const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/${day}.json`, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) {
-      const data: any = await res.json();
-      const usd = Number(data?.usd || data?.current?.usd || 0);
-      if (usd > 0) {
-        const val = { rate: Number(usd.toFixed(2)), source: `BCV Dólar (${cleanDate})` };
-        usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
-        return val;
-      }
-    }
-  } catch {}
-
-  // 3. Monthly list fallback (weekends/holidays)
-  try {
-    const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/list.json`, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (res.ok) {
-      const listData: any = await res.json();
-      if (Array.isArray(listData) && listData.length > 0) {
-        const targetMs = new Date(`${cleanDate}T12:00:00Z`).getTime();
-        let best: any = null;
-        let bestDiff = Infinity;
-        for (const item of listData) {
-          const d = item.date || item.fecha;
-          if (!d) continue;
-          if (d === cleanDate) {
-            best = item;
-            break;
-          }
-          const diff = targetMs - new Date(`${d}T12:00:00Z`).getTime();
-          if (diff >= 0 && diff < bestDiff) {
-            bestDiff = diff;
-            best = item;
-          }
-        }
-        const usd = Number(best?.usd || best?.current?.usd || 0);
+  } else {
+    // 2. Day-specific historical endpoint (only needed for past dates)
+    try {
+      const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/${day}.json`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        const usd = Number(data?.usd || data?.current?.usd || 0);
         if (usd > 0) {
-          const val = {
-            rate: Number(usd.toFixed(2)),
-            source: `BCV Dólar (${best.date || cleanDate})`,
-          };
+          const val = { rate: Number(usd.toFixed(2)), source: `BCV Dólar (${cleanDate})` };
           usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
           return val;
         }
       }
-    }
-  } catch {}
+    } catch {}
+
+    // 3. Monthly list fallback (weekends/holidays)
+    try {
+      const res = await fetch(`https://rates.dolarvzla.com/bcv/${year}/${month}/list.json`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (res.ok) {
+        const listData: any = await res.json();
+        if (Array.isArray(listData) && listData.length > 0) {
+          const targetMs = new Date(`${cleanDate}T12:00:00Z`).getTime();
+          let best: any = null;
+          let bestDiff = Infinity;
+          for (const item of listData) {
+            const d = item.date || item.fecha;
+            if (!d) continue;
+            if (d === cleanDate) {
+              best = item;
+              break;
+            }
+            const diff = targetMs - new Date(`${d}T12:00:00Z`).getTime();
+            if (diff >= 0 && diff < bestDiff) {
+              bestDiff = diff;
+              best = item;
+            }
+          }
+          const usd = Number(best?.usd || best?.current?.usd || 0);
+          if (usd > 0) {
+            const val = {
+              rate: Number(usd.toFixed(2)),
+              source: `BCV Dólar (${best.date || cleanDate})`,
+            };
+            usdRateCache.set(cleanDate, { ...val, fetchedAt: Date.now() });
+            return val;
+          }
+        }
+      }
+    } catch {}
+  }
 
   // 4. Current API fallback
   try {
     const res = await fetch('https://api.dolarvzla.com/public/exchange-rate', {
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3500),
     });
     if (res.ok) {
       const json: any = await res.json();
@@ -708,8 +724,12 @@ Reglas estrictas:
 
   parts.push({ text: promptLines.join('\n') });
 
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('Clave de Gemini API no configurada en el servidor');
+  }
+
   const ai = getAI();
-  const expenseSchemaConfig = {
+  const baseExpenseSchemaConfig = {
     systemInstruction,
     responseMimeType: 'application/json',
     responseSchema: {
@@ -747,44 +767,58 @@ Reglas estrictas:
     },
   };
 
-  let response: any;
+  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel; timeoutMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 14000 },
+    { model: 'gemini-helium', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 14000 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 12000 },
+  ];
+
+  let parsed: any = null;
   let lastErr: any;
-  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
   for (let i = 0; i < modelsToTry.length; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 400 * i));
+    const attempt = modelsToTry[i];
+    if (i > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      response = await ai.models.generateContent({
-        model: modelsToTry[i],
-        contents: { parts },
-        config: expenseSchemaConfig,
-      });
-      if (response?.text) break;
+      const response = await withExpenseTimeout(
+        ai.models.generateContent({
+          model: attempt.model,
+          contents: { parts },
+          config: {
+            ...baseExpenseSchemaConfig,
+            ...(attempt.thinkingLevel
+              ? { thinkingConfig: { thinkingLevel: attempt.thinkingLevel } }
+              : {}),
+          },
+        }),
+        attempt.timeoutMs,
+        `expense-extract-${attempt.model}`
+      );
+
+      const rawText = cleanJsonText(response?.text || '');
+      if (!rawText) {
+        lastErr = new Error(`Respuesta vacía de ${attempt.model}`);
+        continue;
+      }
+      try {
+        const candidate = JSON.parse(rawText);
+        if (candidate && typeof candidate === 'object') {
+          parsed = candidate;
+          break;
+        }
+      } catch (parseErr: any) {
+        console.warn(`[ExpenseExtract] JSON inválido en ${attempt.model}:`, parseErr?.message || parseErr);
+        lastErr = new Error('No se pudo interpretar la respuesta estructurada de la factura.');
+      }
     } catch (err: any) {
       lastErr = err;
       const msg = String(err?.message || err || '').toLowerCase();
-      const transient =
-        msg.includes('503') ||
-        msg.includes('429') ||
-        msg.includes('500') ||
-        msg.includes('404') ||
-        msg.includes('not found') ||
-        msg.includes('unavailable') ||
-        msg.includes('high demand') ||
-        msg.includes('overloaded') ||
-        msg.includes('timeout');
-      if (!transient) throw err;
+      console.warn(`[ExpenseExtract] Falló ${attempt.model}:`, err?.message || err);
+      const isFatalAuth = msg.includes('api_key_invalid') || msg.includes('permission_denied');
+      if (isFatalAuth) throw err;
     }
   }
-  if (!response) {
+  if (!parsed) {
     throw lastErr || new Error('El servicio de análisis está ocupado temporalmente.');
-  }
-
-  const jsonStr = cleanJsonText(response.text || '{}');
-  let parsed: any = {};
-  try {
-    parsed = JSON.parse(jsonStr);
-  } catch (err) {
-    throw new Error('No se pudo interpretar la respuesta estructurada de la factura.');
   }
 
   const monedaFactura: 'Bs' | 'USD' = normalizeExpenseCurrencyTag(parsed.monedaFactura) || 'Bs';
@@ -1367,18 +1401,20 @@ export function formatTelegramExpenseDraftHtml(draft: TelegramExpenseDraft): str
   const totalBsStr = totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const totalUSDStr = totalUSD.toFixed(2);
 
-  const lines = draft.items.map((it, i) => {
-    const icon = it.seleccionado ? '✅' : '⬜';
-    const bsStr = it.costoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const usdStr = it.costoUSD.toFixed(2);
-    const unitsLabel = formatExpenseUnitsLabel(it.cantidad, it.unidad);
-    const pesoPart = it.pesoOContenido ? ` (${it.pesoOContenido})` : '';
-    const personalTag = !it.esReposteriaSugerido ? ' <i>[Personal]</i>' : '';
-    const linkShort = it.seleccionado && it.ingredienteSugerido
-      ? ` · <i>Recetario: ${escapeTelegramHtml(it.ingredienteSugerido)}</i>`
-      : '';
-    return `${icon} <b>${i + 1}. ${escapeTelegramHtml(it.nombre)}</b>${personalTag} — ${escapeTelegramHtml(unitsLabel + pesoPart)} • <b>${bsStr} Bs.</b> ($${usdStr})${linkShort}`;
-  });
+  const buildLines = (includeLinks: boolean) =>
+    draft.items.map((it, i) => {
+      const icon = it.seleccionado ? '✅' : '⬜';
+      const bsStr = it.costoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const usdStr = it.costoUSD.toFixed(2);
+      const unitsLabel = formatExpenseUnitsLabel(it.cantidad, it.unidad);
+      const pesoPart = it.pesoOContenido ? ` (${it.pesoOContenido})` : '';
+      const personalTag = !it.esReposteriaSugerido ? ' <i>[Personal]</i>' : '';
+      const linkShort =
+        includeLinks && it.seleccionado && it.ingredienteSugerido
+          ? ` · <i>Recetario: ${escapeTelegramHtml(it.ingredienteSugerido)}</i>`
+          : '';
+      return `${icon} <b>${i + 1}. ${escapeTelegramHtml(it.nombre)}</b>${personalTag} — ${escapeTelegramHtml(unitsLabel + pesoPart)} • <b>${bsStr} Bs.</b> ($${usdStr})${linkShort}`;
+    });
 
   const hasMixed = draft.items.some((i) => i.esReposteriaSugerido) && draft.items.some((i) => !i.esReposteriaSugerido);
   const mixedNotice = hasMixed
@@ -1392,16 +1428,37 @@ export function formatTelegramExpenseDraftHtml(draft: TelegramExpenseDraft): str
     ? escapeTelegramHtml(draft.proveedor)
     : '<i>Sin proveedor</i>';
 
-  return `🧾 <b>Vista Previa de Factura</b>
+  const header = `🧾 <b>Vista Previa de Factura</b>
 
 🏪 <b>Proveedor:</b> ${supplierLabel}
 📅 <b>Fecha:</b> ${escapeTelegramHtml(draft.fecha)} • 💳 ${escapeTelegramHtml(formatPaymentMethodLabel(draft.metodoPago))}
 📈 <b>BCV USD:</b> ${tasaStr} Bs/$
 
-📦 <b>Artículos (${selected.length}/${draft.items.length}):</b>
-${lines.join('\n')}
+📦 <b>Artículos (${selected.length}/${draft.items.length}):</b>`;
+  const footer = `\n\n💵 <b>Total Seleccionado:</b> <b>${totalBsStr} Bs.</b> (<b>$${totalUSDStr} USD</b>)${mixedNotice}`;
 
-💵 <b>Total Seleccionado:</b> <b>${totalBsStr} Bs.</b> (<b>$${totalUSDStr} USD</b>)${mixedNotice}`;
+  let lines = buildLines(true);
+  let fullMsg = `${header}\n${lines.join('\n')}${footer}`;
+  if (fullMsg.length > 3900) {
+    lines = buildLines(false);
+    fullMsg = `${header}\n${lines.join('\n')}${footer}`;
+  }
+  if (fullMsg.length > 3900) {
+    const budget = Math.max(400, 3820 - header.length - footer.length);
+    const kept: string[] = [];
+    let used = 0;
+    for (const line of lines) {
+      if (used + line.length + 1 > budget) break;
+      kept.push(line);
+      used += line.length + 1;
+    }
+    const omitted = lines.length - kept.length;
+    if (omitted > 0) {
+      kept.push(`<i>…y ${omitted} artículos adicionales en la factura (toca los botones para ajustarlos).</i>`);
+    }
+    fullMsg = `${header}\n${kept.join('\n')}${footer}`;
+  }
+  return fullMsg;
 }
 
 export function buildExpenseDraftKeyboard(draft: TelegramExpenseDraft): TelegramInlineKeyboardMarkup {

@@ -416,10 +416,27 @@ const processedUpdateIds = new Set<number>();
 let pollingTimer: ReturnType<typeof setTimeout> | null = null;
 let isPollingActive = false;
 let isCheckingUpdates = false;
+let isCheckingUpdatesSince = 0;
 let lastTasaFetchAt = 0;
 
 let cachedUsdRate = 928.55;
 let lastUsdRateFetchAt = 0;
+
+function withServerTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 async function sendServerTelegramChatAction(
   token: string,
@@ -724,12 +741,14 @@ async function syncExpenseToGoogleSheetsServer(expense: ExpenseItem): Promise<vo
 
 async function loadExpensesRecipesSuppliersFromFirestore(options?: {
   includeSuppliers?: boolean;
+  includeExpenses?: boolean;
 }): Promise<{
   expenses: ExpenseItem[];
   recipes: Recipe[];
   suppliers: Supplier[];
 }> {
   const includeSuppliers = options?.includeSuppliers !== false;
+  const includeExpenses = options?.includeExpenses !== false;
   const db = getServerDb();
   let expenses: ExpenseItem[] = [...INITIAL_EXPENSES];
   let recipes: Recipe[] = [...INITIAL_RECIPES];
@@ -740,13 +759,17 @@ async function loadExpensesRecipesSuppliersFromFirestore(options?: {
   }
 
   try {
-    const [expSnap, recSnap, supSnap] = await Promise.all([
-      getDocs(collection(db, 'expenses')),
-      getDocs(collection(db, 'recipes')),
-      includeSuppliers ? getDocs(collection(db, 'suppliers')) : Promise.resolve(null),
-    ]);
+    const [expSnap, recSnap, supSnap] = await withServerTimeout(
+      Promise.all([
+        includeExpenses ? getDocs(collection(db, 'expenses')) : Promise.resolve(null),
+        getDocs(collection(db, 'recipes')),
+        includeSuppliers ? getDocs(collection(db, 'suppliers')) : Promise.resolve(null),
+      ]),
+      10000,
+      'firestore-load-catalog'
+    );
 
-    if (!expSnap.empty) {
+    if (expSnap && !expSnap.empty) {
       const list: ExpenseItem[] = [];
       expSnap.forEach((d) => list.push({ ...(d.data() as ExpenseItem), id: d.id }));
       expenses = list;
@@ -907,7 +930,11 @@ async function saveExpenseDraftToFirestore(draft: TelegramExpenseDraft): Promise
   if (!db) return false;
   try {
     const clean = sanitizeForFirestore(draft);
-    await setDoc(doc(db, 'telegramExpenseDrafts', draft.id), clean, { merge: true });
+    await withServerTimeout(
+      setDoc(doc(db, 'telegramExpenseDrafts', draft.id), clean, { merge: true }),
+      8000,
+      'firestore-save-draft'
+    );
     return true;
   } catch (err: any) {
     console.error('[ServerTelegram] Error saving expense draft to Firestore:', err?.message || err);
@@ -934,20 +961,24 @@ async function claimTelegramUpdateLock(updateId: number, chatId?: number | strin
   try {
     const lockId = `upd_${updateId}`;
     const lockRef = doc(db, 'telegramExpenseDrafts', lockId);
-    const acquired = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(lockRef);
-      if (snap.exists()) {
-        return false;
-      }
-      tx.set(lockRef, {
-        id: lockId,
-        draftKind: 'update_lock',
-        updateId,
-        chatId: chatId !== undefined ? String(chatId) : '',
-        createdAt: Date.now(),
-      });
-      return true;
-    });
+    const acquired = await withServerTimeout(
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (snap.exists()) {
+          return false;
+        }
+        tx.set(lockRef, {
+          id: lockId,
+          draftKind: 'update_lock',
+          updateId,
+          chatId: chatId !== undefined ? String(chatId) : '',
+          createdAt: Date.now(),
+        });
+        return true;
+      }),
+      6000,
+      'firestore-update-lock'
+    );
     return acquired;
   } catch (err: any) {
     console.warn('[ServerTelegram] Update lock check fallback:', err?.message || err);
@@ -1323,8 +1354,41 @@ async function processExpenseInputAndSendPreview(params: {
     statusMessageId,
   } = params;
 
+  const deliverExpenseReply = async (
+    html: string,
+    replyMarkup?: TelegramInlineKeyboardMarkup | { inline_keyboard: never[] }
+  ): Promise<number | undefined> => {
+    if (statusMessageId) {
+      const edited = await editServerTelegramMessage(
+        token,
+        chatId,
+        statusMessageId,
+        html,
+        replyMarkup ?? { inline_keyboard: [] }
+      );
+      if (edited) return statusMessageId;
+    }
+    const sent = await sendServerTelegramMessage(
+      token,
+      chatId,
+      html,
+      replyMarkup && 'inline_keyboard' in replyMarkup && replyMarkup.inline_keyboard.length > 0
+        ? (replyMarkup as TelegramInlineKeyboardMarkup)
+        : undefined
+    );
+    return sent.messageId;
+  };
+
+  sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+  const typingInterval = setInterval(() => {
+    sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
+  }, 4500);
+
   try {
-    const { recipes, suppliers } = await loadExpensesRecipesSuppliersFromFirestore();
+    const { recipes, suppliers } = await loadExpensesRecipesSuppliersFromFirestore({
+      includeSuppliers: true,
+      includeExpenses: false,
+    });
     const knownIngredients = Array.from(
       new Set([
         ...getAllUniqueRecipeIngredients(recipes),
@@ -1346,11 +1410,7 @@ async function processExpenseInputAndSendPreview(params: {
     if (!extraction.items || extraction.items.length === 0) {
       const noItemsMsg =
         '⚠️ No pude detectar artículos o montos claros en ese mensaje/imagen.\n\nPor favor envía una foto más nítida de la factura o escríbeme los insumos (ej. <i>"2 harinas 900g a 841 Bs c/u en Proveedor A"</i>).';
-      if (statusMessageId) {
-        await editServerTelegramMessage(token, chatId, statusMessageId, noItemsMsg, { inline_keyboard: [] });
-      } else {
-        await sendServerTelegramMessage(token, chatId, noItemsMsg);
-      }
+      await deliverExpenseReply(noItemsMsg, { inline_keyboard: [] });
       return;
     }
 
@@ -1373,11 +1433,11 @@ async function processExpenseInputAndSendPreview(params: {
 
     if (statusMessageId) {
       draft.messageId = statusMessageId;
-      await saveExpenseDraftToFirestore(draft);
-      await editServerTelegramMessage(token, chatId, statusMessageId, previewHtml, keyboard);
-    } else {
-      const sent = await sendServerTelegramMessage(token, chatId, previewHtml, keyboard);
-      draft.messageId = sent.messageId;
+    }
+    await saveExpenseDraftToFirestore(draft);
+    const deliveredId = await deliverExpenseReply(previewHtml, keyboard);
+    if (deliveredId && deliveredId !== draft.messageId) {
+      draft.messageId = deliveredId;
       await saveExpenseDraftToFirestore(draft);
     }
 
@@ -1387,11 +1447,9 @@ async function processExpenseInputAndSendPreview(params: {
     console.error('[ServerTelegram] Expense extraction error:', err?.message || err);
     const friendlyReason = formatFriendlyGeminiError(err);
     const errMsg = `⏳ No se pudo analizar la factura o gasto por ${friendlyReason}. Intenta de nuevo en unos segundos.`;
-    if (statusMessageId) {
-      await editServerTelegramMessage(token, chatId, statusMessageId, errMsg, { inline_keyboard: [] });
-    } else {
-      await sendServerTelegramMessage(token, chatId, errMsg);
-    }
+    await deliverExpenseReply(errMsg, { inline_keyboard: [] });
+  } finally {
+    clearInterval(typingInterval);
   }
 }
 
@@ -3033,11 +3091,12 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
           statusMessageId: statusSent.messageId,
         });
       } catch (imgErr: any) {
-        console.error('[ServerTelegram] Image download failed:', imgErr?.message || imgErr);
-        const errHtml = '⏳ No se pudo descargar la imagen desde Telegram en este momento. Intenta enviarla de nuevo.';
-        if (statusSent.messageId) {
-          await editServerTelegramMessage(token, chatId, statusSent.messageId, errHtml, { inline_keyboard: [] });
-        } else {
+        console.error('[ServerTelegram] Image download/process failed:', imgErr?.message || imgErr);
+        const errHtml = '⏳ No se pudo descargar o procesar la imagen desde Telegram en este momento. Intenta enviarla de nuevo.';
+        const edited = statusSent.messageId
+          ? await editServerTelegramMessage(token, chatId, statusSent.messageId, errHtml, { inline_keyboard: [] })
+          : false;
+        if (!edited) {
           await sendServerTelegramMessage(token, chatId, errHtml);
         }
       }
@@ -3256,8 +3315,10 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
  * Checks Telegram getUpdates directly from the server
  */
 export async function checkTelegramUpdatesOnServer(): Promise<Sale[]> {
-  if (!state.isConnected || !state.botToken || isCheckingUpdates) return [];
+  if (!state.isConnected || !state.botToken) return [];
+  if (isCheckingUpdates && Date.now() - isCheckingUpdatesSince < 90_000) return [];
   isCheckingUpdates = true;
+  isCheckingUpdatesSince = Date.now();
   const createdSales: Sale[] = [];
 
   try {
