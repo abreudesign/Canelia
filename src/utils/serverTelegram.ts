@@ -133,6 +133,8 @@ import {
   formatBusinessAnalysisWithGeminiOrFallback,
   formatBusinessDataQueryHtml,
 } from './serverTelegramInsightsAdvisor.js';
+import { resolveTelegramRole } from './serverAssistantAuth.js';
+import { loadAssistantUsersConfig } from './serverAssistantStore.js';
 
 export interface ServerTelegramState {
   botToken: string;
@@ -2126,8 +2128,14 @@ async function processQueryAndReplyOnTelegram(params: {
       return;
     }
 
-    // TAREA B5 — Handler 1: consultar_dato (ventas hoy/semana, deudores, gastos por categoría, top productos; máx 6 líneas)
+    // TAREA B5 — Handler 1: consultar_dato (SOLO ADMIN)
     if (detectedIntent.intencion === 'consultar_dato') {
+      const usersCfgForRole = await loadAssistantUsersConfig();
+      const callerRole = resolveTelegramRole(String(chatId), usersCfgForRole, state.authorizedChatId);
+      if (callerRole === 'mama') {
+        await deliverReply('🔒 Esta consulta de ventas, caja y deudas está reservada para el administrador. Puedes preguntarme presupuestos de recetas, precios históricos o registrar compras.');
+        return;
+      }
       let dataSummary = detectedIntent.precomputed?.businessStats;
       if (!dataSummary) {
         const { debts, synced } = await loadDebtsFromFirestore();
@@ -2150,8 +2158,14 @@ async function processQueryAndReplyOnTelegram(params: {
       return;
     }
 
-    // TAREA B5 — Handler 2: analisis_negocio (ranking rentabilidad real, top 3 gastos, tendencia 5 insumos, alertas)
+    // TAREA B5 — Handler 2: analisis_negocio (SOLO ADMIN)
     if (detectedIntent.intencion === 'analisis_negocio') {
+      const usersCfgForRole = await loadAssistantUsersConfig();
+      const callerRole = resolveTelegramRole(String(chatId), usersCfgForRole, state.authorizedChatId);
+      if (callerRole === 'mama') {
+        await deliverReply('🔒 El análisis financiero del negocio está reservado para el administrador.');
+        return;
+      }
       if (!activeMessageId) {
         const placeholder = await sendServerTelegramMessage(
           token,
@@ -2258,7 +2272,9 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
   const messageId: number | undefined = cb.message?.message_id;
   const senderName = [cb.from?.first_name, cb.from?.last_name].filter(Boolean).join(' ').trim() || cb.from?.username || 'Usuario';
 
-  if (state.authorizedChatId && chatId && String(chatId) !== String(state.authorizedChatId)) {
+  const usersCfgForCb = await loadAssistantUsersConfig();
+  const cbRole = chatId ? resolveTelegramRole(String(chatId), usersCfgForCb, state.authorizedChatId) : null;
+  if (state.authorizedChatId && chatId && cbRole === null) {
     await answerTelegramCallbackQuery(token, callbackId, 'Chat no autorizado para modificar Canelia.', true);
     return null;
   }
@@ -2854,8 +2870,10 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
     const senderFullName = [senderFirstName, senderLastName].filter(Boolean).join(' ').trim();
     const fromUser = senderFullName || msg.from?.username || 'Usuario';
 
-    // Authorized Chat ID restriction
-    if (state.authorizedChatId && String(chatId) !== String(state.authorizedChatId)) {
+    // Authorized Chat ID restriction (supports closed 2-user allowlist: Admin + Mamá)
+    const usersCfgForMsg = await loadAssistantUsersConfig();
+    const senderRole = resolveTelegramRole(String(chatId), usersCfgForMsg, state.authorizedChatId);
+    if (state.authorizedChatId && senderRole === null) {
       await sendServerTelegramMessage(
         token,
         chatId,
@@ -2885,6 +2903,31 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         chatId,
         '👍 Listo, empecemos de nuevo. ¿Qué necesitas consultar o registrar?'
       );
+      return null;
+    }
+
+    if (trimmedCmdText && /^\/(?:asistente|chat|miniapp)(?:@\w+)?(?:\s|$)/i.test(trimmedCmdText)) {
+      const configuredMiniUrl =
+        usersCfgForMsg.miniAppUrl ||
+        (state.webhookUrl && /^https:\/\//i.test(state.webhookUrl)
+          ? state.webhookUrl.replace(/\/api\/telegram\/webhook\/?$/, '/miniapp')
+          : '');
+      if (configuredMiniUrl && /^https:\/\//i.test(configuredMiniUrl)) {
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          '✨ <b>Asistente Inteligente Canelia</b>\n\nÁbrelo aquí para calcular presupuestos completos, escalar tamaños (¼ → 2/4 → 1 kg), revisar historial de precios y confirmar borradores editables con memoria guardada.',
+          {
+            inline_keyboard: [[{ text: 'Abrir Asistente Canelia', web_app: { url: configuredMiniUrl } } as any]],
+          }
+        );
+      } else {
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          'ℹ️ Configura la URL pública del webhook en Canelia → Bot de Telegram para activar el botón de la Mini App.'
+        );
+      }
       return null;
     }
 
@@ -3239,6 +3282,15 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
+    if (intent === 'sale' && senderRole === 'mama') {
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        '🔒 El registro de ventas está reservado para el administrador. Puedes enviarme fotos de facturas, usar /anotar o abrir /asistente para presupuestos.'
+      );
+      return null;
+    }
+
     if (intent === 'expense') {
       const statusSent = await sendServerTelegramMessage(
         token,
@@ -3482,6 +3534,7 @@ async function syncTelegramBotCommands(token: string): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         commands: [
+          { command: 'asistente', description: 'Abrir Asistente Inteligente (Mini App)' },
           { command: 'presupuesto', description: 'Sacar presupuesto por receta o ingredientes' },
           { command: 'anotar', description: 'Anotar producto en proveedor (sin compra)' },
           { command: 'comparar', description: 'Comparar precios de un insumo' },
@@ -3789,3 +3842,73 @@ export function getServerTelegramStatus(): ServerTelegramState & {
 export function getRecentServerProcessedSales(): Sale[] {
   return recentProcessedSales;
 }
+
+export function getServerTelegramBotCredentials(): {
+  botToken: string;
+  authorizedChatId?: string;
+  webhookUrl?: string;
+  botUsername?: string;
+} {
+  return {
+    botToken: state.botToken || '',
+    authorizedChatId: state.authorizedChatId,
+    webhookUrl: state.webhookUrl,
+    botUsername: state.botUsername,
+  };
+}
+
+export async function setTelegramMiniAppMenuButton(
+  miniAppUrl: string
+): Promise<{ ok: boolean; error?: string }> {
+  const token = state.botToken.trim();
+  if (!token) return { ok: false, error: 'El bot de Telegram no está conectado.' };
+  if (!/^https:\/\//i.test(miniAppUrl)) {
+    return { ok: false, error: 'La URL de la Mini App debe comenzar por https://.' };
+  }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        menu_button: {
+          type: 'web_app',
+          text: 'Asistente',
+          web_app: { url: miniAppUrl },
+        },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (data?.ok) {
+      lastCommandsSyncedToken = '';
+      syncTelegramBotCommands(token).catch(() => {});
+      return { ok: true };
+    }
+    return { ok: false, error: data?.description || 'Telegram rechazó el botón de menú.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Error conectando con Telegram.' };
+  }
+}
+
+export async function sendTelegramMiniAppReadyNotice(params: {
+  chatId: string;
+  title: string;
+  miniAppUrl?: string;
+}): Promise<void> {
+  const token = state.botToken.trim();
+  if (!token || !params.chatId) return;
+  const safeTitle = escapeTelegramHtml((params.title || 'Tu consulta').slice(0, 80));
+  const replyMarkup =
+    params.miniAppUrl && /^https:\/\//i.test(params.miniAppUrl)
+      ? {
+          inline_keyboard: [[{ text: 'Ver respuesta en Asistente', web_app: { url: params.miniAppUrl } } as any]],
+        }
+      : undefined;
+  await sendServerTelegramMessage(
+    token,
+    params.chatId,
+    `✅ <b>Lista tu respuesta:</b> ${safeTitle}`,
+    replyMarkup
+  );
+}
+

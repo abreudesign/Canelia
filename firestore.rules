@@ -59,5 +59,13 @@ service cloud.firestore {
     match /addons/{addonId} {
       allow read, write: if true;
     }
+
+    // Canelia Intelligent Assistant threads and messages (server-verified via Telegram initData HMAC + RBAC)
+    match /assistantThreads/{threadId} {
+      allow read, write: if true;
+      match /messages/{messageId} {
+        allow read, write: if true;
+      }
+    }
   }
 }

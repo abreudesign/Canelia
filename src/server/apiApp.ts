@@ -11,6 +11,7 @@ import {
   disableTelegramWebhookOnServer,
   getRecentServerProcessedSales,
 } from '../utils/serverTelegram.js';
+import { mountAssistantRoutes } from './assistantRoutes.js';
 
 const getAI = () => {
   return new GoogleGenAI({
@@ -262,6 +263,9 @@ export function mountApiRoutes(app: Express): void {
       return res.status(500).json({ ok: false, error: err?.message || 'Error al transcribir' });
     }
   });
+
+  // Assistant Intelligent Mini App routes
+  mountAssistantRoutes(app);
 
   // JSON 404 for unhandled /api/* routes
   app.all('/api/*', (req, res) => {

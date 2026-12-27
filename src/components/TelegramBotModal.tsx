@@ -17,7 +17,9 @@ import {
   Server,
   Globe,
   Camera,
-  Receipt
+  Receipt,
+  Copy,
+  Users
 } from 'lucide-react';
 import { AddOn, ProductCatalogItem, Recipe, Sale } from '../types';
 import { 
@@ -74,6 +76,17 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
   const [isWebhookLoading, setIsWebhookLoading] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // Mini App Assistant & 2-user allowlist settings
+  const [assistantAdminChatId, setAssistantAdminChatId] = useState(config.authorizedChatId || '');
+  const [assistantMamaChatId, setAssistantMamaChatId] = useState('');
+  const [assistantMamaName, setAssistantMamaName] = useState('Mamá');
+  const [assistantMiniAppUrl, setAssistantMiniAppUrl] = useState('');
+  const [notifyOnBackgroundFinish, setNotifyOnBackgroundFinish] = useState(true);
+  const [isSavingAssistant, setIsSavingAssistant] = useState(false);
+  const [assistantFeedback, setAssistantFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [copiedMiniAppUrl, setCopiedMiniAppUrl] = useState(false);
+
   const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   useEffect(() => {
@@ -81,6 +94,7 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
     setTokenInput(config.botToken || '');
     setAuthorizedChatIdInput(config.authorizedChatId || '');
     setAutoConfirm(config.autoConfirmSale ?? true);
+    setAssistantFeedback(null);
     fetchServerTelegramStatus().then((st) => {
       if (st) {
         setServerStatus(st);
@@ -98,6 +112,18 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
         }
       }
     });
+    fetch('/api/assistant/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.ok && data?.config) {
+          setAssistantAdminChatId(data.config.adminChatId || config.authorizedChatId || '');
+          setAssistantMamaChatId(data.config.mamaChatId || '');
+          setAssistantMamaName(data.config.mamaName || 'Mamá');
+          setAssistantMiniAppUrl(data.config.miniAppUrl || '');
+          setNotifyOnBackgroundFinish(data.config.notifyOnBackgroundFinish !== false);
+        }
+      })
+      .catch(() => {});
   }, [isOpen, config.isConnected, config.botToken, config.authorizedChatId, config.autoConfirmSale]);
 
   if (!isOpen) return null;
@@ -225,6 +251,71 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
         msg: res.error || 'No se pudo consultar Telegram en este momento.',
       });
     }
+  };
+
+  const handleSaveAssistantSettings = async (activateMenuButton: boolean) => {
+    setIsSavingAssistant(true);
+    setAssistantFeedback(null);
+    try {
+      const effectiveAdminId = assistantAdminChatId.trim() || authorizedChatIdInput.trim();
+      const res = await fetch('/api/assistant/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminChatId: effectiveAdminId,
+          mamaChatId: assistantMamaChatId.trim(),
+          mamaName: assistantMamaName.trim() || 'Mamá',
+          miniAppUrl: assistantMiniAppUrl.trim(),
+          notifyOnBackgroundFinish,
+          activateMenuButton,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setAssistantFeedback({
+          ok: false,
+          msg: data?.error || 'No se pudo guardar la configuración del Asistente.',
+        });
+      } else {
+        if (data.config?.miniAppUrl) {
+          setAssistantMiniAppUrl(data.config.miniAppUrl);
+        }
+        if (activateMenuButton) {
+          if (data.menuButtonResult?.ok) {
+            setAssistantFeedback({
+              ok: true,
+              msg: 'Configuración guardada y botón "Asistente" activado en @CaneliaveBot.',
+            });
+          } else {
+            setAssistantFeedback({
+              ok: false,
+              msg: `Configuración guardada, pero no se pudo activar el botón en Telegram: ${data.menuButtonResult?.error || 'verifica la URL HTTPS pública del Mini App'}.`,
+            });
+          }
+        } else {
+          setAssistantFeedback({
+            ok: true,
+            msg: 'Accesos del Asistente guardados correctamente.',
+          });
+        }
+      }
+    } catch {
+      setAssistantFeedback({
+        ok: false,
+        msg: 'Error de red al guardar la configuración del Asistente.',
+      });
+    } finally {
+      setIsSavingAssistant(false);
+    }
+  };
+
+  const handleCopyMiniAppUrl = () => {
+    const urlToCopy =
+      assistantMiniAppUrl.trim() ||
+      (typeof window !== 'undefined' ? `${window.location.origin}/miniapp` : '/miniapp');
+    navigator.clipboard?.writeText(urlToCopy).catch(() => {});
+    setCopiedMiniAppUrl(true);
+    setTimeout(() => setCopiedMiniAppUrl(false), 2000);
   };
 
   const handleRunSimulation = () => {
@@ -435,6 +526,142 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
               </>
             );
           })()}
+
+          {/* Asistente Inteligente (Mini App) & Access Control (Admin + Mamá) */}
+          <div className="p-4 rounded-2xl bg-[#151821] border border-[#F8801D]/30 space-y-3.5 text-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#F8801D]/15 text-[#F8801D]">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-xs sm:text-sm text-white">
+                    Asistente Inteligente (Mini App)
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Presupuestos complejos, escalado de recetas, historial de insumos y borradores confirmables
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/miniapp"
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5"
+              >
+                <span>Abrir vista previa</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  ID de Telegram Admin (tú)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={assistantAdminChatId}
+                  onChange={(e) => setAssistantAdminChatId(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder={authorizedChatIdInput || 'Ej: 123456789'}
+                  className="w-full px-3 py-2 rounded-xl border border-white/10 bg-[#0b0d13] text-white placeholder-slate-500 font-mono text-xs focus:border-[#F8801D] focus:outline-hidden"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  Nombre de tu mamá
+                </label>
+                <input
+                  type="text"
+                  value={assistantMamaName}
+                  onChange={(e) => setAssistantMamaName(e.target.value)}
+                  placeholder="Mamá"
+                  className="w-full px-3 py-2 rounded-xl border border-white/10 bg-[#0b0d13] text-white placeholder-slate-500 text-xs focus:border-[#F8801D] focus:outline-hidden"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  ID de Telegram de tu mamá
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={assistantMamaChatId}
+                  onChange={(e) => setAssistantMamaChatId(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="Ej: 987654321 (le dice /start al bot)"
+                  className="w-full px-3 py-2 rounded-xl border border-white/10 bg-[#0b0d13] text-white placeholder-slate-500 font-mono text-xs focus:border-[#F8801D] focus:outline-hidden"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Solo tendrá acceso a recetas, presupuestos, historial de insumos y compras con confirmación. Sin acceso a ventas, caja ni deudas.
+                </p>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  URL pública del Mini App (HTTPS)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={assistantMiniAppUrl}
+                    onChange={(e) => setAssistantMiniAppUrl(e.target.value)}
+                    placeholder="https://canelia.vercel.app/miniapp"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-white/10 bg-[#0b0d13] text-white placeholder-slate-500 font-mono text-xs focus:border-[#F8801D] focus:outline-hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyMiniAppUrl}
+                    className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 transition-colors cursor-pointer shrink-0"
+                    title="Copiar enlace Mini App"
+                  >
+                    {copiedMiniAppUrl ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={notifyOnBackgroundFinish}
+                onChange={(e) => setNotifyOnBackgroundFinish(e.target.checked)}
+                className="rounded border-white/20 bg-[#0b0d13] accent-[#F8801D]"
+              />
+              <span>Avisarme por mensaje en Telegram si cierro la Mini App antes de que termine un cálculo</span>
+            </label>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleSaveAssistantSettings(true)}
+                disabled={isSavingAssistant}
+                className="px-4 py-2 rounded-xl bg-[#F8801D] hover:bg-[#ff943b] disabled:opacity-50 text-slate-950 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              >
+                {isSavingAssistant ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>Guardar y activar botón en Telegram</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveAssistantSettings(false)}
+                disabled={isSavingAssistant}
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Solo guardar accesos
+              </button>
+            </div>
+
+            {assistantFeedback && (
+              <div className={`p-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 ${
+                assistantFeedback.ok
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+              }`}>
+                {assistantFeedback.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
+                <span>{assistantFeedback.msg}</span>
+              </div>
+            )}
+          </div>
 
           {/* Quick Guide: Facturas, Gastos & Consultas Inteligentes */}
           <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 space-y-2.5">

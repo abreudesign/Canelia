@@ -1,0 +1,224 @@
+import type {
+  AssistantMessage,
+  AssistantRole,
+  AssistantSessionUser,
+  AssistantStreamEvent,
+  AssistantThread,
+  EditableDraftCard,
+} from '../../types/assistant';
+
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: {
+        initData?: string;
+        initDataUnsafe?: {
+          user?: {
+            id?: number;
+            first_name?: string;
+            last_name?: string;
+            username?: string;
+          };
+          start_param?: string;
+        };
+        ready?: () => void;
+        expand?: () => void;
+        setHeaderColor?: (color: string) => void;
+        setBackgroundColor?: (color: string) => void;
+        HapticFeedback?: {
+          impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
+          notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
+        };
+      };
+    };
+  }
+}
+
+export function getTelegramInitData(): string {
+  try {
+    return window.Telegram?.WebApp?.initData || '';
+  } catch {
+    return '';
+  }
+}
+
+export function initTelegramWebAppShell(): void {
+  try {
+    const tg = window.Telegram?.WebApp;
+    if (!tg) return;
+    tg.ready?.();
+    tg.expand?.();
+    tg.setHeaderColor?.('#040508');
+    tg.setBackgroundColor?.('#040508');
+  } catch {
+    // Non-Telegram browser environment
+  }
+}
+
+export function triggerHaptic(type: 'light' | 'success' | 'error' = 'light'): void {
+  try {
+    const hf = window.Telegram?.WebApp?.HapticFeedback;
+    if (!hf) return;
+    if (type === 'light') hf.impactOccurred?.('light');
+    else hf.notificationOccurred?.(type);
+  } catch {
+    // Ignore
+  }
+}
+
+function buildHeaders(previewRole?: AssistantRole): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const initData = getTelegramInitData();
+  if (initData) {
+    headers['X-Telegram-Init-Data'] = initData;
+  } else if (previewRole) {
+    headers['X-Preview-Role'] = previewRole;
+  }
+  return headers;
+}
+
+export async function fetchAssistantSession(previewRole?: AssistantRole): Promise<{
+  ok: boolean;
+  user?: AssistantSessionUser;
+  error?: string;
+  telegramUserId?: string;
+}> {
+  const res = await fetch('/api/assistant/session', {
+    headers: buildHeaders(previewRole),
+  });
+  return res.json();
+}
+
+export async function fetchAssistantThreads(previewRole?: AssistantRole): Promise<AssistantThread[]> {
+  const res = await fetch('/api/assistant/threads', {
+    headers: buildHeaders(previewRole),
+  });
+  const data = await res.json();
+  return data.ok && Array.isArray(data.threads) ? data.threads : [];
+}
+
+export async function createNewAssistantThread(
+  title?: string,
+  previewRole?: AssistantRole
+): Promise<AssistantThread | null> {
+  const res = await fetch('/api/assistant/threads', {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify({ title }),
+  });
+  const data = await res.json();
+  return data.ok ? data.thread : null;
+}
+
+export async function fetchThreadDetail(
+  threadId: string,
+  previewRole?: AssistantRole
+): Promise<{ thread: AssistantThread; messages: AssistantMessage[] } | null> {
+  const res = await fetch(`/api/assistant/threads/${encodeURIComponent(threadId)}`, {
+    headers: buildHeaders(previewRole),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data.ok ? { thread: data.thread, messages: data.messages || [] } : null;
+}
+
+export async function removeAssistantThread(
+  threadId: string,
+  previewRole?: AssistantRole
+): Promise<boolean> {
+  const res = await fetch(`/api/assistant/threads/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+    headers: buildHeaders(previewRole),
+  });
+  return res.ok;
+}
+
+export async function fetchEditableDrafts(previewRole?: AssistantRole): Promise<EditableDraftCard[]> {
+  const res = await fetch('/api/assistant/drafts', {
+    headers: buildHeaders(previewRole),
+  });
+  const data = await res.json();
+  return data.ok && Array.isArray(data.drafts) ? data.drafts : [];
+}
+
+export async function confirmEditableDraft(
+  draftId: string,
+  edited: Partial<EditableDraftCard>,
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; draft?: EditableDraftCard; summary?: string; error?: string }> {
+  const res = await fetch(`/api/assistant/drafts/${encodeURIComponent(draftId)}/confirm`, {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify({ draft: edited }),
+  });
+  return res.json();
+}
+
+export async function cancelEditableDraft(
+  draftId: string,
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; draft?: EditableDraftCard; error?: string }> {
+  const res = await fetch(`/api/assistant/drafts/${encodeURIComponent(draftId)}/cancel`, {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+  });
+  return res.json();
+}
+
+export async function streamAssistantChat(params: {
+  message: string;
+  threadId?: string;
+  previewRole?: AssistantRole;
+  signal?: AbortSignal;
+  onEvent: (event: AssistantStreamEvent) => void;
+}): Promise<void> {
+  const res = await fetch('/api/assistant/chat', {
+    method: 'POST',
+    headers: buildHeaders(params.previewRole),
+    body: JSON.stringify({
+      message: params.message,
+      threadId: params.threadId,
+    }),
+    signal: params.signal,
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    params.onEvent({
+      type: 'error',
+      error: errJson?.error || `Error de servidor (${res.status})`,
+    });
+    return;
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) {
+    params.onEvent({ type: 'error', error: 'No se pudo abrir la conexión de respuesta.' });
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        const parsed = JSON.parse(jsonStr) as AssistantStreamEvent;
+        params.onEvent(parsed);
+      } catch {
+        // Skip malformed partial frame
+      }
+    }
+  }
+}

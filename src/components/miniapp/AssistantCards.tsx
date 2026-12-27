@@ -1,0 +1,714 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  AssistantBudgetCardData,
+  AssistantFinanceCardData,
+  AssistantOfferVerdictCardData,
+  AssistantPriceHistoryCardData,
+  EditableDraftCard,
+  EditableDraftExpenseItem,
+} from '../../types/assistant';
+
+const fmtUSD = (n: number) => `$${Number(n || 0).toFixed(2).replace('.', ',')}`;
+const fmtBs = (n: number) => `${Math.round(Number(n || 0)).toLocaleString('es-VE')} Bs`;
+
+// ---------------------------------------------------------------------------
+// 1. Budget Card (collapsible sections, 45/50/55% margin toggle, WhatsApp copy)
+// ---------------------------------------------------------------------------
+export const BudgetCardView: React.FC<{
+  data: AssistantBudgetCardData;
+  onQuickPrompt?: (text: string) => void;
+}> = ({ data, onQuickPrompt }) => {
+  const [selectedMargin, setSelectedMargin] = useState<number>(50);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const [copied, setCopied] = useState(false);
+
+  if (data.modo === 'solo_en_catalogo' && data.catalogoSolo) {
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+        <div className="space-y-1">
+          <div className="text-xs text-slate-400">Producto en Catálogo sin receta</div>
+          <h3 className="text-base font-semibold text-white">{data.catalogoSolo.nombre}</h3>
+        </div>
+        <div className="flex items-baseline justify-between py-2.5 border-y border-white/[0.08]">
+          <span className="text-xs text-slate-400">Precio de venta actual</span>
+          <div className="text-right tabular-nums">
+            <span className="text-lg font-bold text-[#F8801D]">{fmtUSD(data.catalogoSolo.precioVentaUSD)}</span>
+            <span className="text-xs text-slate-400 ml-2">{fmtBs(data.catalogoSolo.precioVentaBs)}</span>
+          </div>
+        </div>
+        <p className="text-xs text-slate-300 leading-relaxed">
+          No tiene receta cargada en el Recetario, por lo que no puedo calcular su costo real de producción.
+        </p>
+        {onQuickPrompt && (
+          <button
+            type="button"
+            onClick={() => onQuickPrompt(`Quiero agregar la receta para ${data.catalogoSolo?.nombre}`)}
+            className="w-full min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+          >
+            <BookmarkPlus className="w-4 h-4" />
+            <span>Agregar receta a este producto</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const activeOpt =
+    data.opcionesMargen.find((o) => o.pct === selectedMargin) ||
+    data.opcionesMargen[1] ||
+    data.opcionesMargen[0];
+
+  const handleCopyQuote = async () => {
+    if (!activeOpt) return;
+    const lines = [
+      `Hola! Con gusto te comparto el presupuesto de:`,
+      `• ${data.whatsappQuoteBase.producto}${data.whatsappQuoteBase.tamano ? ` (${data.whatsappQuoteBase.tamano})` : ''}`,
+      ...(data.whatsappQuoteBase.notas || []).map((n) => `• ${n}`),
+      ``,
+      `Precio: ${fmtUSD(activeOpt.precioUSD)} (${fmtBs(activeOpt.precioBs)} a tasa BCV)`,
+      `¡Avísame si deseas apartar fecha!`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const toggleSection = (title: string) => {
+    setOpenSections((prev) => ({ ...prev, [title]: !(prev[title] ?? false) }));
+  };
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-4">
+      {/* Header */}
+      <div className="space-y-1">
+        <div className="text-xs text-slate-400">
+          Presupuesto en vivo · BCV {data.tasaDolarBCV.toFixed(2).replace('.', ',')} Bs/$
+          {data.factorEscala !== 1 ? ` · Escala ×${data.factorEscala}` : ''}
+        </div>
+        <h3 className="text-base font-semibold text-white">{data.titulo}</h3>
+      </div>
+
+      {/* Collapsible sections */}
+      {data.secciones.length > 0 && (
+        <div className="divide-y divide-white/[0.07] border-y border-white/[0.07]">
+          {data.secciones.map((sec) => {
+            const isOpen = openSections[sec.titulo] ?? false;
+            return (
+              <div key={sec.titulo}>
+                <button
+                  type="button"
+                  onClick={() => toggleSection(sec.titulo)}
+                  className="w-full min-h-[44px] py-2.5 flex items-center justify-between text-left gap-3 hover:bg-white/[0.02] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-100 truncate">{sec.titulo}</div>
+                    <div className="text-xs text-slate-400">
+                      {sec.items.length} {sec.items.length === 1 ? 'ingrediente' : 'ingredientes'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                    <div className="text-right">
+                      <div className="text-sm font-semibold text-white">{fmtUSD(sec.subtotalUSD)}</div>
+                      <div className="text-[11px] text-slate-400">{fmtBs(sec.subtotalBs)}</div>
+                    </div>
+                    {isOpen ? (
+                      <ChevronUp className="w-4 h-4 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-slate-400" />
+                    )}
+                  </div>
+                </button>
+                {isOpen && (
+                  <div className="pb-3 space-y-1.5">
+                    {sec.items.map((it, idx) => (
+                      <div
+                        key={`${sec.titulo}-${idx}`}
+                        className="flex items-start justify-between gap-3 py-1 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-slate-200">
+                            {it.cantidad !== undefined ? `${it.cantidad} ${it.unidad || ''} ` : ''}
+                            {it.nombre}
+                          </div>
+                          {(it.proveedor || it.nota) && (
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {it.nota || `${it.proveedor || ''}${it.precioReferenciaLabel ? ` · ${it.precioReferenciaLabel}` : ''}`}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          {it.estado === 'falta_precio' || it.estado === 'no_identificado' ? (
+                            <span className="text-amber-400">Sin precio</span>
+                          ) : (
+                            <>
+                              <div className="text-slate-100 font-medium">{fmtUSD(it.costoUSD)}</div>
+                              <div className="text-[11px] text-slate-500">{fmtBs(it.costoBs)}</div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Cost Totals */}
+      <div className="space-y-1.5 text-xs tabular-nums">
+        <div className="flex justify-between text-slate-300">
+          <span>Materia prima</span>
+          <span>{fmtUSD(data.costoMateriaPrimaUSD)} · {fmtBs(data.costoMateriaPrimaBs)}</span>
+        </div>
+        {data.empaqueUSD > 0 && (
+          <div className="flex justify-between text-slate-400">
+            <span>Empaque (Domo)</span>
+            <span>{fmtUSD(data.empaqueUSD)}</span>
+          </div>
+        )}
+        {data.manoObraUSD > 0 && (
+          <div className="flex justify-between text-slate-400">
+            <span>Mano de obra</span>
+            <span>{fmtUSD(data.manoObraUSD)}</span>
+          </div>
+        )}
+        {data.serviciosUSD > 0 && (
+          <div className="flex justify-between text-slate-400">
+            <span>Servicios (luz y gas)</span>
+            <span>{fmtUSD(data.serviciosUSD)}</span>
+          </div>
+        )}
+        <div className="flex justify-between pt-2 border-t border-white/[0.08] text-sm font-semibold text-white">
+          <span>Costo total operativo</span>
+          <span>{fmtUSD(data.costoTotalOperativoUSD)} · {fmtBs(data.costoTotalOperativoBs)}</span>
+        </div>
+      </div>
+
+      {/* Margin Segmented Selector */}
+      {data.opcionesMargen.length > 0 && activeOpt && (
+        <div className="space-y-2.5 pt-1">
+          <div className="text-xs text-slate-400">Precio sugerido según margen</div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/[0.04]">
+            {data.opcionesMargen.map((opt) => (
+              <button
+                key={opt.pct}
+                type="button"
+                onClick={() => setSelectedMargin(opt.pct)}
+                className={`min-h-[44px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                  selectedMargin === opt.pct
+                    ? 'bg-[#F8801D] text-[#040508]'
+                    : 'text-slate-300 hover:bg-white/[0.05]'
+                }`}
+              >
+                {opt.pct}%
+              </button>
+            ))}
+          </div>
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 flex items-center justify-between gap-3 tabular-nums">
+            <div>
+              <div className="text-xs text-slate-400">{activeOpt.etiqueta}</div>
+              <div className="text-xl font-bold text-white">{fmtUSD(activeOpt.precioUSD)}</div>
+              <div className="text-xs text-slate-400">{fmtBs(activeOpt.precioBs)}</div>
+            </div>
+            <div className="text-right">
+              <div className="text-xs text-slate-400">Ganancia</div>
+              <div className="text-sm font-semibold text-emerald-400">{fmtUSD(activeOpt.gananciaUSD)}</div>
+              {activeOpt.porPorcionUSD && (
+                <div className="text-[11px] text-slate-400">{fmtUSD(activeOpt.porPorcionUSD)} / porción</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Warnings / Missing */}
+      {(data.faltantes.length > 0 || data.advertencias.length > 0) && (
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 space-y-1.5 text-xs text-amber-200">
+          <div className="flex items-center gap-1.5 font-medium text-amber-300">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>Detalles a revisar antes de cotizar</span>
+          </div>
+          {data.faltantes.map((f, i) => (
+            <div key={`f-${i}`} className="text-[11px] leading-relaxed text-amber-100/90">• {f}</div>
+          ))}
+          {data.advertencias.map((w, i) => (
+            <div key={`w-${i}`} className="text-[11px] leading-relaxed text-amber-100/80">• {w}</div>
+          ))}
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={handleCopyQuote}
+          className="min-h-[44px] px-3 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+        >
+          {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+          <span>{copied ? 'Copiado' : 'Copiar cotización'}</span>
+        </button>
+        {onQuickPrompt && (
+          <button
+            type="button"
+            onClick={() =>
+              onQuickPrompt(
+                `Guarda "${data.whatsappQuoteBase.producto}" como receta nueva en el Recetario con precio sugerido ${activeOpt ? fmtUSD(activeOpt.precioUSD) : ''}`
+              )
+            }
+            className="min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <BookmarkPlus className="w-4 h-4" />
+            <span>Guardar receta</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// 2. Price History Card (all months chronological)
+// ---------------------------------------------------------------------------
+export const PriceHistoryCardView: React.FC<{ data: AssistantPriceHistoryCardData }> = ({ data }) => {
+  const [showAll, setShowAll] = useState(false);
+  const rows = showAll ? data.historialCompleto : data.historialCompleto.slice(0, 6);
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+      <div className="space-y-1">
+        <div className="text-xs text-slate-400">
+          Historial completo · {data.historialCompleto.length} registros
+        </div>
+        <h3 className="text-base font-semibold text-white">{data.productoConsultado}</h3>
+      </div>
+
+      {data.mejorProveedor && data.mejorPrecioUSD !== undefined && (
+        <div className="flex items-baseline justify-between py-2.5 border-y border-white/[0.08] tabular-nums">
+          <div className="text-xs text-slate-300">
+            Mejor opción: <span className="text-white font-semibold">{data.mejorProveedor}</span>
+          </div>
+          <div className="text-right">
+            <span className="text-sm font-bold text-emerald-400">
+              {fmtUSD(data.mejorPrecioUSD)}{data.unidad ? `/${data.unidad}` : ''}
+            </span>
+            {data.ahorroVsMasCaroPct ? (
+              <div className="text-[11px] text-slate-400">Ahorro {Math.round(data.ahorroVsMasCaroPct)}%</div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      <div className="divide-y divide-white/[0.06]">
+        {rows.map((r, i) => (
+          <div key={`${r.fecha}-${r.nombre}-${i}`} className="py-2 flex items-start justify-between gap-3 text-xs">
+            <div className="min-w-0">
+              <div className="text-slate-100 font-medium truncate">{r.nombre}</div>
+              <div className="text-[11px] text-slate-400">
+                {r.fechaDDMMYYYY} · {r.proveedor} · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+              </div>
+            </div>
+            <div className="text-right shrink-0 tabular-nums">
+              <div className="text-white font-semibold">{fmtUSD(r.precioTotalUSD)}</div>
+              {r.precioUnitUSD ? (
+                <div className="text-[11px] text-slate-400">
+                  {fmtUSD(r.precioUnitUSD)}/{r.unitTag || 'u'}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {data.historialCompleto.length > 6 && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          className="w-full min-h-[44px] rounded-xl border border-white/10 text-xs text-slate-300 hover:bg-white/[0.04] transition-colors"
+        >
+          {showAll ? 'Mostrar menos' : `Ver los ${data.historialCompleto.length} registros`}
+        </button>
+      )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// 3. Offer Verdict Card
+// ---------------------------------------------------------------------------
+export const OfferVerdictCardView: React.FC<{ data: AssistantOfferVerdictCardData }> = ({ data }) => {
+  const verdictText =
+    data.veredicto === 'COMPRAR'
+      ? 'Conviene comprar'
+      : data.veredicto === 'NO_CONVIENE'
+      ? 'Está cara frente a tu historial'
+      : data.veredicto === 'EMPATE'
+      ? 'Precio en línea con tu historial'
+      : 'Sin referencia previa';
+  const verdictColor =
+    data.veredicto === 'COMPRAR'
+      ? 'text-emerald-400'
+      : data.veredicto === 'NO_CONVIENE'
+      ? 'text-rose-400'
+      : 'text-amber-400';
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-2.5 text-xs">
+      <div className={`text-sm font-semibold ${verdictColor}`}>{verdictText}</div>
+      <div className="text-white font-medium">{data.producto} ({data.presentacionLabel})</div>
+      <div className="flex justify-between py-2 border-y border-white/[0.08] tabular-nums">
+        <span className="text-slate-400">Oferta evaluada</span>
+        <span className="text-white font-semibold">
+          {fmtUSD(data.ofertaTotalUSD)} · {fmtUSD(data.ofertaUnitUSD)}/{data.unidad}
+        </span>
+      </div>
+      {data.mejorHistorico && (
+        <div className="text-slate-300 tabular-nums">
+          Mejor referencia: {data.mejorHistorico.proveedor} ({data.mejorHistorico.fecha}) a{' '}
+          <span className="text-white font-semibold">{fmtUSD(data.mejorHistorico.precioUnitUSD)}/{data.unidad}</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// 4. Finance Summary Card (Admin Only)
+// ---------------------------------------------------------------------------
+export const FinanceSummaryCardView: React.FC<{ data: AssistantFinanceCardData }> = ({ data }) => (
+  <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3 text-xs tabular-nums">
+    <div>
+      <div className="text-xs text-slate-400">Resumen exclusivo Admin · {data.periodo}</div>
+      <div className="grid grid-cols-2 gap-3 mt-2 pt-2 border-t border-white/[0.08]">
+        <div>
+          <div className="text-slate-400">Ventas ({data.ventasCount})</div>
+          <div className="text-lg font-bold text-white">{fmtUSD(data.totalVentasUSD)}</div>
+          <div className="text-[11px] text-slate-400">{fmtBs(data.totalVentasBs)}</div>
+        </div>
+        <div>
+          <div className="text-slate-400">Gastos ({data.gastosCount})</div>
+          <div className="text-lg font-bold text-amber-400">{fmtUSD(data.totalGastosUSD)}</div>
+          <div className="text-[11px] text-slate-400">{fmtBs(data.totalGastosBs)}</div>
+        </div>
+      </div>
+    </div>
+
+    <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+      {data.pilares.map((p) => (
+        <div key={p.nombre} className="py-1.5 flex justify-between">
+          <span className="text-slate-300">{p.nombre} ({p.porcentaje}%)</span>
+          <span className="text-white font-medium">{fmtUSD(p.montoUSD)}</span>
+        </div>
+      ))}
+    </div>
+
+    {data.deudasPendientesCount > 0 && (
+      <div className="flex justify-between text-rose-300 font-medium">
+        <span>Deudas pendientes ({data.deudasPendientesCount})</span>
+        <span>{fmtUSD(data.deudasPendientesUSD)} · {fmtBs(data.deudasPendientesBs)}</span>
+      </div>
+    )}
+  </div>
+);
+
+// ---------------------------------------------------------------------------
+// 5. Editable Draft Card (ALWAYS confirm before writing to Firebase!)
+// ---------------------------------------------------------------------------
+export const EditableDraftCardView: React.FC<{
+  draft: EditableDraftCard;
+  onConfirm: (draftId: string, edited: Partial<EditableDraftCard>) => Promise<void>;
+  onCancel: (draftId: string) => Promise<void>;
+}> = ({ draft, onConfirm, onCancel }) => {
+  const [proveedor, setProveedor] = useState(draft.proveedor || draft.observedPrice?.proveedor || '');
+  const [fecha, setFecha] = useState(draft.fecha || '');
+  const [expenseItems, setExpenseItems] = useState<EditableDraftExpenseItem[]>(draft.expenseItems || []);
+  const [obsNombre, setObsNombre] = useState(draft.observedPrice?.nombre || '');
+  const [obsUSD, setObsUSD] = useState(String(draft.observedPrice?.precioUSD ?? ''));
+  const [obsPeso, setObsPeso] = useState(draft.observedPrice?.pesoOContenido || '');
+  const [recNombre, setRecNombre] = useState(draft.recipe?.nombre || '');
+  const [recPorciones, setRecPorciones] = useState(String(draft.recipe?.rendimientoPorciones ?? 12));
+  const [recVentaUSD, setRecVentaUSD] = useState(String(draft.recipe?.precioVentaUSD ?? 0));
+  const [recManoObra, setRecManoObra] = useState(String(draft.recipe?.manoObraUSD ?? 1.25));
+  const [busy, setBusy] = useState(false);
+
+  const isDone = draft.status !== 'pending';
+
+  const handleConfirmClick = async () => {
+    if (busy || isDone) return;
+    setBusy(true);
+    try {
+      const payload: Partial<EditableDraftCard> = {
+        proveedor,
+        fecha,
+        tasaDolar: draft.tasaDolar,
+      };
+      if (draft.tipo === 'expense') {
+        payload.expenseItems = expenseItems;
+      } else if (draft.tipo === 'observed_price' && draft.observedPrice) {
+        const usdVal = parseFloat(obsUSD) || 0;
+        payload.observedPrice = {
+          ...draft.observedPrice,
+          nombre: obsNombre,
+          proveedor,
+          pesoOContenido: obsPeso,
+          precioUSD: usdVal,
+          precioBs: Math.round(usdVal * (draft.tasaDolar || 949.22)),
+        };
+      } else if (draft.tipo === 'recipe' && draft.recipe) {
+        payload.recipe = {
+          ...draft.recipe,
+          nombre: recNombre,
+          rendimientoPorciones: Math.max(1, parseInt(recPorciones, 10) || 12),
+          precioVentaUSD: parseFloat(recVentaUSD) || 0,
+          manoObraUSD: parseFloat(recManoObra) || 0,
+        };
+      }
+      await onConfirm(draft.id, payload);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelClick = async () => {
+    if (busy || isDone) return;
+    setBusy(true);
+    try {
+      await onCancel(draft.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedTotal = expenseItems
+    .filter((i) => i.selected)
+    .reduce((acc, i) => acc + (Number(i.costoUSD) || 0), 0);
+
+  return (
+    <div className="rounded-2xl border border-[#F8801D]/35 bg-[#12100d] p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-xs text-[#F8801D]">
+            {draft.tipo === 'expense'
+              ? 'Borrador de compra'
+              : draft.tipo === 'observed_price'
+              ? 'Precio anotado (sin compra)'
+              : 'Receta nueva por guardar'}
+            {draft.source === 'telegram' ? ' · Desde Telegram' : ''}
+          </div>
+          <h4 className="text-sm font-semibold text-white">{draft.title}</h4>
+        </div>
+        {isDone && (
+          <span className="text-xs font-medium text-emerald-400">
+            {draft.status === 'confirmed' ? 'Confirmado' : 'Cancelado'}
+          </span>
+        )}
+      </div>
+
+      {isDone && draft.confirmedSummary ? (
+        <p className="text-xs text-slate-300">{draft.confirmedSummary}</p>
+      ) : (
+        <>
+          {(draft.tipo === 'expense' || draft.tipo === 'observed_price') && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Proveedor</span>
+                <input
+                  value={proveedor}
+                  onChange={(e) => setProveedor(e.target.value)}
+                  disabled={isDone}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  placeholder="Ej. SATURNO"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Fecha</span>
+                <input
+                  type="date"
+                  value={fecha}
+                  onChange={(e) => setFecha(e.target.value)}
+                  disabled={isDone}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                />
+              </label>
+            </div>
+          )}
+
+          {draft.tipo === 'expense' && (
+            <div className="space-y-2">
+              {expenseItems.map((it, idx) => (
+                <div
+                  key={it.id}
+                  className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.07]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={it.selected}
+                    onChange={(e) =>
+                      setExpenseItems((prev) =>
+                        prev.map((row, rIdx) => (rIdx === idx ? { ...row, selected: e.target.checked } : row))
+                      )
+                    }
+                    className="w-4 h-4 accent-[#F8801D] shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 grid grid-cols-[1fr_72px] gap-1.5">
+                    <input
+                      value={it.nombre}
+                      onChange={(e) =>
+                        setExpenseItems((prev) =>
+                          prev.map((row, rIdx) => (rIdx === idx ? { ...row, nombre: e.target.value } : row))
+                        )
+                      }
+                      className="px-2 py-1 rounded bg-[#090b10] border border-white/10 text-xs text-white"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={it.costoUSD}
+                      onChange={(e) => {
+                        const usd = parseFloat(e.target.value) || 0;
+                        setExpenseItems((prev) =>
+                          prev.map((row, rIdx) =>
+                            rIdx === idx
+                              ? { ...row, costoUSD: usd, costoBs: Math.round(usd * (draft.tasaDolar || 949.22)) }
+                              : row
+                          )
+                        );
+                      }}
+                      className="px-2 py-1 rounded bg-[#090b10] border border-white/10 text-xs text-white text-right tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Quitar ítem"
+                    onClick={() => setExpenseItems((prev) => prev.filter((_, rIdx) => rIdx !== idx))}
+                    className="p-2 text-slate-400 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+              <div className="flex justify-between text-xs font-semibold text-white pt-1 tabular-nums">
+                <span>Total seleccionado</span>
+                <span>{fmtUSD(selectedTotal)} · {fmtBs(selectedTotal * (draft.tasaDolar || 949.22))}</span>
+              </div>
+            </div>
+          )}
+
+          {draft.tipo === 'observed_price' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="space-y-1 text-[11px] text-slate-400 sm:col-span-2">
+                <span>Producto</span>
+                <input
+                  value={obsNombre}
+                  onChange={(e) => setObsNombre(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Precio USD</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={obsUSD}
+                  onChange={(e) => setObsUSD(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] text-slate-400 sm:col-span-3">
+                <span>Presentación (ej. 395 g, 500 ml)</span>
+                <input
+                  value={obsPeso}
+                  onChange={(e) => setObsPeso(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                />
+              </label>
+            </div>
+          )}
+
+          {draft.tipo === 'recipe' && draft.recipe && (
+            <div className="space-y-2">
+              <label className="block space-y-1 text-[11px] text-slate-400">
+                <span>Nombre de receta</span>
+                <input
+                  value={recNombre}
+                  onChange={(e) => setRecNombre(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                />
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1 text-[11px] text-slate-400">
+                  <span>Porciones</span>
+                  <input
+                    type="number"
+                    value={recPorciones}
+                    onChange={(e) => setRecPorciones(e.target.value)}
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-slate-400">
+                  <span>Mano obra $</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={recManoObra}
+                    onChange={(e) => setRecManoObra(e.target.value)}
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-slate-400">
+                  <span>Venta $</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={recVentaUSD}
+                    onChange={(e) => setRecVentaUSD(e.target.value)}
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                  />
+                </label>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {draft.recipe.ingredientes.length} ingredientes vinculados listos para guardar.
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleCancelClick}
+              className="min-h-[44px] rounded-xl border border-white/15 text-slate-200 hover:bg-white/[0.06] text-xs font-medium flex items-center justify-center gap-1.5"
+            >
+              <X className="w-4 h-4" />
+              <span>Cancelar</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleConfirmClick}
+              className="min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Check className="w-4 h-4" />
+              <span>{busy ? 'Guardando...' : 'Confirmar y guardar'}</span>
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

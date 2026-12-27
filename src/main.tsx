@@ -1,7 +1,11 @@
-import {Component, ReactNode, StrictMode} from 'react';
+import {Component, ReactNode, StrictMode, Suspense, lazy} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+
+const CaneliaMiniApp = lazy(() =>
+  import('./components/miniapp/CaneliaMiniApp.tsx').then((m) => ({default: m.CaneliaMiniApp}))
+);
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -47,10 +51,26 @@ class RootErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySt
 document.documentElement.classList.add('dark');
 document.documentElement.classList.remove('light');
 
+const normalizedPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+const isMiniAppRoute = normalizedPath === '/miniapp' || normalizedPath === '/chat';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <RootErrorBoundary>
-      <App />
+      {isMiniAppRoute ? (
+        <Suspense
+          fallback={
+            <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#040508] text-slate-300 text-xs font-medium">
+              <div className="w-8 h-8 rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
+              <span>Abriendo Asistente Canelia...</span>
+            </div>
+          }
+        >
+          <CaneliaMiniApp />
+        </Suspense>
+      ) : (
+        <App />
+      )}
     </RootErrorBoundary>
   </StrictMode>,
 );
