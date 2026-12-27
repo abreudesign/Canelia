@@ -4,12 +4,14 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
   AssistantBudgetCardData,
+  AssistantDisambiguationCardData,
   AssistantFinanceCardData,
   AssistantOfferVerdictCardData,
   AssistantPriceHistoryCardData,
@@ -493,7 +495,11 @@ export const BudgetCardView: React.FC<{
 // ---------------------------------------------------------------------------
 // 2. Price History Card (all months chronological)
 // ---------------------------------------------------------------------------
-export const PriceHistoryCardView: React.FC<{ data: AssistantPriceHistoryCardData }> = ({ data }) => {
+export const PriceHistoryCardView: React.FC<{
+  data: AssistantPriceHistoryCardData;
+  onQuickPrompt?: (text: string) => void;
+  disabled?: boolean;
+}> = ({ data, onQuickPrompt, disabled }) => {
   const [showAll, setShowAll] = useState(false);
   const rows = showAll ? data.historialCompleto : data.historialCompleto.slice(0, 6);
 
@@ -508,7 +514,7 @@ export const PriceHistoryCardView: React.FC<{ data: AssistantPriceHistoryCardDat
 
       {data.proveedores.length > 0 && (
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3 space-y-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+          <div className="text-xs font-semibold text-emerald-300">
             Top {Math.min(3, data.proveedores.length)} mejores precios
           </div>
           <div className="divide-y divide-white/[0.06]">
@@ -585,6 +591,72 @@ export const PriceHistoryCardView: React.FC<{ data: AssistantPriceHistoryCardDat
           {showAll ? 'Mostrar menos' : `Ver los ${data.historialCompleto.length} registros`}
         </button>
       )}
+
+      {onQuickPrompt && data.sugerencias && data.sugerencias.length > 0 && (
+        <div className="pt-2 border-t border-white/[0.07] space-y-2">
+          <div className="text-xs text-slate-400">
+            ¿Quieres comparar otro insumo?
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {data.sugerencias.map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                disabled={disabled}
+                onClick={() => onQuickPrompt(s.prompt)}
+                className="min-h-[44px] px-3.5 rounded-xl border border-white/12 bg-white/[0.03] hover:border-[#F8801D]/55 hover:bg-[#F8801D]/10 disabled:opacity-45 text-xs font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// 2b. Disambiguation Card (guides broad ingredient queries before calculating)
+// ---------------------------------------------------------------------------
+export const DisambiguationCardView: React.FC<{
+  data: AssistantDisambiguationCardData;
+  onQuickPrompt?: (text: string) => void;
+  disabled?: boolean;
+}> = ({ data, onQuickPrompt, disabled }) => {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+      <div className="space-y-1">
+        <div className="text-xs text-slate-400">
+          Aclaración rápida · {data.consultaOriginal}
+        </div>
+        <h3 className="text-sm font-semibold text-white leading-snug">
+          {data.pregunta}
+        </h3>
+      </div>
+
+      <div className="space-y-2">
+        {data.opciones.map((opt) => (
+          <button
+            key={opt.label}
+            type="button"
+            disabled={disabled}
+            onClick={() => onQuickPrompt?.(opt.prompt)}
+            className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border border-white/10 bg-white/[0.025] hover:border-[#F8801D]/55 hover:bg-[#F8801D]/[0.08] disabled:opacity-45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-white truncate">{opt.label}</div>
+              <div className="text-xs text-slate-400 tabular-nums mt-0.5">
+                {opt.count} {opt.count === 1 ? 'registro' : 'registros'}
+                {opt.bestPriceLabel ? ` · ${opt.bestPriceLabel}` : ''}
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-lg bg-white/[0.06] text-slate-300 flex items-center justify-center shrink-0">
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 };

@@ -21,7 +21,9 @@ import type {
   AssistantBudgetSection,
   AssistantBudgetSectionRow,
   AssistantCardData,
+  AssistantDisambiguationCardData,
   AssistantFinanceCardData,
+  AssistantFollowUpSuggestion,
   AssistantMarginOption,
   AssistantOfferVerdictCardData,
   AssistantPriceHistoryCardData,
@@ -133,13 +135,13 @@ export function getAssistantToolsForRole(role: AssistantRole): ToolDeclaration[]
       type: 'function',
       name: 'buscar_historial_precios',
       description:
-        'Busca el historial COMPLETO multi-mes (todas las compras reales + precios anotados sin compra) de un insumo o familia de marcas (ej. "crema de leche", "leche condensada", "harina", "huevos"). Devuelve fecha DD/MM/YYYY, proveedor, marca, presentación y precio normalizado.',
+        'Busca el historial COMPLETO multi-mes (todas las compras reales + precios anotados sin compra) de un insumo o variedad. Pasa el término exacto que escribió el usuario sin asumir variedades (ej. si dice "azúcar", pasa "azúcar", NO "azúcar blanca"; la herramienta detecta automáticamente si hay varias subcategorías como blanca/morena/glass y le pregunta al usuario). Devuelve fecha DD/MM/YYYY, proveedor, marca, presentación, Top 3 mejores precios y sugerencias de seguimiento.',
       parameters: {
         type: 'object',
         properties: {
           insumo: {
             type: 'string',
-            description: 'Nombre del insumo a buscar en todo el historial.',
+            description: 'Término exacto del insumo indicado por el usuario (ej. "azúcar", "azúcar blanca", "harina", "margarina mavesa").',
           },
         },
         required: ['insumo'],
@@ -782,39 +784,185 @@ export async function executeAssistantTool(
   if (name === 'buscar_historial_precios') {
     const insumo = String(args.insumo || '').trim();
     const normQuery = normalizeText(insumo);
-    const res = analyzeSupplierPriceComparison({
-      question: insumo,
-      intent: {
-        intencion: 'comparar_precios',
-        producto: insumo,
-        confianza: 'alta',
-      },
-      expenses: snapshot.expenses,
-      observedPrices: snapshot.observedPrices,
-      usdRate: safeUsd,
-    });
-
-    // Build comprehensive multi-variant history so queries like "azúcar" capture Majaguas, Konfit, Alvarigua, Bulto, etc.
-    // instead of returning only a single exact-name record like an old generic "AZUCAR" purchase.
-    const isSugarQuery = /\bazucar\b/.test(normQuery) && !/\bmorena\b|\bglass\b|\bglas\b|\bpulverizada\b|\bimpalpable\b/.test(normQuery);
-    const queryTokens = normQuery
-      .split(/\s+/)
-      .filter((t) => t.length >= 3 && !['del', 'las', 'los', 'para', 'con', 'sin', 'por', 'todo', 'todos', 'historial', 'precio', 'precios', 'tengo', 'cuanto'].includes(t));
-
     const fmtDDMMYYYY = (iso?: string) => {
       if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
       const [y, m, d] = iso.split('-');
       return `${d}/${m}/${y}`;
     };
 
-    const parseNormalizedUnitCost = (entry: {
-      nombre: string;
-      cantidad: number;
-      unidad: string;
-      pesoOContenido?: string;
-      totalUSD: number;
-      totalBs: number;
-    }): { unitUSD: number; unitBs: number; unitTag: 'kg' | 'L' | 'unidad'; presentacion: string } | null => {
+    type SubtypeSpec = {
+      id: string;
+      label: string;
+      queryValue: string;
+      prompt: string;
+      unitFallback: 'kg' | 'L' | 'unidad';
+      match: (normName: string) => boolean;
+    };
+
+    type FamilySpec = {
+      id: string;
+      displayName: string;
+      question: string;
+      isBroadQuery: (normQ: string) => boolean;
+      subtypes: SubtypeSpec[];
+    };
+
+    const PRODUCT_FAMILIES: FamilySpec[] = [
+      {
+        id: 'azucar',
+        displayName: 'azúcar',
+        question: 'Tengo varias clases de azúcar registradas. ¿A cuál te refieres?',
+        isBroadQuery: (q) =>
+          /\bazucar\b/.test(q) &&
+          !/\b(blanca|refinada|morena|glass|glas|pulverizada|impalpable|majaguas|konfi|konfit|alvarigua|riopaila|bulto)\b/.test(q),
+        subtypes: [
+          {
+            id: 'azucar_blanca',
+            label: 'Azúcar blanca',
+            queryValue: 'azúcar blanca',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar blanca',
+            unitFallback: 'kg',
+            match: (n) =>
+              /\bazucar\b/.test(n) &&
+              !/\b(morena|glass|glas|pulverizada|impalpable|leche\s+condensada|azucarada)\b/.test(n),
+          },
+          {
+            id: 'azucar_morena',
+            label: 'Azúcar morena',
+            queryValue: 'azúcar morena',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar morena',
+            unitFallback: 'kg',
+            match: (n) => /\bazucar\b/.test(n) && /\bmorena\b/.test(n),
+          },
+          {
+            id: 'azucar_glass',
+            label: 'Azúcar glass / pulverizada',
+            queryValue: 'azúcar glass',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar glass',
+            unitFallback: 'kg',
+            match: (n) =>
+              /\bazucar\b/.test(n) && /\b(glass|glas|pulverizada|impalpable)\b/.test(n),
+          },
+        ],
+      },
+      {
+        id: 'harina',
+        displayName: 'harina',
+        question: 'Encontré distintos tipos de harina en tu historial. ¿Cuál quieres revisar?',
+        isBroadQuery: (q) =>
+          /\bharina\b/.test(q) &&
+          !/\b(leudante|todo\s*uso|morada|verde|mary|robin\s*hood|aveiro|maiz|almendra|trigo\s+sarraceno)\b/.test(q),
+        subtypes: [
+          {
+            id: 'harina_leudante',
+            label: 'Harina leudante',
+            queryValue: 'harina leudante',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina leudante',
+            unitFallback: 'kg',
+            match: (n) => /\bharina\b/.test(n) && /\b(leudante|morada|morado)\b/.test(n),
+          },
+          {
+            id: 'harina_todo_uso',
+            label: 'Harina todo uso',
+            queryValue: 'harina todo uso',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina todo uso',
+            unitFallback: 'kg',
+            match: (n) => /\bharina\b/.test(n) && /\b(todo\s*uso|verde)\b/.test(n),
+          },
+          {
+            id: 'harina_otras',
+            label: 'Harina de trigo (sin especificar tipo)',
+            queryValue: 'harina de trigo',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina de trigo general',
+            unitFallback: 'kg',
+            match: (n) =>
+              /\bharina\b/.test(n) &&
+              !/\b(leudante|morada|morado|todo\s*uso|verde|maiz|almendra)\b/.test(n),
+          },
+        ],
+      },
+      {
+        id: 'leche',
+        displayName: 'leche',
+        question: 'Tengo varios tipos de leche registrados. ¿Cuál quieres comparar?',
+        isBroadQuery: (q) =>
+          /\bleche\b/.test(q) &&
+          !/\b(polvo|condensada|evaporada|liquida|deslactosada|descremada|entera|crema|purisima|catatumbo|tigo|san\s*simon)\b/.test(q),
+        subtypes: [
+          {
+            id: 'leche_polvo',
+            label: 'Leche en polvo',
+            queryValue: 'leche en polvo',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche en polvo',
+            unitFallback: 'kg',
+            match: (n) => /\bleche\b/.test(n) && /\b(polvo|purisima|catatumbo)\b/.test(n),
+          },
+          {
+            id: 'leche_condensada',
+            label: 'Leche condensada',
+            queryValue: 'leche condensada',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche condensada',
+            unitFallback: 'kg',
+            match: (n) => /\bleche\b/.test(n) && /\bcondensada\b/.test(n),
+          },
+          {
+            id: 'leche_liquida',
+            label: 'Leche líquida (deslactosada / descremada)',
+            queryValue: 'leche líquida',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche líquida',
+            unitFallback: 'L',
+            match: (n) =>
+              /\bleche\b/.test(n) &&
+              !/\b(polvo|condensada|evaporada|crema|tres\s*leches|purisima|catatumbo|tigo)\b/.test(n),
+          },
+          {
+            id: 'crema_leche',
+            label: 'Crema de leche',
+            queryValue: 'crema de leche',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
+            unitFallback: 'L',
+            match: (n) => /\bcrema\b/.test(n) && /\bleche\b/.test(n),
+          },
+        ],
+      },
+      {
+        id: 'crema',
+        displayName: 'crema',
+        question: 'Encontré dos tipos de crema distintos. ¿Cuál te interesa?',
+        isBroadQuery: (q) =>
+          /\bcrema\b/.test(q) && !/\b(leche|queso|tres\s*leches|natulac|pastorena|agua\s*linda)\b/.test(q),
+        subtypes: [
+          {
+            id: 'crema_leche',
+            label: 'Crema de leche',
+            queryValue: 'crema de leche',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
+            unitFallback: 'L',
+            match: (n) => /\bcrema\b/.test(n) && /\b(leche|tres\s*leches|natulac|pastorena)\b/.test(n),
+          },
+          {
+            id: 'queso_crema',
+            label: 'Queso crema',
+            queryValue: 'queso crema',
+            prompt: 'Muéstrame el historial y Top 3 mejores precios de queso crema',
+            unitFallback: 'kg',
+            match: (n) => /\bqueso\b/.test(n) && /\bcrema\b/.test(n),
+          },
+        ],
+      },
+    ];
+
+    const parseNormalizedUnitCost = (
+      entry: {
+        nombre: string;
+        cantidad: number;
+        unidad: string;
+        pesoOContenido?: string;
+        totalUSD: number;
+        totalBs: number;
+      },
+      forceKgFallback = false
+    ): { unitUSD: number; unitBs: number; unitTag: 'kg' | 'L' | 'unidad'; presentacion: string } | null => {
       const qty = Math.max(0.001, Number(entry.cantidad || 1));
       const uRaw = String(entry.unidad || 'unidad').toLowerCase().trim();
       const pesoRaw = `${entry.pesoOContenido || ''} ${entry.nombre || ''}`.toLowerCase();
@@ -881,8 +1029,8 @@ export async function executeAssistantTool(
         presentacion = `${qty} × ${mlM[1]} ml`;
       } else {
         normAmount = qty;
-        unitTag = isSugarQuery ? 'kg' : 'unidad';
-        presentacion = `${qty} ${isSugarQuery ? 'kg (aprox)' : entry.unidad || 'u'}`;
+        unitTag = forceKgFallback ? 'kg' : 'unidad';
+        presentacion = `${qty} ${forceKgFallback ? 'kg (aprox)' : entry.unidad || 'u'}`;
       }
 
       if (normAmount <= 0) return null;
@@ -894,76 +1042,195 @@ export async function executeAssistantTool(
       };
     };
 
-    const matchesQueryEntry = (rawName: string): boolean => {
-      const n = normalizeText(rawName || '');
-      if (!n) return false;
-      if (isSugarQuery) {
-        if (!/\bazucar\b/.test(n)) return false;
-        if (/\b(morena|glass|glas|pulverizada|impalpable|leche\s+condensada|azucarada)\b/.test(n)) return false;
-        return true;
+    const collectMatchingRows = (
+      matcher: (normName: string) => boolean,
+      forceKgFallback = false
+    ): AssistantPriceHistoryCardData['historialCompleto'] => {
+      const rows: AssistantPriceHistoryCardData['historialCompleto'] = [];
+      for (const e of snapshot.expenses) {
+        if (!matcher(normalizeText(e.nombre || ''))) continue;
+        const normCost = parseNormalizedUnitCost(
+          {
+            nombre: e.nombre,
+            cantidad: e.cantidad,
+            unidad: e.unidad,
+            pesoOContenido: e.pesoOContenido,
+            totalUSD: Number(e.costoUSD || 0),
+            totalBs: Number(e.costoBs || 0),
+          },
+          forceKgFallback
+        );
+        if (!normCost) continue;
+        rows.push({
+          fecha: e.fecha || '',
+          fechaDDMMYYYY: fmtDDMMYYYY(e.fecha),
+          nombre: e.nombre,
+          presentacion: normCost.presentacion,
+          proveedor: e.proveedor || 'Sin proveedor',
+          precioTotalUSD: Number(Number(e.costoUSD || 0).toFixed(2)),
+          precioTotalBs: Math.round(Number(e.costoBs || 0) || Number(e.costoUSD || 0) * safeUsd),
+          precioUnitUSD: normCost.unitUSD,
+          precioUnitBs: normCost.unitBs,
+          unitTag: normCost.unitTag,
+          fuenteTipo: 'compra_real',
+        });
       }
+      for (const o of snapshot.observedPrices) {
+        if (!matcher(normalizeText(o.nombre || ''))) continue;
+        const normCost = parseNormalizedUnitCost(
+          {
+            nombre: o.nombre,
+            cantidad: o.cantidad,
+            unidad: o.unidad,
+            pesoOContenido: o.pesoOContenido,
+            totalUSD: Number(o.precioUSD || 0),
+            totalBs: Number(o.precioBs || 0),
+          },
+          forceKgFallback
+        );
+        if (!normCost) continue;
+        rows.push({
+          fecha: o.fecha || '',
+          fechaDDMMYYYY: fmtDDMMYYYY(o.fecha),
+          nombre: o.nombre,
+          presentacion: normCost.presentacion,
+          proveedor: o.proveedor || 'Sin proveedor',
+          precioTotalUSD: Number(Number(o.precioUSD || 0).toFixed(2)),
+          precioTotalBs: Math.round(Number(o.precioBs || 0) || Number(o.precioUSD || 0) * safeUsd),
+          precioUnitUSD: normCost.unitUSD,
+          precioUnitBs: normCost.unitBs,
+          unitTag: normCost.unitTag,
+          fuenteTipo: 'observado',
+        });
+      }
+      rows.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+      return rows;
+    };
+
+    const countMatchingRecords = (matcher: (normName: string) => boolean): number => {
+      let count = 0;
+      for (const e of snapshot.expenses) {
+        if (matcher(normalizeText(e.nombre || '')) && Number(e.costoUSD || e.costoBs || 0) > 0) count++;
+      }
+      for (const o of snapshot.observedPrices) {
+        if (matcher(normalizeText(o.nombre || '')) && Number(o.precioUSD || o.precioBs || 0) > 0) count++;
+      }
+      return count;
+    };
+
+    // STEP A: Check if query is broad/ambiguous and has 2+ distinct subtypes in Firebase
+    const broadFamily = PRODUCT_FAMILIES.find((fam) => fam.isBroadQuery(normQuery));
+    if (broadFamily) {
+      const optionsWithCounts = broadFamily.subtypes
+        .map((sub) => {
+          const rows = collectMatchingRows(sub.match, sub.unitFallback === 'kg' && broadFamily.id === 'azucar');
+          if (rows.length === 0) return null;
+          const validPrices = rows.filter((r) => (r.precioUnitUSD || 0) > 0);
+          validPrices.sort((a, b) => (a.precioUnitUSD || 9999) - (b.precioUnitUSD || 9999));
+          const cheapest = validPrices[0];
+          const bestPriceLabel = cheapest
+            ? `desde $${cheapest.precioUnitUSD!.toFixed(2)}/${cheapest.unitTag || sub.unitFallback}`
+            : undefined;
+          return {
+            label: sub.label,
+            count: rows.length,
+            bestPriceLabel,
+            prompt: sub.prompt,
+          };
+        })
+        .filter((o): o is NonNullable<typeof o> => Boolean(o));
+
+      if (optionsWithCounts.length >= 2) {
+        const disambigCard: AssistantDisambiguationCardData = {
+          kind: 'disambiguation',
+          consultaOriginal: insumo,
+          pregunta: broadFamily.question,
+          opciones: optionsWithCounts,
+        };
+        return {
+          card: disambigCard,
+          statusLabel: `Revisando variedades de ${broadFamily.displayName}...`,
+          toolOutput: {
+            necesitaAclaracion: true,
+            consultaOriginal: insumo,
+            pregunta: broadFamily.question,
+            opciones: optionsWithCounts,
+          },
+        };
+      }
+    }
+
+    // STEP B: Check exact subtype matchers first (e.g. "azúcar blanca", "azúcar morena", "harina leudante", "leche en polvo", "crema de leche")
+    let matchedFamily: FamilySpec | undefined;
+    let matchedSubtype: SubtypeSpec | undefined;
+    if (/\bazucar\b/.test(normQuery)) {
+      matchedFamily = PRODUCT_FAMILIES.find((f) => f.id === 'azucar');
+      if (/\bmorena\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'azucar_morena');
+      } else if (/\b(glass|glas|pulverizada|impalpable)\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'azucar_glass');
+      } else {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'azucar_blanca');
+      }
+    } else if (/\bharina\b/.test(normQuery)) {
+      matchedFamily = PRODUCT_FAMILIES.find((f) => f.id === 'harina');
+      if (/\b(leudante|morada|morado)\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'harina_leudante');
+      } else if (/\b(todo\s*uso|verde)\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'harina_todo_uso');
+      } else if (/\bgeneral\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'harina_otras');
+      }
+    } else if (/\bcrema\b/.test(normQuery) && /\bleche\b/.test(normQuery)) {
+      matchedFamily = PRODUCT_FAMILIES.find((f) => f.id === 'crema');
+      matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'crema_leche');
+    } else if (/\bqueso\b/.test(normQuery) && /\bcrema\b/.test(normQuery)) {
+      matchedFamily = PRODUCT_FAMILIES.find((f) => f.id === 'crema');
+      matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'queso_crema');
+    } else if (/\bleche\b/.test(normQuery)) {
+      matchedFamily = PRODUCT_FAMILIES.find((f) => f.id === 'leche');
+      if (/\b(polvo|purisima|catatumbo)\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'leche_polvo');
+      } else if (/\bcondensada\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'leche_condensada');
+      } else if (/\b(liquida|deslactosada|descremada|entera|san\s*simon)\b/.test(normQuery)) {
+        matchedSubtype = matchedFamily?.subtypes.find((s) => s.id === 'leche_liquida');
+      }
+    }
+
+    const res = analyzeSupplierPriceComparison({
+      question: insumo,
+      intent: {
+        intencion: 'comparar_precios',
+        producto: insumo,
+        confianza: 'alta',
+      },
+      expenses: snapshot.expenses,
+      observedPrices: snapshot.observedPrices,
+      usdRate: safeUsd,
+    });
+
+    const isSugarSubtype = matchedFamily?.id === 'azucar';
+    const queryTokens = normQuery
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !['del', 'las', 'los', 'para', 'con', 'sin', 'por', 'todo', 'todos', 'historial', 'precio', 'precios', 'tengo', 'cuanto', 'mejores', 'top', 'muestrame', 'dame', 'quiero', 'saber'].includes(t));
+
+    const genericMatcher = (n: string): boolean => {
+      if (!n) return false;
       if (queryTokens.length === 0) return false;
       return queryTokens.every((t) => n.includes(t));
     };
 
-    const combinedRows: AssistantPriceHistoryCardData['historialCompleto'] = [];
-    for (const e of snapshot.expenses) {
-      if (!matchesQueryEntry(e.nombre || '')) continue;
-      const normCost = parseNormalizedUnitCost({
-        nombre: e.nombre,
-        cantidad: e.cantidad,
-        unidad: e.unidad,
-        pesoOContenido: e.pesoOContenido,
-        totalUSD: Number(e.costoUSD || 0),
-        totalBs: Number(e.costoBs || 0),
-      });
-      if (!normCost) continue;
-      combinedRows.push({
-        fecha: e.fecha || '',
-        fechaDDMMYYYY: fmtDDMMYYYY(e.fecha),
-        nombre: e.nombre,
-        presentacion: normCost.presentacion,
-        proveedor: e.proveedor || 'Sin proveedor',
-        precioTotalUSD: Number(Number(e.costoUSD || 0).toFixed(2)),
-        precioTotalBs: Math.round(Number(e.costoBs || 0) || Number(e.costoUSD || 0) * safeUsd),
-        precioUnitUSD: normCost.unitUSD,
-        precioUnitBs: normCost.unitBs,
-        unitTag: normCost.unitTag,
-        fuenteTipo: 'compra_real',
-      });
-    }
-    for (const o of snapshot.observedPrices) {
-      if (!matchesQueryEntry(o.nombre || '')) continue;
-      const normCost = parseNormalizedUnitCost({
-        nombre: o.nombre,
-        cantidad: o.cantidad,
-        unidad: o.unidad,
-        pesoOContenido: o.pesoOContenido,
-        totalUSD: Number(o.precioUSD || 0),
-        totalBs: Number(o.precioBs || 0),
-      });
-      if (!normCost) continue;
-      combinedRows.push({
-        fecha: o.fecha || '',
-        fechaDDMMYYYY: fmtDDMMYYYY(o.fecha),
-        nombre: o.nombre,
-        presentacion: normCost.presentacion,
-        proveedor: o.proveedor || 'Sin proveedor',
-        precioTotalUSD: Number(Number(o.precioUSD || 0).toFixed(2)),
-        precioTotalBs: Math.round(Number(o.precioBs || 0) || Number(o.precioUSD || 0) * safeUsd),
-        precioUnitUSD: normCost.unitUSD,
-        precioUnitBs: normCost.unitBs,
-        unitTag: normCost.unitTag,
-        fuenteTipo: 'observado',
-      });
-    }
+    const combinedRows = collectMatchingRows(
+      matchedSubtype ? matchedSubtype.match : genericMatcher,
+      isSugarSubtype
+    );
 
-    // Sort full history newest first
-    combinedRows.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-
-    // Choose authoritative rows: use comprehensive combinedRows whenever it has richer coverage than legacy exact match
+    // Choose authoritative rows: prefer exact subtype rows whenever matched, else richer coverage
     const useComprehensive =
-      combinedRows.length > (res.historialCompleto?.length || 0) || !res.encontrado;
+      Boolean(matchedSubtype && combinedRows.length > 0) ||
+      combinedRows.length > (res.historialCompleto?.length || 0) ||
+      !res.encontrado;
     const finalHistory = useComprehensive ? combinedRows : res.historialCompleto || [];
 
     if (finalHistory.length === 0) {
@@ -993,15 +1260,75 @@ export async function executeAssistantTool(
     );
     const bestRow = rankedBest[0];
     const worstRow = rankedBest[rankedBest.length - 1];
-    const topUnit = bestRow?.unitTag || res.unidad || 'kg';
+    const topUnit = bestRow?.unitTag || matchedSubtype?.unitFallback || res.unidad || 'kg';
     const ahorroPct =
       bestRow && worstRow && worstRow.precioUnitUSD && bestRow.precioUnitUSD && worstRow.precioUnitUSD > bestRow.precioUnitUSD
         ? Number((((worstRow.precioUnitUSD - bestRow.precioUnitUSD) / worstRow.precioUnitUSD) * 100).toFixed(1))
         : res.ahorroVsMasCaroPct;
 
+    // Build contextual follow-up suggestions strictly from products that actually have records in Firebase
+    const sugerencias: AssistantFollowUpSuggestion[] = [];
+    const seenLabels = new Set<string>();
+    const addSuggestion = (label: string, queryText: string, checkFn: (n: string) => boolean) => {
+      if (sugerencias.length >= 4) return;
+      const normLbl = normalizeText(label);
+      const normQText = normalizeText(queryText);
+      const normResolved = normalizeText(matchedSubtype ? matchedSubtype.label : res.productoConsultado || insumo);
+      if (seenLabels.has(normLbl)) return;
+      if (matchedSubtype && normalizeText(matchedSubtype.label) === normLbl) return;
+      if (
+        normQuery &&
+        (normLbl === normQuery ||
+          normQuery.includes(normLbl) ||
+          normLbl.includes(normQuery) ||
+          normQText.includes(normQuery) ||
+          normQuery.includes(normQText))
+      ) {
+        return;
+      }
+      if (normResolved && (normLbl === normResolved || normResolved.includes(normQText) || normLbl.includes(normResolved))) {
+        return;
+      }
+      if (countMatchingRecords(checkFn) === 0) return;
+      seenLabels.add(normLbl);
+      sugerencias.push({
+        label,
+        prompt: `Muéstrame el historial y Top 3 mejores precios de ${queryText}`,
+      });
+    };
+
+    // 1. Sibling variants first (e.g., on Azúcar blanca -> suggest Azúcar morena / Azúcar glass)
+    if (matchedFamily) {
+      for (const sib of matchedFamily.subtypes) {
+        if (sib.id === matchedSubtype?.id || sib.id === 'harina_otras') continue;
+        addSuggestion(sib.label, sib.queryValue, sib.match);
+        if (sugerencias.length >= 2) break;
+      }
+    }
+
+    // 2. Popular real baking staples present in Firebase
+    const STAPLES: Array<{ label: string; query: string; match: (n: string) => boolean }> = [
+      { label: 'Margarina Mavesa', query: 'mavesa', match: (n) => /\bmavesa\b/.test(n) },
+      { label: 'Azúcar blanca', query: 'azúcar blanca', match: (n) => /\bazucar\b/.test(n) && !/\b(morena|glass|glas|pulverizada|condensada)\b/.test(n) },
+      { label: 'Leche en polvo', query: 'leche en polvo', match: (n) => /\bleche\b/.test(n) && /\b(polvo|purisima|catatumbo)\b/.test(n) },
+      { label: 'Harina leudante', query: 'harina leudante', match: (n) => /\bharina\b/.test(n) && /\b(leudante|morada|morado)\b/.test(n) },
+      { label: 'Crema de leche', query: 'crema de leche', match: (n) => /\bcrema\b/.test(n) && /\bleche\b/.test(n) },
+      { label: 'Leche condensada', query: 'leche condensada', match: (n) => /\bleche\b/.test(n) && /\bcondensada\b/.test(n) },
+      { label: 'Chocolate', query: 'chocolate', match: (n) => /\bchocolate\b/.test(n) },
+      { label: 'Cacao en polvo', query: 'cacao', match: (n) => /\bcacao\b/.test(n) },
+      { label: 'Queso crema', query: 'queso crema', match: (n) => /\bqueso\b/.test(n) && /\bcrema\b/.test(n) },
+      { label: 'Huevos', query: 'huevos', match: (n) => /\bhuevo/.test(n) },
+    ];
+    for (const st of STAPLES) {
+      if (matchedFamily?.id === 'azucar' && st.query.includes('azúcar')) continue;
+      if (matchedFamily?.id === 'leche' && (st.query.includes('leche') || st.query.includes('crema'))) continue;
+      if (matchedFamily?.id === 'harina' && st.query.includes('harina')) continue;
+      addSuggestion(st.label, st.query, st.match);
+    }
+
     const card: AssistantPriceHistoryCardData = {
       kind: 'price_history',
-      productoConsultado: isSugarQuery ? 'Azúcar Blanca' : res.productoConsultado || insumo,
+      productoConsultado: matchedSubtype ? matchedSubtype.label : res.productoConsultado || insumo,
       unidad: topUnit,
       mejorProveedor: bestRow ? `${bestRow.nombre} · ${bestRow.proveedor}` : res.mejorProveedor,
       mejorPrecioUSD: bestRow?.precioUnitUSD ?? res.mejorPrecioUSD,
@@ -1032,11 +1359,12 @@ export async function executeAssistantTool(
         unitTag: h.unitTag,
         fuenteTipo: h.fuenteTipo,
       })),
+      sugerencias,
     };
 
     return {
       card,
-      statusLabel: `Buscando mejores precios e historial de ${insumo}...`,
+      statusLabel: `Buscando mejores precios e historial de ${card.productoConsultado}...`,
       toolOutput: {
         encontrado: true,
         producto: card.productoConsultado,
@@ -1044,6 +1372,7 @@ export async function executeAssistantTool(
         top3MejoresOpciones: card.proveedores,
         totalRegistros: card.historialCompleto.length,
         ultimosRegistros: card.historialCompleto.slice(0, 10),
+        sugerenciasContinuar: sugerencias.map((s) => s.label),
       },
     };
   }

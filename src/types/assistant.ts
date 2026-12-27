@@ -102,6 +102,25 @@ export interface AssistantPriceHistoryRow {
   fuenteTipo: 'compra_real' | 'observado';
 }
 
+export interface AssistantFollowUpSuggestion {
+  label: string;
+  prompt: string;
+}
+
+export interface AssistantDisambiguationOption {
+  label: string;
+  count: number;
+  bestPriceLabel?: string;
+  prompt: string;
+}
+
+export interface AssistantDisambiguationCardData {
+  kind: 'disambiguation';
+  consultaOriginal: string;
+  pregunta: string;
+  opciones: AssistantDisambiguationOption[];
+}
+
 export interface AssistantPriceHistoryCardData {
   kind: 'price_history';
   productoConsultado: string;
@@ -120,6 +139,7 @@ export interface AssistantPriceHistoryCardData {
     diferenciaPct: number;
   }>;
   historialCompleto: AssistantPriceHistoryRow[];
+  sugerencias?: AssistantFollowUpSuggestion[];
 }
 
 export interface AssistantOfferVerdictCardData {
@@ -166,6 +186,7 @@ export interface AssistantFinanceCardData {
 export type AssistantCardData =
   | AssistantBudgetCardData
   | AssistantPriceHistoryCardData
+  | AssistantDisambiguationCardData
   | AssistantOfferVerdictCardData
   | AssistantFinanceCardData;
 

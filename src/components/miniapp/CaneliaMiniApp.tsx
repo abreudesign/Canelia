@@ -31,6 +31,7 @@ import {
 } from './assistantApi';
 import {
   BudgetCardView,
+  DisambiguationCardView,
   EditableDraftCardView,
   FinanceSummaryCardView,
   OfferVerdictCardView,
@@ -334,7 +335,24 @@ export const CaneliaMiniApp: React.FC = () => {
       return <BudgetCardView key={key} data={card} onQuickPrompt={(t) => handleSend(t)} />;
     }
     if (card.kind === 'price_history') {
-      return <PriceHistoryCardView key={key} data={card} />;
+      return (
+        <PriceHistoryCardView
+          key={key}
+          data={card}
+          onQuickPrompt={(t) => handleSend(t)}
+          disabled={sending}
+        />
+      );
+    }
+    if (card.kind === 'disambiguation') {
+      return (
+        <DisambiguationCardView
+          key={key}
+          data={card}
+          onQuickPrompt={(t) => handleSend(t)}
+          disabled={sending}
+        />
+      );
     }
     if (card.kind === 'offer_verdict') {
       return <OfferVerdictCardView key={key} data={card} />;
