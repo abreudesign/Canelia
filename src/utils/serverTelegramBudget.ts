@@ -1811,9 +1811,30 @@ export function computeOrderBudgetFromFirebase(params: {
           (normalizeText(cheapest.descripcionCompra).includes('polvo'));
 
         if (pool.length > 0 && needsPowderFallback) {
-          pool.sort((a, b) => a.literUSD - b.literUSD);
+          const fmtDDMM = (iso?: string) => {
+            if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+            const [y, m, d] = iso.split('-');
+            return `${d}/${m}/${y}`;
+          };
+          const shortBrand = (lbl: string) =>
+            lbl.replace(/^Leche\s+en\s+Polvo\s+/i, '').replace(/\s*\(.*?\)\s*/g, '').trim();
+
+          // Always prefer the MOST RECENT purchase (what is currently in stock!); tie-break by lowest cost
+          pool.sort((a, b) => {
+            const dCmp = (b.exp.fecha || '').localeCompare(a.exp.fecha || '');
+            if (dCmp !== 0) return dCmp;
+            const cCmp = (b.exp.createdAt || 0) - (a.exp.createdAt || 0);
+            if (cCmp !== 0) return cCmp;
+            return a.literUSD - b.literUSD;
+          });
           const chosen = pool[0];
-          const alt = powderCandidates.find((c) => c.label !== chosen.label && Math.abs(c.literUSD - chosen.literUSD) > 0.05);
+
+          const cheapestOverall = [...powderCandidates].sort((a, b) => a.literUSD - b.literUSD)[0];
+          const hasCheaperAlt =
+            cheapestOverall &&
+            cheapestOverall.label !== chosen.label &&
+            chosen.literUSD - cheapestOverall.literUSD > 0.05;
+
           cheapest = {
             expenseId: chosen.exp.id,
             descripcionCompra: `${chosen.label} (Reconstituida 4 cdas/500ml)`,
@@ -1827,9 +1848,9 @@ export function computeOrderBudgetFromFirebase(params: {
             proveedor: chosen.exp.proveedor || undefined,
             fechaCompra: chosen.exp.fecha || undefined,
           };
-          reconstitutedMilkNote = alt
-            ? `Reconstituida (4 cdas/500 ml · 1 g ≈ 1 ml): $${chosen.literUSD.toFixed(2)}/L. Alt: ${alt.label.replace(/^Leche\s+en\s+Polvo\s+/i, '')} $${alt.literUSD.toFixed(2)}/L`
-            : `Reconstituida (4 cdas/500 ml · 1 g ≈ 1 ml): $${chosen.literUSD.toFixed(2)}/L`;
+          reconstitutedMilkNote = hasCheaperAlt
+            ? `En stock (última compra ${fmtDDMM(chosen.exp.fecha)}): $${chosen.literUSD.toFixed(2)}/L. Dato: ${shortBrand(cheapestOverall.label)} es más barata ($${cheapestOverall.literUSD.toFixed(2)}/L, ${fmtDDMM(cheapestOverall.exp.fecha)}).`
+            : `En stock (última compra ${fmtDDMM(chosen.exp.fecha)}): $${chosen.literUSD.toFixed(2)}/L (4 cdas/500 ml · 1 g ≈ 1 ml).`;
         }
       }
 

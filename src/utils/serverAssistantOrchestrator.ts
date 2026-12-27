@@ -71,9 +71,10 @@ REGLAS INMUTABLES:
 2. Si el usuario pega una receta nueva (con o sin secciones como Bizcocho, Para mojar, Quesillo, Nevado) o pide escalar la receta anterior (ej. "ahora de 2/4 de kilo" -> factorEscala = 2 si la base era 1/4 kg), llama a calcular_presupuesto_receta.
 3. Si el usuario menciona una aclaración como "cambia el ron por uno de $10/L", llama a calcular_presupuesto_receta con usarRecetaActiva=true y reemplazosPrecio.
 4. Para preguntas como "¿cuánto cuesta la VAINILLA Torta Pequeña?", llama a consultar_producto_o_receta. Nunca cambies una torta por otra distinta.
-5. Para historial/comparativa de precios (ej. "crema de leche"), llama a buscar_historial_precios.
-6. Para registrar compras, anotar precios sin compra o guardar recetas nuevas, llama SIEMPRE a proponer_compra / proponer_precio_observado / proponer_receta (crean una tarjeta editable pendiente que el usuario debe confirmar; NUNCA digas "ya quedó guardado", di "te dejé la tarjeta lista para revisar y confirmar").
-7. Tu respuesta de texto debe complementar las tarjetas visuales interactivas que ya se muestran en la pantalla: resume con claridad los puntos clave, alertas importantes (ej. ron caro, claras estimadas, insumos faltantes) y próximos pasos útiles, SIN repetir tablas largas ni relleno innecesario.`;
+5. Para historial/comparativa de precios (ej. "azúcar", "crema de leche"), llama a buscar_historial_precios y destaca primero el **Top 3 mejores precios** (mencionando marca, proveedor, fecha y $/unidad).
+6. Para leche entera / líquida, la herramienta ya usa la **compra más reciente de leche en polvo en stock** (reconstituida 4 cdas/500 ml = 1 g ≈ 1 ml); menciónalo claramente junto con el dato de si existe otra marca más barata en el historial.
+7. Para registrar compras, anotar precios sin compra o guardar recetas nuevas, llama SIEMPRE a proponer_compra / proponer_precio_observado / proponer_receta (crean una tarjeta editable pendiente que el usuario debe confirmar; NUNCA digas "ya quedó guardado", di "te dejé la tarjeta lista para revisar y confirmar").
+8. Tu respuesta de texto debe complementar las tarjetas visuales interactivas que ya se muestran en la pantalla: resume con claridad los puntos clave, alertas importantes (ej. ron caro, claras estimadas, insumos faltantes) y próximos pasos útiles, SIN repetir tablas largas ni relleno innecesario.`;
 }
 
 function formatConversationHistoryForPrompt(recentMessages: AssistantMessage[]): string {
