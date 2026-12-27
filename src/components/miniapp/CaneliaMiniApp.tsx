@@ -52,35 +52,42 @@ function renderLightMarkdown(text: string): React.ReactNode[] {
 
 const STARTER_ADMIN = [
   {
-    label: 'Cotizar receta nueva',
-    prompt: 'Sácame el presupuesto de una torta Beso de Ángel de 1/4 de kilo y dime cuánto sale de 2/4 de kilo.',
+    label: 'Sacar presupuesto',
+    hint: 'Escribe o pega tu receta y tamaño',
+    template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
-    label: 'Historial crema de leche',
-    prompt: '¿Qué precio tengo de la crema de leche en todo el historial?',
+    label: 'Historial de precios',
+    hint: 'Consulta compras y precios anotados',
+    template: '¿Qué precio tengo en todo el historial de ',
+  },
+  {
+    label: 'Comparar una oferta',
+    hint: 'Evalúa si conviene comprar un insumo',
+    template: '¿Me conviene comprar ',
   },
   {
     label: 'Resumen del mes',
-    prompt: 'Dame el resumen de ventas, gastos, pilares y deudas pendientes de este mes.',
-  },
-  {
-    label: 'Consultar Vainilla Pequeña',
-    prompt: '¿Cuánto cuesta la VAINILLA Torta Pequeña?',
+    hint: 'Ventas, gastos, pilares y deudas',
+    template: 'Dame el resumen de ventas, gastos, pilares y deudas pendientes de este mes.',
   },
 ];
 
 const STARTER_MAMA = [
   {
-    label: 'Cotizar receta nueva',
-    prompt: 'Quiero saber cuánto cuesta hacer una torta nueva de 1/2 kilo con mis precios reales y en cuánto venderla.',
+    label: 'Sacar presupuesto',
+    hint: 'Escribe o pega tu receta nueva',
+    template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
-    label: 'Comparar leche condensada',
-    prompt: 'Busca el historial completo de precios de la leche condensada y dime dónde sale mejor.',
+    label: 'Historial de precios',
+    hint: 'Compara insumos en todos los meses',
+    template: '¿Qué precio tengo en todo el historial de ',
   },
   {
     label: 'Anotar precio en tienda',
-    prompt: 'Anota precio sin compra: Crema de leche 500 ml a $4,50 en Farmatodo.',
+    hint: 'Crea tarjeta editable sin comprar',
+    template: 'Anota precio sin compra: \nProveedor: \nPrecio: ',
   },
 ];
 
@@ -188,6 +195,21 @@ export const CaneliaMiniApp: React.FC = () => {
     textareaRef.current?.focus();
   };
 
+  const handlePrefillPrompt = (template: string) => {
+    triggerHaptic('light');
+    setViewMode('chat');
+    setInput(template);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+      el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
+      el.setSelectionRange(template.length, template.length);
+    });
+  };
+
   const handleDeleteThread = async (threadId: string) => {
     const ok = await removeAssistantThread(threadId, previewRole);
     if (!ok) return;
@@ -205,7 +227,10 @@ export const CaneliaMiniApp: React.FC = () => {
     triggerHaptic('light');
     setViewMode('chat');
     setInput('');
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.overflowY = 'hidden';
+    }
     setSending(true);
     setStatusText('Conectando con Firebase...');
     setStreamingText('');
@@ -565,11 +590,11 @@ export const CaneliaMiniApp: React.FC = () => {
                       <button
                         key={s.label}
                         type="button"
-                        onClick={() => handleSend(s.prompt)}
+                        onClick={() => handlePrefillPrompt(s.template)}
                         className="min-h-[56px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 text-left transition-colors"
                       >
                         <div className="text-sm font-medium text-white">{s.label}</div>
-                        <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.prompt}</div>
+                        <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.hint}</div>
                       </button>
                     ))}
                   </div>
@@ -656,7 +681,9 @@ export const CaneliaMiniApp: React.FC = () => {
                 onChange={(e) => {
                   setInput(e.target.value);
                   e.target.style.height = 'auto';
-                  e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+                  const nextHeight = Math.min(e.target.scrollHeight, 140);
+                  e.target.style.height = `${nextHeight}px`;
+                  e.target.style.overflowY = e.target.scrollHeight > 140 ? 'auto' : 'hidden';
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -664,8 +691,8 @@ export const CaneliaMiniApp: React.FC = () => {
                     handleSend();
                   }
                 }}
-                placeholder="Pega una receta, escala tamaños o pregunta un precio..."
-                className="flex-1 min-h-[44px] max-h-[140px] px-3.5 py-2.5 rounded-2xl bg-[#0d1018] border border-white/12 text-sm text-white placeholder-slate-500 resize-none focus:outline-hidden focus:border-[#F8801D]"
+                placeholder="Escribe tu pregunta o pega una receta..."
+                className="flex-1 min-h-[44px] max-h-[140px] px-3.5 py-2.5 rounded-2xl bg-[#0d1018] border border-white/12 text-sm leading-snug text-white placeholder-slate-500 resize-none overflow-hidden focus:outline-hidden focus:border-[#F8801D]"
               />
               <button
                 type="submit"

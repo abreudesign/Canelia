@@ -144,15 +144,29 @@ export async function runAssistantTurn(params: {
 
   emit({ type: 'status', text: 'Analizando tu consulta con Firebase...' });
 
-  // Choose model: hydrogen for complex recipe math / multi-section inputs, helium for crisp everyday Q&A
+  // Use ultra-fast gemini-3.5-flash-lite (~0.6-3s tool calls) so Mini App replies stay well under Vercel timeouts.
+  // Fall back to gemini-helium only if flash-lite errors (strictly bounded by per-call timeout).
   const isComplex =
     userMessage.length > 140 ||
     /\n/.test(userMessage) ||
     /\b(presupuesto|receta|escala|2\/4|1\/4|bizcocho|quesillo|nevado|compara|historial|margen)\b/i.test(
       userMessage
     );
-  const primaryModel = isComplex ? 'gemini-4-hydrogen' : 'gemini-helium';
-  const fallbackModel = isComplex ? 'gemini-helium' : 'gemini-4-hydrogen';
+  const modelSequence = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+
+  const callWithTimeout = async <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${label} excedió ${Math.round(ms / 1000)}s`)), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
 
   let conversationInput: any[] = [
     {
@@ -162,24 +176,29 @@ export async function runAssistantTurn(params: {
   ];
 
   let finalAnswerText = '';
-  const maxToolRounds = 4;
+  const maxToolRounds = 3;
 
   for (let round = 0; round < maxToolRounds; round++) {
     let interaction: any = null;
     let lastErr: any = null;
 
-    for (const modelName of [primaryModel, fallbackModel]) {
+    const timeoutMs = round === 0 ? 15000 : 12000;
+    for (const modelName of modelSequence) {
       try {
-        interaction = await ai.interactions.create({
-          model: modelName,
-          input: conversationInput,
-          system_instruction: systemInstruction,
-          tools,
-          generation_config: {
-            thinking_level: isComplex ? 'low' : 'minimal',
-          },
-          store: false,
-        } as any);
+        interaction = await callWithTimeout(
+          ai.interactions.create({
+            model: modelName,
+            input: conversationInput,
+            system_instruction: systemInstruction,
+            tools,
+            ...(modelName === 'gemini-helium'
+              ? { generation_config: { thinking_level: isComplex ? 'low' : 'minimal' } }
+              : {}),
+            store: false,
+          } as any),
+          timeoutMs,
+          modelName
+        );
         break;
       } catch (err: any) {
         lastErr = err;
@@ -188,7 +207,12 @@ export async function runAssistantTurn(params: {
     }
 
     if (!interaction) {
-      throw new Error(lastErr?.message || 'No se pudo conectar con Gemini en este momento.');
+      // If we already executed tools and emitted cards/drafts, gracefully finish instead of failing the turn
+      if (collectedCards.length > 0 || collectedDrafts.length > 0) {
+        console.warn('[AssistantOrchestrator] Follow-up turn timed out, returning deterministic card summary.');
+        break;
+      }
+      throw new Error(lastErr?.message || 'No se pudo conectar con el asistente en este momento.');
     }
 
     const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];

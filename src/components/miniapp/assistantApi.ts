@@ -174,51 +174,100 @@ export async function streamAssistantChat(params: {
   signal?: AbortSignal;
   onEvent: (event: AssistantStreamEvent) => void;
 }): Promise<void> {
-  const res = await fetch('/api/assistant/chat', {
-    method: 'POST',
-    headers: buildHeaders(params.previewRole),
-    body: JSON.stringify({
-      message: params.message,
-      threadId: params.threadId,
-    }),
-    signal: params.signal,
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+  const externalSignal = params.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
 
-  if (!res.ok) {
-    const errJson = await res.json().catch(() => ({}));
-    params.onEvent({
-      type: 'error',
-      error: errJson?.error || `Error de servidor (${res.status})`,
+  let sawTerminalEvent = false;
+  const emitSafe = (ev: AssistantStreamEvent) => {
+    if (ev.type === 'done' || ev.type === 'error') sawTerminalEvent = true;
+    params.onEvent(ev);
+  };
+
+  try {
+    const res = await fetch('/api/assistant/chat', {
+      method: 'POST',
+      headers: buildHeaders(params.previewRole),
+      body: JSON.stringify({
+        message: params.message,
+        threadId: params.threadId,
+      }),
+      signal: controller.signal,
     });
-    return;
-  }
 
-  const reader = res.body?.getReader();
-  if (!reader) {
-    params.onEvent({ type: 'error', error: 'No se pudo abrir la conexión de respuesta.' });
-    return;
-  }
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      emitSafe({
+        type: 'error',
+        error: errJson?.error || `Error de servidor (${res.status})`,
+      });
+      return;
+    }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
+    const reader = res.body?.getReader();
+    if (!reader) {
+      emitSafe({ type: 'error', error: 'No se pudo abrir la conexión de respuesta.' });
+      return;
+    }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split('\n\n');
-    buffer = parts.pop() || '';
-    for (const part of parts) {
-      const line = part.trim();
-      if (!line.startsWith('data:')) continue;
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const processChunkText = (chunkText: string) => {
+      const line = chunkText.trim();
+      if (!line.startsWith('data:')) return;
       const jsonStr = line.slice(5).trim();
-      if (!jsonStr) continue;
+      if (!jsonStr) return;
       try {
         const parsed = JSON.parse(jsonStr) as AssistantStreamEvent;
-        params.onEvent(parsed);
+        emitSafe(parsed);
       } catch {
         // Skip malformed partial frame
       }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        processChunkText(part);
+      }
+    }
+
+    if (buffer.trim()) {
+      processChunkText(buffer);
+    }
+
+    if (!sawTerminalEvent) {
+      emitSafe({
+        type: 'error',
+        error: 'La conexión se cerró antes de completar la respuesta. Intenta nuevamente.',
+      });
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      emitSafe({
+        type: 'error',
+        error: 'La consulta tardó demasiado y fue cancelada. Intenta nuevamente o simplifica el mensaje.',
+      });
+    } else {
+      emitSafe({
+        type: 'error',
+        error: err?.message || 'Error de conexión con el servidor.',
+      });
+    }
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 }

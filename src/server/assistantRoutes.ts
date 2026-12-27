@@ -201,16 +201,33 @@ export function mountAssistantRoutes(app: Express): void {
       return res.status(400).json({ ok: false, error: 'El mensaje es demasiado largo (máx. 8.000 caracteres).' });
     }
 
-    // Track whether client disconnected mid-flight (so we can ping Telegram if it finishes in background!)
+    // Track whether client disconnected mid-flight using res.on('close') (NOT req.on('close'),
+    // which fires immediately after express.json() reads the POST body on Node 18+/Vercel).
     let clientClosed = false;
-    req.on('close', () => {
-      clientClosed = true;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
     });
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
+
+    const keepAliveTimer = setInterval(() => {
+      if (clientClosed || res.writableEnded) {
+        clearInterval(keepAliveTimer);
+        return;
+      }
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clientClosed = true;
+        clearInterval(keepAliveTimer);
+      }
+    }, 10000);
 
     const emit = (ev: AssistantStreamEvent) => {
       if (clientClosed || res.writableEnded) return;
@@ -329,6 +346,8 @@ export function mountAssistantRoutes(app: Express): void {
         error: err?.message || 'Error procesando tu consulta en este momento.',
       });
       if (!res.writableEnded) res.end();
+    } finally {
+      clearInterval(keepAliveTimer);
     }
   });
 
