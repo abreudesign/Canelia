@@ -1700,15 +1700,138 @@ export function computeOrderBudgetFromFirebase(params: {
       }
 
       const normIngName = normalizeText(ing.nombre);
+      const normIngNoParens = normalizeText((ing.nombre || '').replace(/\([^)]*\)/g, ' '));
+
+      // Plain water is always free ($0.00) — never match unrelated items like "Queso crema AGUA LINDA"
+      const isPlainWater =
+        /^agua(?:\s+(?:filtrada|tibia|fria|caliente|potable|hervida|de\s+chorro|del\s+grifo|natural|comun))?$/.test(
+          normIngNoParens.trim()
+        );
+      if (isPlainWater) {
+        ingredientRows.push({
+          nombreSolicitado: ing.nombre,
+          ...(ing.seccion ? { seccion: ing.seccion } : {}),
+          cantidad: ing.cantidad,
+          unidad: ing.unidad,
+          estado: 'calculado',
+          insumoEncontrado: 'Agua (sin costo directo)',
+          costoUSD: 0,
+          costoBs: 0,
+          nota: 'Agua sin costo directo',
+        });
+        continue;
+      }
+
+      // Detect generic liquid/whole milk requests (excluding condensed, evaporated, cream, powdered, plant milks)
+      const isExcludedMilkDerivative =
+        /\b(condensada|evaporada|crema\s+de\s+leche|dulce\s+de\s+leche|arequipe|coco|almendra|soya|soja|avena|avellana|en\s+polvo)\b/.test(
+          normIngNoParens
+        );
+      const isGenericLiquidMilkRequest =
+        !isExcludedMilkDerivative &&
+        /\bleche\b/.test(normIngNoParens) &&
+        /\b(liquida|entera|completa|fluida|descremada|deslactosada|fresca)?\b/.test(normIngNoParens) &&
+        (normIngNoParens.trim() === 'leche' ||
+          /^leche\s+(?:liquida|entera|completa|fluida|descremada|deslactosada|fresca|catatumbo|purisima|san\s+simon|la\s+pastora)(?:\s+(?:liquida|entera|completa|catatumbo|purisima|san\s+simon|la\s+pastora))*$/.test(
+            normIngNoParens.trim()
+          ) ||
+          /\bleche\s+liquida\b/.test(normIngName));
+
+      const rawUnitStrForMilk = (ing.unidad || '').toLowerCase();
+      const rawIngForMilkClean = ing.nombre.replace(/\([^)]*\)/g, ' ').trim();
       const effectiveSearchName =
-        contextHints.milkReplacementName && normIngName === 'leche'
+        contextHints.milkReplacementName && isGenericLiquidMilkRequest
           ? contextHints.milkReplacementName
+          : isGenericLiquidMilkRequest
+          ? rawIngForMilkClean
           : ing.nombre;
 
-      const cheapest =
+      let cheapest =
         findCheapestExpenseForIngredient(effectiveSearchName, expenses) ||
         findFallbackIngredientPriceInRecipes(effectiveSearchName, recalculatedRecipes) ||
         findFallbackObservedIngredientPrice(effectiveSearchName, observedPrices, safeUsd);
+
+      // Helper: build reconstituted powdered milk UnitCostAnalysis (4 cdas = 48g / 500ml => 0.096 g/ml, 1 g ≈ 1 ml)
+      let reconstitutedMilkNote: string | undefined = undefined;
+      if (isGenericLiquidMilkRequest) {
+        const milkBrandRequested = /\bpurisima\b/.test(normIngName + ' ' + normalizeText(contextHints.milkReplacementName || ''))
+          ? 'purisima'
+          : /\bcatatumbo\b/.test(normIngName + ' ' + normalizeText(contextHints.milkReplacementName || ''))
+          ? 'catatumbo'
+          : '';
+
+        const powderCandidates: Array<{ label: string; exp: ExpenseItem; kgUSD: number; literUSD: number; isPurisima: boolean; isCatatumbo: boolean }> = [];
+        for (const exp of expenses) {
+          const en = normalizeText(exp.nombre || '');
+          if (!(en.includes('leche') && en.includes('polvo'))) continue;
+          const pesoStr = `${exp.pesoOContenido || ''} ${exp.nombre || ''}`.toLowerCase();
+          const gMatch = pesoStr.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramos?)\b/);
+          const kgMatch = pesoStr.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilos?)\b/);
+          let totalGrams = 0;
+          if (kgMatch?.[1]) {
+            totalGrams = parseFloat(kgMatch[1].replace(',', '.')) * 1000 * Math.max(1, Number(exp.cantidad || 1));
+          } else if (gMatch?.[1]) {
+            totalGrams = parseFloat(gMatch[1].replace(',', '.')) * Math.max(1, Number(exp.cantidad || 1));
+          } else if (/^kg|kilo/i.test(exp.unidad || '')) {
+            totalGrams = Number(exp.cantidad || 1) * 1000;
+          } else if (/^g|gr/i.test(exp.unidad || '')) {
+            totalGrams = Number(exp.cantidad || 1);
+          }
+          const usdCost = Number(exp.costoUSD || 0);
+          if (totalGrams <= 0 || usdCost <= 0) continue;
+          const kgUSD = (usdCost / totalGrams) * 1000;
+          const literUSD = kgUSD * (48 / 500); // 96 g/L = 4 cdas/500 ml
+          powderCandidates.push({
+            label: exp.nombre,
+            exp,
+            kgUSD,
+            literUSD,
+            isPurisima: en.includes('purisima'),
+            isCatatumbo: en.includes('catatumbo'),
+          });
+        }
+
+        // Prefer matching requested brand, otherwise pick cheapest powdered milk (reconstituted)
+        const brandFiltered = milkBrandRequested
+          ? powderCandidates.filter((c) => (milkBrandRequested === 'purisima' ? c.isPurisima : c.isCatatumbo))
+          : powderCandidates;
+        const pool = brandFiltered.length > 0 ? brandFiltered : powderCandidates;
+
+        const cheapestIsLiquidMilk =
+          Boolean(cheapest) &&
+          cheapest!.baseUnit === 'ml' &&
+          normalizeText(cheapest!.descripcionCompra).includes('leche') &&
+          !normalizeText(cheapest!.descripcionCompra).includes('condensada') &&
+          !normalizeText(cheapest!.descripcionCompra).includes('crema');
+
+        const needsPowderFallback =
+          !cheapest ||
+          !cheapestIsLiquidMilk ||
+          Boolean(milkBrandRequested) ||
+          (normalizeText(cheapest.descripcionCompra).includes('polvo'));
+
+        if (pool.length > 0 && needsPowderFallback) {
+          pool.sort((a, b) => a.literUSD - b.literUSD);
+          const chosen = pool[0];
+          const alt = powderCandidates.find((c) => c.label !== chosen.label && Math.abs(c.literUSD - chosen.literUSD) > 0.05);
+          cheapest = {
+            expenseId: chosen.exp.id,
+            descripcionCompra: `${chosen.label} (Reconstituida 4 cdas/500ml)`,
+            baseUnit: 'ml',
+            costoBaseUSD: chosen.literUSD / 1000,
+            unitReferenceCostUSD: chosen.literUSD,
+            unitReferenceLabel: 'L',
+            cantidadCompra: 1,
+            unidadCompra: 'L',
+            costoCompraUSD: Number(chosen.literUSD.toFixed(2)),
+            proveedor: chosen.exp.proveedor || undefined,
+            fechaCompra: chosen.exp.fecha || undefined,
+          };
+          reconstitutedMilkNote = alt
+            ? `Reconstituida (4 cdas/500 ml · 1 g ≈ 1 ml): $${chosen.literUSD.toFixed(2)}/L. Alt: ${alt.label.replace(/^Leche\s+en\s+Polvo\s+/i, '')} $${alt.literUSD.toFixed(2)}/L`
+            : `Reconstituida (4 cdas/500 ml · 1 g ≈ 1 ml): $${chosen.literUSD.toFixed(2)}/L`;
+        }
+      }
 
       if (!cheapest) {
         ingredientRows.push({
@@ -1748,7 +1871,13 @@ export function computeOrderBudgetFromFirebase(params: {
       }
 
       const rawUnitStr = ing.unidad || '';
-      const cleanUnit = mapConsumptionUnit(rawUnitStr);
+      const cleanUnit =
+        isGenericLiquidMilkRequest &&
+        (rawUnitStrForMilk === 'g' || rawUnitStrForMilk === 'gr' || rawUnitStrForMilk === 'gramo' || rawUnitStrForMilk === 'gramos')
+          ? 'ml'
+          : isGenericLiquidMilkRequest && (rawUnitStrForMilk === 'kg' || rawUnitStrForMilk === 'kilo' || rawUnitStrForMilk === 'kilos')
+          ? 'l'
+          : mapConsumptionUnit(rawUnitStr);
       const teaspoon = isTeaspoonUnit(rawUnitStr);
       const containerUnit = isContainerUnit(rawUnitStr);
 
@@ -1763,7 +1892,8 @@ export function computeOrderBudgetFromFirebase(params: {
       const treatAsLiquidMilk =
         isPowderedMilk &&
         isCulinaryMeasure &&
-        (normIngName === 'leche' ||
+        (isGenericLiquidMilkRequest ||
+          normIngName === 'leche' ||
           normIngName.includes('liquida') ||
           Boolean(contextHints.milkReplacementName)) &&
         !normIngName.includes('en polvo');
@@ -1853,6 +1983,7 @@ export function computeOrderBudgetFromFirebase(params: {
         precioReferenciaLabel: refLabel,
         costoUSD,
         costoBs,
+        ...(reconstitutedMilkNote ? { nota: reconstitutedMilkNote } : {}),
       });
     }
 
