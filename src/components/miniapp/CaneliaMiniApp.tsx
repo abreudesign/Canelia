@@ -15,10 +15,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import iconPresupuesto from '../../assets/images/icon_presupuesto_1798437126828.jpg';
-import iconCompras from '../../assets/images/icon_compras_1798437127240.jpg';
-import iconTamano from '../../assets/images/icon_tamano_1798437127632.jpg';
-import iconRegistrar from '../../assets/images/icon_registrar_1798437127618.jpg';
+import iconPresupuesto from '../../assets/images/icon_presupuesto_clean.png';
+import iconCompras from '../../assets/images/icon_compras_clean.png';
+import iconTamano from '../../assets/images/icon_tamano_clean.png';
+import iconRegistrar from '../../assets/images/icon_registrar_clean.png';
 import type {
   AssistantCardData,
   AssistantMessage,
@@ -1028,7 +1028,7 @@ export const CaneliaMiniApp: React.FC = () => {
                       className="h-5 w-auto object-contain object-left mb-1"
                     />
                     <h2 className="text-2xl font-semibold text-[#41230F] tracking-tight text-balance">
-                      Hola, {session.displayName}. ¿Qué calculamos hoy?
+                      Hola, {session.displayName}. ¿Qué hacemos hoy?
                     </h2>
                     <p className="text-sm text-[#5E3A20] leading-relaxed">
                       Escribe o dicta tu consulta con el micrófono
@@ -1047,9 +1047,9 @@ export const CaneliaMiniApp: React.FC = () => {
                             else if (s.view === 'checklist') openChecklistView();
                             else if (s.template) handlePrefillPrompt(s.template);
                           }}
-                          className="group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] bg-[#FFFBF7] hover:bg-[#FFFDF9] border border-[#E2C7A6]/80 shadow-[0_2px_10px_rgba(65,35,15,0.04)] flex flex-col justify-between min-h-[168px]"
+                          className="group rounded-3xl px-4 py-5 text-left transition-all cursor-pointer active:scale-[0.98] bg-[#FFFBF7] hover:bg-[#FFFDF9] border border-[#E2C7A6]/80 shadow-[0_2px_10px_rgba(65,35,15,0.04)] flex flex-col justify-between min-h-[208px] sm:min-h-[220px]"
                         >
-                          <div className="w-full h-[80px] sm:h-[88px] flex items-center justify-center overflow-hidden">
+                          <div className="w-full h-[108px] sm:h-[118px] flex items-center justify-center">
                             {showFallback ? (
                               <span className="w-11 h-11 rounded-full bg-[#FFF0E2] text-[#B84D04] flex items-center justify-center shrink-0">
                                 <Icon className="w-5 h-5" strokeWidth={1.9} />
@@ -1062,11 +1062,15 @@ export const CaneliaMiniApp: React.FC = () => {
                                 onError={() =>
                                   setBrokenStarterImages((prev) => ({ ...prev, [s.label]: true }))
                                 }
-                                className="h-full w-auto max-w-full object-contain mix-blend-multiply transition-transform duration-150 group-hover:scale-105 select-none pointer-events-none"
+                                className={
+                                  s.view === 'scaler'
+                                    ? 'w-full max-h-full object-contain transition-transform duration-150 group-hover:scale-105 select-none pointer-events-none'
+                                    : 'h-full w-auto max-w-full object-contain transition-transform duration-150 group-hover:scale-105 select-none pointer-events-none'
+                                }
                               />
                             )}
                           </div>
-                          <div className="mt-2.5 min-w-0">
+                          <div className="mt-3 min-w-0">
                             <div className="text-[14px] font-semibold leading-snug text-[#41230F] flex items-center justify-between gap-2">
                               <span className="leading-tight">{s.label}</span>
                               {s.view === 'checklist' && pendingChecklistCount > 0 && (
