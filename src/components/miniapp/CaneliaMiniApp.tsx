@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUp,
+  Calculator,
   ClipboardCheck,
+  History,
   Inbox,
   Menu,
   MessageSquarePlus,
@@ -65,6 +68,7 @@ function renderLightMarkdown(text: string): React.ReactNode[] {
 type StarterAction = {
   label: string;
   hint: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   template?: string;
   view?: 'scaler' | 'checklist';
 };
@@ -73,26 +77,31 @@ const STARTER_ADMIN: StarterAction[] = [
   {
     label: 'Sacar presupuesto',
     hint: 'Escribe o pega tu receta y tamaño',
+    icon: Calculator,
     template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
     label: 'Historial de precios',
     hint: 'Escribe el producto para ver su Top 3',
+    icon: History,
     template: 'Historial de ',
   },
   {
     label: 'Comparar producto',
     hint: 'Evalúa un precio frente a tu historial',
+    icon: ArrowLeftRight,
     template: 'Comparar producto: ',
   },
   {
     label: 'Cambiar tamaño o porción',
     hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
+    icon: Scale,
     view: 'scaler',
   },
   {
     label: 'Checklist de faltantes',
     hint: 'Anota precios y tamaños en el super',
+    icon: ClipboardCheck,
     view: 'checklist',
   },
 ];
@@ -101,26 +110,31 @@ const STARTER_MAMA: StarterAction[] = [
   {
     label: 'Sacar presupuesto',
     hint: 'Escribe o pega tu receta nueva',
+    icon: Calculator,
     template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
     label: 'Historial de precios',
     hint: 'Escribe el producto para ver su Top 3',
+    icon: History,
     template: 'Historial de ',
   },
   {
     label: 'Comparar producto',
     hint: 'Revisa si conviene un precio en tienda',
+    icon: ArrowLeftRight,
     template: 'Comparar producto: ',
   },
   {
     label: 'Cambiar tamaño o porción',
     hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
+    icon: Scale,
     view: 'scaler',
   },
   {
     label: 'Checklist de faltantes',
     hint: 'Anota precios y tamaños en el super',
+    icon: ClipboardCheck,
     view: 'checklist',
   },
 ];
@@ -784,28 +798,36 @@ export const CaneliaMiniApp: React.FC = () => {
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {starters.map((s) => (
-                      <button
-                        key={s.label}
-                        type="button"
-                        onClick={() => {
-                          if (s.view === 'scaler') openScalerView();
-                          else if (s.view === 'checklist') openChecklistView();
-                          else if (s.template) handlePrefillPrompt(s.template);
-                        }}
-                        className="min-h-[56px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 text-left transition-colors cursor-pointer"
-                      >
-                        <div className="text-sm font-medium text-white flex items-center justify-between gap-2">
-                          <span>{s.label}</span>
-                          {s.view === 'checklist' && pendingChecklistCount > 0 && (
-                            <span className="text-xs font-semibold text-amber-400 tabular-nums">
-                              {pendingChecklistCount}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.hint}</div>
-                      </button>
-                    ))}
+                    {starters.map((s) => {
+                      const Icon = s.icon;
+                      return (
+                        <button
+                          key={s.label}
+                          type="button"
+                          onClick={() => {
+                            if (s.view === 'scaler') openScalerView();
+                            else if (s.view === 'checklist') openChecklistView();
+                            else if (s.template) handlePrefillPrompt(s.template);
+                          }}
+                          className="group min-h-[60px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                        >
+                          <span className="w-10 h-10 rounded-xl border border-white/[0.07] bg-white/[0.03] group-hover:border-[#F8801D]/35 group-hover:bg-[#F8801D]/[0.08] text-slate-300 group-hover:text-[#F8801D] flex items-center justify-center shrink-0 transition-colors">
+                            <Icon className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium text-white flex items-center justify-between gap-2">
+                              <span className="truncate">{s.label}</span>
+                              {s.view === 'checklist' && pendingChecklistCount > 0 && (
+                                <span className="text-xs font-semibold text-amber-400 tabular-nums shrink-0">
+                                  {pendingChecklistCount}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.hint}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -875,7 +897,7 @@ export const CaneliaMiniApp: React.FC = () => {
 
         {/* Bottom composer */}
         {viewMode === 'chat' && (
-          <footer className="shrink-0 px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.07] bg-[#040508]">
+          <footer className="shrink-0 px-3 sm:px-6 pt-3 pb-[calc(1.75rem+env(safe-area-inset-bottom))] border-t border-white/[0.07] bg-[#040508]">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
