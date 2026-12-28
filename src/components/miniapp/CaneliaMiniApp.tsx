@@ -493,9 +493,14 @@ export const CaneliaMiniApp: React.FC = () => {
   if (loadingSession) {
     return (
       <div className="min-h-[100dvh] bg-[#040508] text-slate-200 flex items-center justify-center p-6">
-        <div className="text-center space-y-3">
-          <div className="w-8 h-8 mx-auto rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
-          <div className="text-sm text-slate-400">Abriendo Asistente Canelia...</div>
+        <div className="text-center space-y-4">
+          <img
+            src="/logo-canelia-white-256.png"
+            alt="Canelia"
+            className="h-8 w-auto mx-auto object-contain opacity-95"
+          />
+          <div className="w-7 h-7 mx-auto rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
+          <div className="text-xs text-slate-400">Abriendo asistente...</div>
         </div>
       </div>
     );
@@ -505,6 +510,11 @@ export const CaneliaMiniApp: React.FC = () => {
     return (
       <div className="min-h-[100dvh] bg-[#040508] text-slate-100 flex items-center justify-center p-6">
         <div className="max-w-sm w-full rounded-2xl border border-white/10 bg-[#0d1018] p-6 text-center space-y-3">
+          <img
+            src="/logo-canelia-white-256.png"
+            alt="Canelia"
+            className="h-7 w-auto mx-auto object-contain opacity-95 mb-1"
+          />
           <h1 className="text-lg font-semibold text-white">Acceso restringido</h1>
           <p className="text-xs text-slate-400 leading-relaxed">{authError}</p>
         </div>
@@ -517,8 +527,12 @@ export const CaneliaMiniApp: React.FC = () => {
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#090b10]">
       <div className="p-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-white truncate">Canelia</div>
+        <div className="min-w-0 space-y-1">
+          <img
+            src="/logo-canelia-white-256.png"
+            alt="Canelia"
+            className="h-6 w-auto object-contain object-left"
+          />
           <div className="text-xs text-slate-400 truncate">
             {session.displayName} · {session.role === 'admin' ? 'Admin' : 'Cocina y compras'}
           </div>
@@ -788,8 +802,13 @@ export const CaneliaMiniApp: React.FC = () => {
           ) : (
             <div className="max-w-2xl mx-auto space-y-5">
               {messages.length === 0 && !sending && (
-                <div className="pt-6 pb-4 space-y-6">
-                  <div className="space-y-1.5">
+                <div className="pt-4 pb-4 space-y-5">
+                  <div className="space-y-2">
+                    <img
+                      src="/logo-canelia-white-256.png"
+                      alt="Canelia"
+                      className="h-8 w-auto object-contain object-left mb-1"
+                    />
                     <h2 className="text-2xl font-semibold text-white tracking-tight text-balance">
                       Hola, {session.displayName}. ¿Qué calculamos hoy?
                     </h2>
