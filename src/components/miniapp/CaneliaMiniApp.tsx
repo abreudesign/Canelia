@@ -5,7 +5,7 @@ import {
   Calculator,
   ClipboardCheck,
   History,
-  Inbox,
+  Home,
   Loader2,
   Menu,
   MessageSquarePlus,
@@ -159,7 +159,7 @@ export const CaneliaMiniApp: React.FC = () => {
   const [streamingDrafts, setStreamingDrafts] = useState<EditableDraftCard[]>([]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'chat' | 'drafts' | 'scaler' | 'checklist'>('chat');
+  const [viewMode, setViewMode] = useState<'chat' | 'scaler' | 'checklist'>('chat');
 
   const [scalerItems, setScalerItems] = useState<CatalogScalerProduct[]>([]);
   const [scalerLoading, setScalerLoading] = useState(false);
@@ -182,7 +182,6 @@ export const CaneliaMiniApp: React.FC = () => {
   const speechRecognitionRef = useRef<any>(null);
   const cancelRecordingRef = useRef<boolean>(false);
 
-  const pendingDraftsCount = drafts.filter((d) => d.status === 'pending').length;
   const pendingChecklistCount = checklistItems.filter((i) => i.status === 'pending').length;
 
   useEffect(() => {
@@ -508,9 +507,22 @@ export const CaneliaMiniApp: React.FC = () => {
     setStreamingCards([]);
     setStreamingDrafts([]);
     setStreamingText('');
+    setStatusText('');
     setViewMode('chat');
     setDrawerOpen(false);
     textareaRef.current?.focus();
+  };
+
+  const handleGoHome = () => {
+    triggerHaptic('light');
+    setActiveThread(null);
+    setMessages([]);
+    setStreamingCards([]);
+    setStreamingDrafts([]);
+    setStreamingText('');
+    setStatusText('');
+    setViewMode('chat');
+    setDrawerOpen(false);
   };
 
   const openScalerView = async () => {
@@ -790,7 +802,7 @@ export const CaneliaMiniApp: React.FC = () => {
           <img
             src="/logo-canelia-dark.png"
             alt="Canelia"
-            className="h-6 w-auto object-contain object-left"
+            className="h-4 w-auto object-contain object-left"
           />
           <div className="text-xs text-[#734A2D] truncate">
             {session.displayName} · {session.role === 'admin' ? 'Admin' : 'Cocina y compras'}
@@ -841,30 +853,6 @@ export const CaneliaMiniApp: React.FC = () => {
             <span>Precios por registrar</span>
           </span>
           <span className="tabular-nums text-xs font-semibold text-[#B84D04]">{pendingChecklistCount}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setViewMode('drafts');
-            setDrawerOpen(false);
-            fetchEditableDrafts(previewRole).then((list) => {
-              setDrafts(list);
-              const m: Record<string, EditableDraftCard> = {};
-              for (const d of list) m[d.id] = d;
-              setMessageDraftCards(m);
-            });
-          }}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            viewMode === 'drafts'
-              ? 'bg-[#FFEAD5] text-[#7C3300]'
-              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Inbox className="w-4 h-4" />
-            <span>Borradores pendientes</span>
-          </span>
-          <span className="tabular-nums text-xs font-semibold text-[#B84D04]">{pendingDraftsCount}</span>
         </button>
       </div>
 
@@ -975,9 +963,7 @@ export const CaneliaMiniApp: React.FC = () => {
             )}
             <div className="min-w-0 flex-1">
               <h1 className="text-sm font-semibold text-[#41230F] truncate">
-                {viewMode === 'drafts'
-                  ? 'Borradores editables'
-                  : viewMode === 'scaler'
+                {viewMode === 'scaler'
                   ? 'Cambiar tamaño o porción'
                   : viewMode === 'checklist'
                   ? 'Precios por registrar'
@@ -990,32 +976,15 @@ export const CaneliaMiniApp: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={openChecklistView}
-              aria-label="Precios por registrar"
-              className={`min-h-[38px] px-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
-                viewMode === 'checklist'
-                  ? 'border-transparent bg-[#FFEAD5] text-[#7C3300]'
-                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
-              }`}
+              onClick={handleGoHome}
+              aria-label="Ir al inicio"
+              title="Ir al inicio"
+              className="h-[38px] w-[38px] rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-white flex items-center justify-center transition-colors cursor-pointer shadow-[0_2px_8px_rgba(248,128,29,0.28)]"
             >
-              <ClipboardCheck className="w-4 h-4 shrink-0" />
-              <span>{pendingChecklistCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode(viewMode === 'drafts' ? 'chat' : 'drafts')}
-              aria-label="Borradores pendientes"
-              className={`min-h-[38px] px-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
-                viewMode === 'drafts'
-                  ? 'border-transparent bg-[#FFEAD5] text-[#7C3300]'
-                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
-              }`}
-            >
-              <Inbox className="w-4 h-4 shrink-0" />
-              <span>{pendingDraftsCount}</span>
+              <Home className="w-[18px] h-[18px]" strokeWidth={2.2} />
             </button>
           </div>
         </header>
@@ -1038,26 +1007,6 @@ export const CaneliaMiniApp: React.FC = () => {
               onResolve={handleResolveChecklist}
               onDelete={handleDeleteChecklist}
             />
-          ) : viewMode === 'drafts' ? (
-            <div className="max-w-2xl mx-auto space-y-4">
-              <p className="text-xs text-[#734A2D]">
-                Aquí aparecen las compras y precios enviados desde Telegram o creados aquí. Revisa, edita si hace falta y pulsa Confirmar.
-              </p>
-              {drafts.length === 0 ? (
-                <div className="rounded-2xl border border-[#EAD2B5] bg-[#FFFBF7] p-8 text-center text-xs text-[#734A2D]">
-                  No hay borradores en este momento.
-                </div>
-              ) : (
-                drafts.map((d) => (
-                  <EditableDraftCardView
-                    key={d.id}
-                    draft={d}
-                    onConfirm={handleConfirmDraft}
-                    onCancel={handleCancelDraft}
-                  />
-                ))
-              )}
-            </div>
           ) : (
             <div className="max-w-2xl mx-auto space-y-5">
               {messages.length === 0 && !sending && (
@@ -1066,7 +1015,7 @@ export const CaneliaMiniApp: React.FC = () => {
                     <img
                       src="/logo-canelia-dark.png"
                       alt="Canelia"
-                      className="h-8 w-auto object-contain object-left mb-1"
+                      className="h-5 w-auto object-contain object-left mb-1"
                     />
                     <h2 className="text-2xl font-semibold text-[#41230F] tracking-tight text-balance">
                       Hola, {session.displayName}. ¿Qué calculamos hoy?
