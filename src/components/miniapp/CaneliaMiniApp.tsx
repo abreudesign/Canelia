@@ -15,6 +15,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import iconPresupuesto from '../../assets/images/icon_presupuesto_1798437126828.jpg';
+import iconCompras from '../../assets/images/icon_compras_1798437127240.jpg';
+import iconTamano from '../../assets/images/icon_tamano_1798437127632.jpg';
+import iconRegistrar from '../../assets/images/icon_registrar_1798437127618.jpg';
 import type {
   AssistantCardData,
   AssistantMessage,
@@ -105,6 +109,7 @@ type StarterAction = {
   label: string;
   hint: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  illustration: string;
   template?: string;
   view?: 'scaler' | 'checklist';
 };
@@ -114,24 +119,28 @@ const STARTER_ACTIONS: StarterAction[] = [
     label: 'Sacar presupuesto',
     hint: 'Escribe o pega tu receta y tamaño',
     icon: Calculator,
+    illustration: iconPresupuesto,
     template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
     label: 'Compras anteriores',
     hint: 'Cuándo y dónde compraste cada insumo',
     icon: History,
+    illustration: iconCompras,
     template: 'Compras anteriores de ',
   },
   {
     label: 'Cambiar tamaño o porción',
     hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
     icon: Scale,
+    illustration: iconTamano,
     view: 'scaler',
   },
   {
     label: 'Precios por registrar',
     hint: 'Anota precios y tamaños en el super',
     icon: ClipboardCheck,
+    illustration: iconRegistrar,
     view: 'checklist',
   },
 ];
@@ -171,6 +180,7 @@ export const CaneliaMiniApp: React.FC = () => {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [brokenStarterImages, setBrokenStarterImages] = useState<Record<string, boolean>>({});
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1027,6 +1037,7 @@ export const CaneliaMiniApp: React.FC = () => {
                   <div className="grid grid-cols-2 gap-3">
                     {starters.map((s) => {
                       const Icon = s.icon;
+                      const showFallback = Boolean(brokenStarterImages[s.label]);
                       return (
                         <button
                           key={s.label}
@@ -1036,12 +1047,26 @@ export const CaneliaMiniApp: React.FC = () => {
                             else if (s.view === 'checklist') openChecklistView();
                             else if (s.template) handlePrefillPrompt(s.template);
                           }}
-                          className="group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] bg-[#FFFBF7] hover:bg-[#FFFDF9] border border-[#E2C7A6]/80 shadow-[0_2px_10px_rgba(65,35,15,0.04)] flex flex-col justify-between min-h-[144px]"
+                          className="group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] bg-[#FFFBF7] hover:bg-[#FFFDF9] border border-[#E2C7A6]/80 shadow-[0_2px_10px_rgba(65,35,15,0.04)] flex flex-col justify-between min-h-[168px]"
                         >
-                          <span className="w-11 h-11 rounded-full bg-[#FFF0E2] text-[#B84D04] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
-                            <Icon className="w-5 h-5" strokeWidth={1.9} />
-                          </span>
-                          <div className="mt-3.5 min-w-0">
+                          <div className="w-full h-[80px] sm:h-[88px] flex items-center justify-center overflow-hidden">
+                            {showFallback ? (
+                              <span className="w-11 h-11 rounded-full bg-[#FFF0E2] text-[#B84D04] flex items-center justify-center shrink-0">
+                                <Icon className="w-5 h-5" strokeWidth={1.9} />
+                              </span>
+                            ) : (
+                              <img
+                                src={s.illustration}
+                                alt={s.label}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenStarterImages((prev) => ({ ...prev, [s.label]: true }))
+                                }
+                                className="h-full w-auto max-w-full object-contain mix-blend-multiply transition-transform duration-150 group-hover:scale-105 select-none pointer-events-none"
+                              />
+                            )}
+                          </div>
+                          <div className="mt-2.5 min-w-0">
                             <div className="text-[14px] font-semibold leading-snug text-[#41230F] flex items-center justify-between gap-2">
                               <span className="leading-tight">{s.label}</span>
                               {s.view === 'checklist' && pendingChecklistCount > 0 && (
