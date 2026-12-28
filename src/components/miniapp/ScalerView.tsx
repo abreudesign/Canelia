@@ -75,7 +75,7 @@ export const ScalerView: React.FC<{
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Buscar torta o postre del catálogo..."
-          className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#FFFBF7] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/75 focus:outline-hidden focus:border-[#F8801D]"
+          className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#FFFBF7] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/75 focus:outline-hidden focus:border-[#B89A78]"
         />
       </div>
 
@@ -100,8 +100,8 @@ export const ScalerView: React.FC<{
                 key={item.id}
                 className={`rounded-2xl border transition-colors ${
                   isExpanded
-                    ? 'border-[#F8801D] bg-[#FFFDF9] shadow-[0_4px_16px_rgba(65,35,15,0.08)]'
-                    : 'border-[#E2C7A6] bg-[#FFFBF7] hover:border-[#F8801D]/60'
+                    ? 'border-[#D5BFA5] bg-[#FFFDF9] shadow-[0_4px_16px_rgba(65,35,15,0.08)]'
+                    : 'border-[#E2C7A6] bg-[#FFFBF7] hover:border-[#D5BFA5]'
                 }`}
               >
                 <button
@@ -138,7 +138,7 @@ export const ScalerView: React.FC<{
                             key={sz.key}
                             className={`rounded-xl p-2.5 border ${
                               sz.key === activeSize
-                                ? 'border-[#F8801D] bg-[#FFF0E2]'
+                                ? 'border-transparent bg-[#FFEAD5]'
                                 : 'border-[#EAD2B5] bg-[#FBF1EB]'
                             }`}
                           >

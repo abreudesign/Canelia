@@ -104,78 +104,78 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 type StarterAction = {
+  eyebrow: string;
   label: string;
   hint: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  tileClass: string;
+  iconColorClass: string;
+  eyebrowClass: string;
+  titleClass: string;
   template?: string;
   view?: 'scaler' | 'checklist';
 };
 
-const STARTER_ADMIN: StarterAction[] = [
+const STARTER_ACTIONS: StarterAction[] = [
   {
-    label: 'Sacar presupuesto',
-    hint: 'Escribe o pega tu receta y tamaño',
+    eyebrow: 'Calcular',
+    label: 'Presupuesto',
+    hint: 'Receta y tamaño',
     icon: Calculator,
+    tileClass: 'bg-[#FFEAD5] hover:bg-[#FFE0C1]',
+    iconColorClass: 'text-[#C45304]',
+    eyebrowClass: 'text-[#8F4A17]',
+    titleClass: 'text-[#7C3300]',
     template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
-    label: 'Historial de precios',
-    hint: 'Escribe el producto para ver su Top 3',
+    eyebrow: 'Consultar',
+    label: 'Historial',
+    hint: 'Top 3 mejores precios',
     icon: History,
+    tileClass: 'bg-[#E0F4E7] hover:bg-[#D1EDD9]',
+    iconColorClass: 'text-[#178A3E]',
+    eyebrowClass: 'text-[#2D6A43]',
+    titleClass: 'text-[#105428]',
     template: 'Historial de ',
   },
   {
-    label: 'Comparar producto',
-    hint: 'Evalúa un precio frente a tu historial',
+    eyebrow: 'Evaluar',
+    label: 'Comparar',
+    hint: 'Precio en tienda',
     icon: ArrowLeftRight,
+    tileClass: 'bg-[#E4F0FC] hover:bg-[#D4E7FA]',
+    iconColorClass: 'text-[#2563EB]',
+    eyebrowClass: 'text-[#3B5B8A]',
+    titleClass: 'text-[#1E3A8A]',
     template: 'Comparar producto: ',
   },
   {
-    label: 'Cambiar tamaño o porción',
-    hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
+    eyebrow: 'Escalar torta',
+    label: 'Tamaños',
+    hint: '1/4, 1/2, 3/4 y 1 kg',
     icon: Scale,
+    tileClass: 'bg-[#FCE8EF] hover:bg-[#F9D9E4]',
+    iconColorClass: 'text-[#BE185D]',
+    eyebrowClass: 'text-[#7F3A55]',
+    titleClass: 'text-[#831843]',
     view: 'scaler',
   },
   {
+    eyebrow: 'Supermercado',
     label: 'Checklist de faltantes',
-    hint: 'Anota precios y tamaños en el super',
+    hint: 'Anota precios y tamaños',
     icon: ClipboardCheck,
+    tileClass: 'bg-[#FFF2CC] hover:bg-[#FFE9AD]',
+    iconColorClass: 'text-[#B45309]',
+    eyebrowClass: 'text-[#7A5616]',
+    titleClass: 'text-[#713F00]',
     view: 'checklist',
   },
 ];
 
-const STARTER_MAMA: StarterAction[] = [
-  {
-    label: 'Sacar presupuesto',
-    hint: 'Escribe o pega tu receta nueva',
-    icon: Calculator,
-    template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
-  },
-  {
-    label: 'Historial de precios',
-    hint: 'Escribe el producto para ver su Top 3',
-    icon: History,
-    template: 'Historial de ',
-  },
-  {
-    label: 'Comparar producto',
-    hint: 'Revisa si conviene un precio en tienda',
-    icon: ArrowLeftRight,
-    template: 'Comparar producto: ',
-  },
-  {
-    label: 'Cambiar tamaño o porción',
-    hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
-    icon: Scale,
-    view: 'scaler',
-  },
-  {
-    label: 'Checklist de faltantes',
-    hint: 'Anota precios y tamaños en el super',
-    icon: ClipboardCheck,
-    view: 'checklist',
-  },
-];
+const STARTER_ADMIN = STARTER_ACTIONS;
+const STARTER_MAMA = STARTER_ACTIONS;
 
 export const CaneliaMiniApp: React.FC = () => {
   const [session, setSession] = useState<AssistantSessionUser | null>(null);
@@ -226,7 +226,25 @@ export const CaneliaMiniApp: React.FC = () => {
   const pendingChecklistCount = checklistItems.filter((i) => i.status === 'pending').length;
 
   useEffect(() => {
+    const root = document.documentElement;
+    const hadDark = root.classList.contains('dark');
+    const prevBg = root.style.backgroundColor;
+    const prevScheme = root.style.colorScheme;
+    root.classList.remove('dark');
+    root.classList.add('light', 'miniapp-light');
+    root.style.backgroundColor = '#F3E9DD';
+    root.style.colorScheme = 'light';
     initTelegramWebAppShell();
+
+    return () => {
+      root.classList.remove('miniapp-light');
+      if (hadDark) {
+        root.classList.remove('light');
+        root.classList.add('dark');
+      }
+      root.style.backgroundColor = prevBg;
+      root.style.colorScheme = prevScheme;
+    };
   }, []);
 
   // Close quick tools popover when clicking outside
@@ -859,7 +877,7 @@ export const CaneliaMiniApp: React.FC = () => {
           onClick={openScalerView}
           className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
             viewMode === 'scaler'
-              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              ? 'bg-[#FFEAD5] text-[#7C3300]'
               : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
@@ -871,7 +889,7 @@ export const CaneliaMiniApp: React.FC = () => {
           onClick={openChecklistView}
           className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
             viewMode === 'checklist'
-              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              ? 'bg-[#FFEAD5] text-[#7C3300]'
               : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
@@ -895,7 +913,7 @@ export const CaneliaMiniApp: React.FC = () => {
           }}
           className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
             viewMode === 'drafts'
-              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              ? 'bg-[#FFEAD5] text-[#7C3300]'
               : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
@@ -918,7 +936,7 @@ export const CaneliaMiniApp: React.FC = () => {
               key={t.id}
               className={`group rounded-xl flex items-center gap-1 transition-colors ${
                 activeThread?.id === t.id && viewMode === 'chat'
-                  ? 'bg-[#FFF0E2] text-[#41230F] border border-[#F8801D]/30'
+                  ? 'bg-[#FFEAD5] text-[#41230F]'
                   : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
               }`}
             >
@@ -1036,8 +1054,8 @@ export const CaneliaMiniApp: React.FC = () => {
               aria-label="Checklist de faltantes"
               className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
                 viewMode === 'checklist'
-                  ? 'border-[#F8801D] bg-[#FFF0E2] text-[#B84D04]'
-                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:border-[#F8801D]/60'
+                  ? 'border-transparent bg-[#FFEAD5] text-[#7C3300]'
+                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
               }`}
             >
               <ClipboardCheck className="w-4 h-4" />
@@ -1049,8 +1067,8 @@ export const CaneliaMiniApp: React.FC = () => {
               aria-label="Borradores pendientes"
               className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
                 viewMode === 'drafts'
-                  ? 'border-[#F8801D] bg-[#FFF0E2] text-[#B84D04]'
-                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:border-[#F8801D]/60'
+                  ? 'border-transparent bg-[#FFEAD5] text-[#7C3300]'
+                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
               }`}
             >
               <Inbox className="w-4 h-4" />
@@ -1110,13 +1128,14 @@ export const CaneliaMiniApp: React.FC = () => {
                     <h2 className="text-2xl font-semibold text-[#41230F] tracking-tight text-balance">
                       Hola, {session.displayName}. ¿Qué calculamos hoy?
                     </h2>
-                    <p className="text-sm text-[#5E3A20] leading-relaxed max-w-xl">
-                      Conectado en vivo a tus compras, recetas y tasa BCV. Escribe o dicta tu consulta con el micrófono abajo.
+                    <p className="text-sm text-[#5E3A20] leading-relaxed">
+                      Escribe o dicta tu consulta con el micrófono
                     </p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     {starters.map((s) => {
                       const Icon = s.icon;
+                      const isWide = s.view === 'checklist';
                       return (
                         <button
                           key={s.label}
@@ -1126,21 +1145,29 @@ export const CaneliaMiniApp: React.FC = () => {
                             else if (s.view === 'checklist') openChecklistView();
                             else if (s.template) handlePrefillPrompt(s.template);
                           }}
-                          className="group min-h-[68px] p-3.5 rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] hover:border-[#F8801D] hover:bg-[#FFFDF9] flex items-center gap-3.5 text-left transition-all shadow-[0_2px_10px_rgba(65,35,15,0.04)] cursor-pointer"
+                          className={`group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] ${s.tileClass} ${
+                            isWide
+                              ? 'col-span-2 flex items-center gap-3.5 min-h-[84px]'
+                              : 'flex flex-col justify-between min-h-[144px]'
+                          }`}
                         >
-                          <span className="w-11 h-11 rounded-xl border border-[#EAD2B5] bg-[#FFF0E2] group-hover:bg-[#F8801D] text-[#B84D04] group-hover:text-[#41230F] flex items-center justify-center shrink-0 transition-colors">
-                            <Icon className="w-5 h-5" strokeWidth={1.8} />
+                          <span
+                            className={`w-12 h-12 rounded-full bg-white shadow-[0_2px_10px_rgba(65,35,15,0.06)] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${s.iconColorClass}`}
+                          >
+                            <Icon className="w-[22px] h-[22px]" strokeWidth={2} />
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-semibold text-[#41230F] flex items-center justify-between gap-2">
+                          <div className={isWide ? 'min-w-0 flex-1' : 'mt-4 min-w-0'}>
+                            <div className={`text-xs font-medium leading-tight ${s.eyebrowClass}`}>
+                              {s.eyebrow}
+                            </div>
+                            <div className={`text-[15px] font-bold leading-snug mt-0.5 flex items-center justify-between gap-2 ${s.titleClass}`}>
                               <span className="truncate">{s.label}</span>
                               {s.view === 'checklist' && pendingChecklistCount > 0 && (
-                                <span className="text-xs font-bold text-[#B84D04] tabular-nums shrink-0">
+                                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/80 text-[#8A5300] tabular-nums shrink-0">
                                   {pendingChecklistCount}
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-[#734A2D] mt-0.5 line-clamp-1">{s.hint}</div>
                           </div>
                         </button>
                       );
@@ -1235,10 +1262,10 @@ export const CaneliaMiniApp: React.FC = () => {
                   e.preventDefault();
                   handleSend();
                 }}
-                className={`relative rounded-[28px] bg-[#FFFFFF] border-[1.5px] transition-all shadow-[0_6px_24px_rgba(65,35,15,0.10)] ${
+                className={`relative rounded-[28px] bg-[#FFFFFF] border transition-all shadow-[0_6px_24px_rgba(65,35,15,0.09)] ${
                   isRecording
                     ? 'border-[#B42318] ring-2 ring-[#B42318]/15'
-                    : 'border-[#D5BFA5] focus-within:border-[#F8801D] focus-within:ring-2 focus-within:ring-[#F8801D]/20'
+                    : 'border-[#E2C7A6] focus-within:border-[#CBB092] focus-within:shadow-[0_8px_28px_rgba(65,35,15,0.13)]'
                 }`}
               >
                 {/* Text input row */}
@@ -1304,7 +1331,7 @@ export const CaneliaMiniApp: React.FC = () => {
                         </button>
                       </div>
                     ) : isTranscribing ? (
-                      <div className="flex items-center gap-1.5 px-3 h-[38px] rounded-full bg-[#FFF0E2] border border-[#F8801D]/35 text-[#B84D04] text-xs font-semibold">
+                      <div className="flex items-center gap-1.5 px-3 h-[38px] rounded-full bg-[#FFEAD5] text-[#7C3300] text-xs font-semibold">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>Transcribiendo...</span>
                       </div>

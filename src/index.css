@@ -47,6 +47,39 @@
   --text-subtle: #cbd5e1;
 }
 
+.miniapp-light,
+.miniapp-light body {
+  color-scheme: light;
+  background-color: #F3E9DD !important;
+  background-image: none !important;
+  color: #41230F !important;
+}
+
+.miniapp-light * {
+  scrollbar-width: thin;
+  scrollbar-color: #D5BFA5 #F3E9DD;
+}
+.miniapp-light ::-webkit-scrollbar-track {
+  background: #F3E9DD;
+}
+.miniapp-light ::-webkit-scrollbar-thumb {
+  background: #D5BFA5;
+  border-radius: 4px;
+}
+.miniapp-light ::-webkit-scrollbar-thumb:hover {
+  background: #B84D04;
+}
+
+.miniapp-light a:focus-visible,
+.miniapp-light button:focus-visible,
+.miniapp-light [role="button"]:focus-visible,
+.miniapp-light summary:focus-visible,
+.miniapp-light [tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid rgba(65, 35, 15, 0.28) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(226, 199, 166, 0.45) !important;
+}
+
 /* Deep Velvet Obsidian Canvas with Multi-Point Ambient Lighting (Extra High Contrast) */
 .dark body {
   background-color: #040508 !important;

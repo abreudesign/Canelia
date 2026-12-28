@@ -17,6 +17,14 @@
     <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
     <script>
       (function () {
+        var isMiniApp = window.location.pathname.indexOf('/miniapp') === 0;
+        if (isMiniApp) {
+          document.documentElement.classList.remove('dark');
+          document.documentElement.classList.add('light', 'miniapp-light');
+          document.documentElement.style.backgroundColor = '#F3E9DD';
+          document.documentElement.style.colorScheme = 'light';
+          return;
+        }
         try {
           if (localStorage.getItem('ventas_app_theme_mode_v1') !== 'dark') {
             localStorage.setItem('ventas_app_theme_mode_v1', 'dark');

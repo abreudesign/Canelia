@@ -218,8 +218,8 @@ export const BudgetCardView: React.FC<{
                 key={sec.titulo}
                 className={`rounded-xl border transition-colors ${
                   isOpen
-                    ? 'border-[#F8801D] bg-[#FFFDF9]'
-                    : 'border-[#EAD2B5] bg-[#FBF1EB] hover:border-[#F8801D]/60'
+                    ? 'border-[#D5BFA5] bg-[#FFFDF9] shadow-[0_2px_10px_rgba(65,35,15,0.06)]'
+                    : 'border-[#EAD2B5] bg-[#FBF1EB] hover:border-[#D5BFA5]'
                 }`}
               >
                 <button
@@ -340,7 +340,7 @@ export const BudgetCardView: React.FC<{
                                     }
                                   }}
                                   placeholder="Ej: 0.45 (costo USD)"
-                                  className="w-full min-h-[38px] pl-6 pr-2.5 rounded-lg border border-[#F8801D] bg-[#FFFFFF] text-xs text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden"
+                                  className="w-full min-h-[38px] pl-6 pr-2.5 rounded-lg border border-[#D5BFA5] bg-[#FFFFFF] text-xs text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden focus:border-[#B84D04]"
                                 />
                               </div>
                               <button
@@ -633,7 +633,7 @@ export const PriceHistoryCardView: React.FC<{
                 type="button"
                 disabled={disabled}
                 onClick={() => onQuickPrompt(s.prompt)}
-                className="min-h-[44px] px-3.5 rounded-xl border border-[#E2C7A6] bg-[#FBF1EB] hover:border-[#F8801D] hover:bg-[#FFF0E2] disabled:opacity-45 text-xs font-semibold text-[#41230F] transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FFEAD5] hover:bg-[#FFE0C1] disabled:opacity-45 text-xs font-semibold text-[#7C3300] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {s.label}
               </button>
@@ -671,7 +671,7 @@ export const DisambiguationCardView: React.FC<{
             type="button"
             disabled={disabled}
             onClick={() => onQuickPrompt?.(opt.prompt)}
-            className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border border-[#EAD2B5] bg-[#FBF1EB] hover:border-[#F8801D] hover:bg-[#FFF0E2] disabled:opacity-45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+            className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl bg-[#FBF1EB] hover:bg-[#FFEAD5] disabled:opacity-45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
           >
             <div className="min-w-0">
               <div className="text-sm font-semibold text-[#41230F] truncate">{opt.label}</div>
@@ -841,7 +841,7 @@ export const EditableDraftCardView: React.FC<{
     .reduce((acc, i) => acc + (Number(i.costoUSD) || 0), 0);
 
   return (
-    <div className="rounded-2xl border border-[#F8801D]/60 bg-[#FFF8F1] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.06)]">
+    <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFF8F1] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.06)]">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-[#B84D04]">

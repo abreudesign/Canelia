@@ -100,7 +100,7 @@ export const MissingChecklistView: React.FC<{
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="Agregar insumo para buscar (ej. vainilla, canela...)"
-          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#FFFBF7] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/75 focus:outline-hidden focus:border-[#F8801D]"
+          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#FFFBF7] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/75 focus:outline-hidden focus:border-[#B89A78]"
         />
         <button
           type="submit"
@@ -172,7 +172,7 @@ export const MissingChecklistView: React.FC<{
                   isResolved
                     ? 'border-[#B8DFC5] bg-[#EAF6EE]/70'
                     : isEditing
-                    ? 'border-[#F8801D] bg-[#FFFDF9] shadow-[0_4px_16px_rgba(65,35,15,0.08)]'
+                    ? 'border-[#D5BFA5] bg-[#FFFDF9] shadow-[0_4px_16px_rgba(65,35,15,0.08)]'
                     : 'border-[#E2C7A6] bg-[#FFFBF7]'
                 }`}
               >
@@ -209,7 +209,7 @@ export const MissingChecklistView: React.FC<{
                         className={`min-h-[40px] px-3 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                           isResolved
                             ? 'border border-[#D5BFA5] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
-                            : 'bg-[#FFF0E2] border border-[#F8801D]/60 text-[#B84D04] hover:bg-[#F8801D] hover:text-[#41230F]'
+                            : 'bg-[#FFEAD5] text-[#7C3300] hover:bg-[#F8801D] hover:text-[#41230F]'
                         }`}
                       >
                         {isResolved ? 'Actualizar' : 'Anotar precio'}
@@ -240,7 +240,7 @@ export const MissingChecklistView: React.FC<{
                           value={priceInput}
                           onChange={(e) => setPriceInput(e.target.value)}
                           placeholder={currency === 'USD' ? 'Ej: 1.45' : 'Ej: 1380'}
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden focus:border-[#B89A78]"
                         />
                       </div>
                       <div>
@@ -270,7 +270,7 @@ export const MissingChecklistView: React.FC<{
                           value={sizeInput}
                           onChange={(e) => setSizeInput(e.target.value)}
                           placeholder="Ej: 395 g, 1 kg, 500 ml"
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#B89A78]"
                         />
                       </div>
                       <div>
@@ -280,7 +280,7 @@ export const MissingChecklistView: React.FC<{
                           value={supplierInput}
                           onChange={(e) => setSupplierInput(e.target.value)}
                           placeholder="Ej: SATURNO"
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#B89A78]"
                         />
                       </div>
                     </div>
