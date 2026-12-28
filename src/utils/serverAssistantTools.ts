@@ -821,7 +821,7 @@ export async function executeAssistantTool(
             id: 'azucar_blanca',
             label: 'Azúcar blanca',
             queryValue: 'azúcar blanca',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar blanca',
+            prompt: 'Compras anteriores de azúcar blanca',
             unitFallback: 'kg',
             match: (n) =>
               /\bazucar\b/.test(n) &&
@@ -831,7 +831,7 @@ export async function executeAssistantTool(
             id: 'azucar_morena',
             label: 'Azúcar morena',
             queryValue: 'azúcar morena',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar morena',
+            prompt: 'Compras anteriores de azúcar morena',
             unitFallback: 'kg',
             match: (n) => /\bazucar\b/.test(n) && /\bmorena\b/.test(n),
           },
@@ -839,7 +839,7 @@ export async function executeAssistantTool(
             id: 'azucar_glass',
             label: 'Azúcar glass / pulverizada',
             queryValue: 'azúcar glass',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de azúcar glass',
+            prompt: 'Compras anteriores de azúcar glass',
             unitFallback: 'kg',
             match: (n) =>
               /\bazucar\b/.test(n) && /\b(glass|glas|pulverizada|impalpable)\b/.test(n),
@@ -858,7 +858,7 @@ export async function executeAssistantTool(
             id: 'harina_leudante',
             label: 'Harina leudante',
             queryValue: 'harina leudante',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina leudante',
+            prompt: 'Compras anteriores de harina leudante',
             unitFallback: 'kg',
             match: (n) => /\bharina\b/.test(n) && /\b(leudante|morada|morado)\b/.test(n),
           },
@@ -866,7 +866,7 @@ export async function executeAssistantTool(
             id: 'harina_todo_uso',
             label: 'Harina todo uso',
             queryValue: 'harina todo uso',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina todo uso',
+            prompt: 'Compras anteriores de harina todo uso',
             unitFallback: 'kg',
             match: (n) => /\bharina\b/.test(n) && /\b(todo\s*uso|verde)\b/.test(n),
           },
@@ -874,7 +874,7 @@ export async function executeAssistantTool(
             id: 'harina_otras',
             label: 'Harina de trigo (sin especificar tipo)',
             queryValue: 'harina de trigo',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de harina de trigo general',
+            prompt: 'Compras anteriores de harina de trigo general',
             unitFallback: 'kg',
             match: (n) =>
               /\bharina\b/.test(n) &&
@@ -894,7 +894,7 @@ export async function executeAssistantTool(
             id: 'leche_polvo',
             label: 'Leche en polvo',
             queryValue: 'leche en polvo',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche en polvo',
+            prompt: 'Compras anteriores de leche en polvo',
             unitFallback: 'kg',
             match: (n) => /\bleche\b/.test(n) && /\b(polvo|purisima|catatumbo)\b/.test(n),
           },
@@ -902,7 +902,7 @@ export async function executeAssistantTool(
             id: 'leche_condensada',
             label: 'Leche condensada',
             queryValue: 'leche condensada',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche condensada',
+            prompt: 'Compras anteriores de leche condensada',
             unitFallback: 'c/u',
             unitMode: 'unit',
             match: (n) => /\bleche\b/.test(n) && /\bcondensada\b/.test(n),
@@ -911,7 +911,7 @@ export async function executeAssistantTool(
             id: 'leche_liquida',
             label: 'Leche líquida (deslactosada / descremada)',
             queryValue: 'leche líquida',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de leche líquida',
+            prompt: 'Compras anteriores de leche líquida',
             unitFallback: 'L',
             match: (n) =>
               /\bleche\b/.test(n) &&
@@ -921,7 +921,7 @@ export async function executeAssistantTool(
             id: 'crema_leche',
             label: 'Crema de leche',
             queryValue: 'crema de leche',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
+            prompt: 'Compras anteriores de crema de leche',
             unitFallback: 'c/u',
             unitMode: 'unit',
             match: (n) => /\bcrema\b/.test(n) && /\bleche\b/.test(n),
@@ -939,7 +939,7 @@ export async function executeAssistantTool(
             id: 'crema_leche',
             label: 'Crema de leche',
             queryValue: 'crema de leche',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
+            prompt: 'Compras anteriores de crema de leche',
             unitFallback: 'c/u',
             unitMode: 'unit',
             match: (n) => /\bcrema\b/.test(n) && /\b(leche|tres\s*leches|natulac|pastorena)\b/.test(n),
@@ -948,7 +948,7 @@ export async function executeAssistantTool(
             id: 'queso_crema',
             label: 'Queso crema',
             queryValue: 'queso crema',
-            prompt: 'Muéstrame el historial y Top 3 mejores precios de queso crema',
+            prompt: 'Compras anteriores de queso crema',
             unitFallback: 'kg',
             match: (n) => /\bqueso\b/.test(n) && /\bcrema\b/.test(n),
           },
@@ -1402,7 +1402,7 @@ export async function executeAssistantTool(
       seenLabels.add(normLbl);
       sugerencias.push({
         label,
-        prompt: `Muéstrame el historial y Top 3 mejores precios de ${queryText}`,
+        prompt: `Compras anteriores de ${queryText}`,
       });
     };
 

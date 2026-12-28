@@ -87,7 +87,7 @@ export const MissingChecklistView: React.FC<{
   return (
     <div className="max-w-2xl mx-auto space-y-4">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold text-[#41230F]">Checklist de faltantes</h2>
+        <h2 className="text-lg font-semibold text-[#41230F]">Precios por registrar</h2>
         <p className="text-xs text-[#5E3A20] leading-relaxed">
           Insumos sin precio confirmado en tus recetas o agregados por ti. Cuando estés en el supermercado, anota su precio, tamaño y tienda para guardarlos en Firebase.
         </p>
