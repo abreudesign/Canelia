@@ -50,8 +50,8 @@ export function initTelegramWebAppShell(): void {
     if (!tg) return;
     tg.ready?.();
     tg.expand?.();
-    tg.setHeaderColor?.('#040508');
-    tg.setBackgroundColor?.('#040508');
+    tg.setHeaderColor?.('#FBF1EB');
+    tg.setBackgroundColor?.('#F3E9DD');
   } catch {
     // Non-Telegram browser environment
   }
@@ -228,6 +228,25 @@ export async function deleteChecklistItem(
     headers: buildHeaders(previewRole),
   });
   return res.ok;
+}
+
+export async function transcribeVoiceNote(
+  payload: { audioBase64: string; mimeType: string },
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; text?: string; error?: string }> {
+  const res = await fetch('/api/assistant/transcribe', {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: data?.error || `Error al transcribir audio (${res.status})`,
+    };
+  }
+  return data;
 }
 
 export async function streamAssistantChat(params: {

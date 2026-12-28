@@ -7,9 +7,13 @@ import {
   ClipboardCheck,
   History,
   Inbox,
+  Loader2,
   Menu,
   MessageSquarePlus,
+  Mic,
+  Plus,
   Scale,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -39,6 +43,7 @@ import {
   removeAssistantThread,
   resolveChecklistItem,
   streamAssistantChat,
+  transcribeVoiceNote,
   triggerHaptic,
 } from './assistantApi';
 import {
@@ -56,13 +61,46 @@ function renderLightMarkdown(text: string): React.ReactNode[] {
   const parts = (text || '').split(/(\*\*[^*]+\*\*)/g);
   return parts.map((p, idx) =>
     p.startsWith('**') && p.endsWith('**') ? (
-      <strong key={idx} className="font-semibold text-white">
+      <strong key={idx} className="font-semibold text-[#41230F]">
         {p.slice(2, -2)}
       </strong>
     ) : (
       <React.Fragment key={idx}>{p}</React.Fragment>
     )
   );
+}
+
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function pickSupportedAudioMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',').pop() || '' : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el audio grabado.'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 type StarterAction = {
@@ -159,6 +197,7 @@ export const CaneliaMiniApp: React.FC = () => {
   const [streamingDrafts, setStreamingDrafts] = useState<EditableDraftCard[]>([]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'chat' | 'drafts' | 'scaler' | 'checklist'>('chat');
 
   const [scalerItems, setScalerItems] = useState<CatalogScalerProduct[]>([]);
@@ -166,14 +205,57 @@ export const CaneliaMiniApp: React.FC = () => {
   const [checklistItems, setChecklistItems] = useState<MissingPriceChecklistItem[]>([]);
   const [checklistLoading, setChecklistLoading] = useState(false);
 
+  // Voice recording & transcription state
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const speechRecognitionRef = useRef<any>(null);
+  const cancelRecordingRef = useRef<boolean>(false);
 
   const pendingDraftsCount = drafts.filter((d) => d.status === 'pending').length;
   const pendingChecklistCount = checklistItems.filter((i) => i.status === 'pending').length;
 
   useEffect(() => {
     initTelegramWebAppShell();
+  }, []);
+
+  // Close quick tools popover when clicking outside
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(ev.target as Node)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [toolsMenuOpen]);
+
+  // Clean up any active microphone stream on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (speechRecognitionRef.current) {
+        try {
+          speechRecognitionRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -230,6 +312,219 @@ export const CaneliaMiniApp: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, streamingText, streamingCards, statusText]);
 
+  const resizeTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(el.scrollHeight, 148);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 148 ? 'auto' : 'hidden';
+  };
+
+  const appendTranscriptToInput = (transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean) return;
+    setInput((prev) => {
+      const merged = prev.trim() ? `${prev.trim()} ${clean}` : clean;
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        resizeTextarea(el);
+        el.setSelectionRange(merged.length, merged.length);
+      });
+      return merged;
+    });
+  };
+
+  const clearRecordTimer = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setRecordSeconds(0);
+  };
+
+  const releaseMicStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const stopRecordingAndTranscribe = () => {
+    triggerHaptic('light');
+    cancelRecordingRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearRecordTimer();
+      return;
+    }
+    if (speechRecognitionRef.current) {
+      try {
+        speechRecognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      speechRecognitionRef.current = null;
+      setIsRecording(false);
+      clearRecordTimer();
+    }
+  };
+
+  const cancelRecording = () => {
+    triggerHaptic('light');
+    cancelRecordingRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    if (speechRecognitionRef.current) {
+      try {
+        speechRecognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      speechRecognitionRef.current = null;
+    }
+    releaseMicStream();
+    clearRecordTimer();
+    setIsRecording(false);
+    setVoiceError(null);
+  };
+
+  const startVoiceRecording = async () => {
+    if (sending || isTranscribing) return;
+    setVoiceError(null);
+    setToolsMenuOpen(false);
+    triggerHaptic('light');
+
+    // Primary path: MediaRecorder -> server-side gemini-3.5-transcribe (works reliably in Telegram WebView / iOS / Android)
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        audioChunksRef.current = [];
+        cancelRecordingRef.current = false;
+
+        const mimeType = pickSupportedAudioMimeType();
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            audioChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          releaseMicStream();
+          clearRecordTimer();
+          setIsRecording(false);
+
+          if (cancelRecordingRef.current) {
+            audioChunksRef.current = [];
+            return;
+          }
+
+          const resolvedMime = recorder.mimeType || mimeType || 'audio/webm';
+          const blob = new Blob(audioChunksRef.current, { type: resolvedMime });
+          audioChunksRef.current = [];
+
+          if (blob.size < 400) {
+            setVoiceError('La grabación fue muy corta. Intenta hablar al menos 1 segundo.');
+            return;
+          }
+
+          setIsTranscribing(true);
+          try {
+            const base64 = await blobToBase64(blob);
+            const result = await transcribeVoiceNote(
+              { audioBase64: base64, mimeType: resolvedMime },
+              previewRole
+            );
+            if (result.ok && result.text) {
+              triggerHaptic('success');
+              appendTranscriptToInput(result.text);
+            } else {
+              triggerHaptic('error');
+              setVoiceError(result.error || 'No se pudo transcribir el audio.');
+            }
+          } catch (err: any) {
+            triggerHaptic('error');
+            setVoiceError(err?.message || 'Error enviando el audio para transcribir.');
+          } finally {
+            setIsTranscribing(false);
+          }
+        };
+
+        recorder.start(250);
+        setIsRecording(true);
+        setRecordSeconds(0);
+        recordTimerRef.current = window.setInterval(() => {
+          setRecordSeconds((prev) => {
+            const next = prev + 1;
+            // Safety cap at 90s for fast transcription
+            if (next >= 90 && mediaRecorderRef.current?.state === 'recording') {
+              mediaRecorderRef.current.stop();
+            }
+            return next;
+          });
+        }, 1000);
+        return;
+      } catch (err: any) {
+        releaseMicStream();
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          setVoiceError('Permiso de micrófono denegado. Actívalo en los ajustes de tu navegador o Telegram.');
+          return;
+        }
+        // Fall through to SpeechRecognition if MediaRecorder setup failed
+      }
+    }
+
+    // Fallback: browser Web Speech API
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = 'es-VE';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        speechRecognitionRef.current = rec;
+
+        rec.onresult = (event: any) => {
+          const transcript = event?.results?.[0]?.[0]?.transcript || '';
+          if (transcript) {
+            triggerHaptic('success');
+            appendTranscriptToInput(transcript);
+          }
+        };
+        rec.onerror = () => {
+          setVoiceError('No se pudo escuchar el audio. Intenta de nuevo.');
+          setIsRecording(false);
+          clearRecordTimer();
+        };
+        rec.onend = () => {
+          speechRecognitionRef.current = null;
+          setIsRecording(false);
+          clearRecordTimer();
+        };
+
+        rec.start();
+        setIsRecording(true);
+        setRecordSeconds(0);
+        recordTimerRef.current = window.setInterval(() => {
+          setRecordSeconds((prev) => prev + 1);
+        }, 1000);
+        return;
+      } catch {
+        setVoiceError('El dictado por voz no está disponible en este dispositivo.');
+        return;
+      }
+    }
+
+    setVoiceError('Este navegador o WebView no permite grabar audio.');
+  };
+
   const handleSelectThread = async (threadId: string) => {
     triggerHaptic('light');
     setDrawerOpen(false);
@@ -256,6 +551,7 @@ export const CaneliaMiniApp: React.FC = () => {
   const openScalerView = async () => {
     triggerHaptic('light');
     setDrawerOpen(false);
+    setToolsMenuOpen(false);
     setViewMode('scaler');
     setScalerLoading(true);
     try {
@@ -271,6 +567,7 @@ export const CaneliaMiniApp: React.FC = () => {
   const openChecklistView = async () => {
     triggerHaptic('light');
     setDrawerOpen(false);
+    setToolsMenuOpen(false);
     setViewMode('checklist');
     setChecklistLoading(true);
     try {
@@ -326,14 +623,13 @@ export const CaneliaMiniApp: React.FC = () => {
   const handlePrefillPrompt = (template: string) => {
     triggerHaptic('light');
     setViewMode('chat');
+    setToolsMenuOpen(false);
     setInput(template);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-      el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
+      resizeTextarea(el);
       el.setSelectionRange(template.length, template.length);
     });
   };
@@ -354,6 +650,8 @@ export const CaneliaMiniApp: React.FC = () => {
 
     triggerHaptic('light');
     setViewMode('chat');
+    setToolsMenuOpen(false);
+    setVoiceError(null);
     setInput('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -492,15 +790,15 @@ export const CaneliaMiniApp: React.FC = () => {
 
   if (loadingSession) {
     return (
-      <div className="min-h-[100dvh] bg-[#040508] text-slate-200 flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[#F3E9DD] text-[#41230F] flex items-center justify-center p-6">
         <div className="text-center space-y-4">
           <img
-            src="/logo-canelia-white-256.png"
+            src="/logo-canelia-dark.png"
             alt="Canelia"
-            className="h-8 w-auto mx-auto object-contain opacity-95"
+            className="h-8 w-auto mx-auto object-contain"
           />
           <div className="w-7 h-7 mx-auto rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
-          <div className="text-xs text-slate-400">Abriendo asistente...</div>
+          <div className="text-xs font-medium text-[#734A2D]">Abriendo asistente...</div>
         </div>
       </div>
     );
@@ -508,15 +806,15 @@ export const CaneliaMiniApp: React.FC = () => {
 
   if (authError || !session) {
     return (
-      <div className="min-h-[100dvh] bg-[#040508] text-slate-100 flex items-center justify-center p-6">
-        <div className="max-w-sm w-full rounded-2xl border border-white/10 bg-[#0d1018] p-6 text-center space-y-3">
+      <div className="min-h-[100dvh] bg-[#F3E9DD] text-[#41230F] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-6 text-center space-y-3 shadow-[0_8px_28px_rgba(65,35,15,0.08)]">
           <img
-            src="/logo-canelia-white-256.png"
+            src="/logo-canelia-dark.png"
             alt="Canelia"
-            className="h-7 w-auto mx-auto object-contain opacity-95 mb-1"
+            className="h-7 w-auto mx-auto object-contain mb-1"
           />
-          <h1 className="text-lg font-semibold text-white">Acceso restringido</h1>
-          <p className="text-xs text-slate-400 leading-relaxed">{authError}</p>
+          <h1 className="text-lg font-semibold text-[#41230F]">Acceso restringido</h1>
+          <p className="text-xs text-[#734A2D] leading-relaxed">{authError}</p>
         </div>
       </div>
     );
@@ -525,33 +823,33 @@ export const CaneliaMiniApp: React.FC = () => {
   const starters = session.role === 'admin' ? STARTER_ADMIN : STARTER_MAMA;
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#090b10]">
-      <div className="p-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+    <div className="flex flex-col h-full bg-[#FBF1EB]">
+      <div className="p-4 border-b border-[#EAD2B5] flex items-center justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <img
-            src="/logo-canelia-white-256.png"
+            src="/logo-canelia-dark.png"
             alt="Canelia"
             className="h-6 w-auto object-contain object-left"
           />
-          <div className="text-xs text-slate-400 truncate">
+          <div className="text-xs text-[#734A2D] truncate">
             {session.displayName} · {session.role === 'admin' ? 'Admin' : 'Cocina y compras'}
           </div>
         </div>
         <button
           type="button"
           onClick={() => setDrawerOpen(false)}
-          className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white"
+          className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-[#734A2D] hover:text-[#41230F] cursor-pointer"
           aria-label="Cerrar menú"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <div className="p-3 space-y-1.5 border-b border-white/[0.07]">
+      <div className="p-3 space-y-1.5 border-b border-[#EAD2B5]">
         <button
           type="button"
           onClick={handleNewChat}
-          className="w-full min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+          className="w-full min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <MessageSquarePlus className="w-4 h-4" />
           <span>Nueva conversación</span>
@@ -559,10 +857,10 @@ export const CaneliaMiniApp: React.FC = () => {
         <button
           type="button"
           onClick={openScalerView}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors ${
+          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
             viewMode === 'scaler'
-              ? 'bg-white/10 text-white'
-              : 'text-slate-300 hover:bg-white/[0.05]'
+              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
           <Scale className="w-4 h-4" />
@@ -571,17 +869,17 @@ export const CaneliaMiniApp: React.FC = () => {
         <button
           type="button"
           onClick={openChecklistView}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors ${
+          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
             viewMode === 'checklist'
-              ? 'bg-white/10 text-white'
-              : 'text-slate-300 hover:bg-white/[0.05]'
+              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
           <span className="flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4" />
             <span>Checklist de faltantes</span>
           </span>
-          <span className="tabular-nums text-xs text-amber-400">{pendingChecklistCount}</span>
+          <span className="tabular-nums text-xs font-semibold text-[#B84D04]">{pendingChecklistCount}</span>
         </button>
         <button
           type="button"
@@ -595,23 +893,23 @@ export const CaneliaMiniApp: React.FC = () => {
               setMessageDraftCards(m);
             });
           }}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors ${
+          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
             viewMode === 'drafts'
-              ? 'bg-white/10 text-white'
-              : 'text-slate-300 hover:bg-white/[0.05]'
+              ? 'bg-[#FFF0E2] text-[#B84D04] border border-[#F8801D]/35'
+              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
           }`}
         >
           <span className="flex items-center gap-2">
             <Inbox className="w-4 h-4" />
             <span>Borradores pendientes</span>
           </span>
-          <span className="tabular-nums text-xs text-[#F8801D]">{pendingDraftsCount}</span>
+          <span className="tabular-nums text-xs font-semibold text-[#B84D04]">{pendingDraftsCount}</span>
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {threads.length === 0 ? (
-          <div className="p-4 text-xs text-slate-500 text-center">
+          <div className="p-4 text-xs text-[#734A2D] text-center">
             Aún no hay conversaciones guardadas.
           </div>
         ) : (
@@ -620,17 +918,17 @@ export const CaneliaMiniApp: React.FC = () => {
               key={t.id}
               className={`group rounded-xl flex items-center gap-1 transition-colors ${
                 activeThread?.id === t.id && viewMode === 'chat'
-                  ? 'bg-white/10 text-white'
-                  : 'text-slate-300 hover:bg-white/[0.04]'
+                  ? 'bg-[#FFF0E2] text-[#41230F] border border-[#F8801D]/30'
+                  : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
               }`}
             >
               <button
                 type="button"
                 onClick={() => handleSelectThread(t.id)}
-                className="flex-1 min-h-[44px] px-3 py-2 text-left min-w-0"
+                className="flex-1 min-h-[44px] px-3 py-2 text-left min-w-0 cursor-pointer"
               >
-                <div className="text-xs font-medium truncate">{t.title}</div>
-                <div className="text-[11px] text-slate-500 truncate">
+                <div className="text-xs font-semibold truncate">{t.title}</div>
+                <div className="text-[11px] text-[#734A2D] truncate">
                   {t.lastMessagePreview || 'Sin mensajes'}
                 </div>
               </button>
@@ -638,7 +936,7 @@ export const CaneliaMiniApp: React.FC = () => {
                 type="button"
                 onClick={() => handleDeleteThread(t.id)}
                 aria-label="Eliminar conversación"
-                className="min-h-[40px] min-w-[36px] flex items-center justify-center text-slate-500 hover:text-rose-400"
+                className="min-h-[40px] min-w-[36px] flex items-center justify-center text-[#734A2D] hover:text-[#B42318] cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -648,16 +946,16 @@ export const CaneliaMiniApp: React.FC = () => {
       </div>
 
       {session.isPreviewMode && (
-        <div className="p-3 border-t border-white/[0.07] space-y-1.5">
-          <div className="text-[11px] text-slate-400">Simular rol (vista previa)</div>
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-white/[0.04]">
+        <div className="p-3 border-t border-[#EAD2B5] space-y-1.5">
+          <div className="text-[11px] text-[#734A2D]">Simular rol (vista previa)</div>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F3E9DD]">
             {(['admin', 'mama'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setPreviewRole(r)}
-                className={`min-h-[36px] rounded-md text-xs font-medium transition-colors ${
-                  previewRole === r ? 'bg-[#F8801D] text-[#040508]' : 'text-slate-300'
+                className={`min-h-[36px] rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  previewRole === r ? 'bg-[#F8801D] text-[#41230F]' : 'text-[#5E3A20]'
                 }`}
               >
                 {r === 'admin' ? 'Admin' : 'Mamá'}
@@ -670,37 +968,37 @@ export const CaneliaMiniApp: React.FC = () => {
   );
 
   return (
-    <div className="h-[100dvh] w-full bg-[#040508] text-slate-100 flex overflow-hidden">
+    <div className="h-[100dvh] w-full bg-[#F3E9DD] text-[#41230F] flex overflow-hidden">
       {/* Desktop persistent sidebar */}
-      <aside className="hidden lg:block w-72 shrink-0 border-r border-white/[0.07]">
+      <aside className="hidden lg:block w-72 shrink-0 border-r border-[#EAD2B5]">
         {sidebarContent}
       </aside>
 
       {/* Mobile drawer */}
       {drawerOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="w-80 max-w-[85vw] h-full border-r border-white/10 shadow-2xl">
+          <div className="w-80 max-w-[85vw] h-full border-r border-[#E2C7A6] shadow-2xl">
             {sidebarContent}
           </div>
           <button
             type="button"
             aria-label="Cerrar fondo"
             onClick={() => setDrawerOpen(false)}
-            className="flex-1 bg-black/60"
+            className="flex-1 bg-[#41230F]/35 backdrop-blur-[1px]"
           />
         </div>
       )}
 
       {/* Main chat area */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
-        {/* Compact sticky header (<= 56px) */}
-        <header className="h-14 shrink-0 px-3 sm:px-5 border-b border-white/[0.07] bg-[#040508]/95 backdrop-blur-md flex items-center justify-between gap-3">
+        {/* Compact sticky header */}
+        <header className="h-14 shrink-0 px-3 sm:px-5 border-b border-[#EAD2B5] bg-[#FBF1EB]/95 backdrop-blur-md flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Abrir historial"
-              className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-300 hover:text-white"
+              className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center text-[#5E3A20] hover:text-[#41230F] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -709,13 +1007,13 @@ export const CaneliaMiniApp: React.FC = () => {
                 type="button"
                 onClick={() => setViewMode('chat')}
                 aria-label="Volver al chat"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-300 hover:text-white"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-[#5E3A20] hover:text-[#41230F] cursor-pointer"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
             )}
             <div className="min-w-0">
-              <h1 className="text-sm font-semibold text-white truncate">
+              <h1 className="text-sm font-semibold text-[#41230F] truncate">
                 {viewMode === 'drafts'
                   ? 'Borradores editables'
                   : viewMode === 'scaler'
@@ -724,7 +1022,7 @@ export const CaneliaMiniApp: React.FC = () => {
                   ? 'Checklist de faltantes'
                   : activeThread?.title || 'Asistente Canelia'}
               </h1>
-              <div className="text-[11px] text-slate-400 truncate tabular-nums">
+              <div className="text-[11px] text-[#734A2D] truncate tabular-nums">
                 BCV {session.usdRate.toFixed(2).replace('.', ',')} Bs/$ ·{' '}
                 {session.role === 'admin' ? 'Admin' : 'Cocina y compras'}
               </div>
@@ -736,10 +1034,10 @@ export const CaneliaMiniApp: React.FC = () => {
               type="button"
               onClick={openChecklistView}
               aria-label="Checklist de faltantes"
-              className={`min-h-[40px] px-2.5 rounded-xl border text-xs whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums ${
+              className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
                 viewMode === 'checklist'
-                  ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
-                  : 'border-white/10 text-slate-200 hover:bg-white/[0.05]'
+                  ? 'border-[#F8801D] bg-[#FFF0E2] text-[#B84D04]'
+                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:border-[#F8801D]/60'
               }`}
             >
               <ClipboardCheck className="w-4 h-4" />
@@ -749,10 +1047,10 @@ export const CaneliaMiniApp: React.FC = () => {
               type="button"
               onClick={() => setViewMode(viewMode === 'drafts' ? 'chat' : 'drafts')}
               aria-label="Borradores pendientes"
-              className={`min-h-[40px] px-2.5 rounded-xl border text-xs whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums ${
+              className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums cursor-pointer transition-colors ${
                 viewMode === 'drafts'
-                  ? 'border-[#F8801D]/50 bg-[#F8801D]/10 text-[#F8801D]'
-                  : 'border-white/10 text-slate-200 hover:bg-white/[0.05]'
+                  ? 'border-[#F8801D] bg-[#FFF0E2] text-[#B84D04]'
+                  : 'border-[#E2C7A6] bg-[#FFFBF7] text-[#5E3A20] hover:border-[#F8801D]/60'
               }`}
             >
               <Inbox className="w-4 h-4" />
@@ -781,11 +1079,11 @@ export const CaneliaMiniApp: React.FC = () => {
             />
           ) : viewMode === 'drafts' ? (
             <div className="max-w-2xl mx-auto space-y-4">
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#734A2D]">
                 Aquí aparecen las compras y precios enviados desde Telegram o creados aquí. Revisa, edita si hace falta y pulsa Confirmar.
               </p>
               {drafts.length === 0 ? (
-                <div className="rounded-2xl border border-white/[0.08] bg-[#0d1018] p-8 text-center text-xs text-slate-400">
+                <div className="rounded-2xl border border-[#EAD2B5] bg-[#FFFBF7] p-8 text-center text-xs text-[#734A2D]">
                   No hay borradores en este momento.
                 </div>
               ) : (
@@ -802,21 +1100,21 @@ export const CaneliaMiniApp: React.FC = () => {
           ) : (
             <div className="max-w-2xl mx-auto space-y-5">
               {messages.length === 0 && !sending && (
-                <div className="pt-4 pb-4 space-y-5">
+                <div className="pt-3 pb-4 space-y-5">
                   <div className="space-y-2">
                     <img
-                      src="/logo-canelia-white-256.png"
+                      src="/logo-canelia-dark.png"
                       alt="Canelia"
                       className="h-8 w-auto object-contain object-left mb-1"
                     />
-                    <h2 className="text-2xl font-semibold text-white tracking-tight text-balance">
+                    <h2 className="text-2xl font-semibold text-[#41230F] tracking-tight text-balance">
                       Hola, {session.displayName}. ¿Qué calculamos hoy?
                     </h2>
-                    <p className="text-sm text-slate-400 leading-relaxed max-w-xl">
-                      Conectado en vivo a tus compras, recetas y tasa BCV. Toda compra, precio o receta nueva se muestra en tarjeta editable antes de guardar.
+                    <p className="text-sm text-[#5E3A20] leading-relaxed max-w-xl">
+                      Conectado en vivo a tus compras, recetas y tasa BCV. Escribe o dicta tu consulta con el micrófono abajo.
                     </p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {starters.map((s) => {
                       const Icon = s.icon;
                       return (
@@ -828,21 +1126,21 @@ export const CaneliaMiniApp: React.FC = () => {
                             else if (s.view === 'checklist') openChecklistView();
                             else if (s.template) handlePrefillPrompt(s.template);
                           }}
-                          className="group min-h-[60px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                          className="group min-h-[68px] p-3.5 rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] hover:border-[#F8801D] hover:bg-[#FFFDF9] flex items-center gap-3.5 text-left transition-all shadow-[0_2px_10px_rgba(65,35,15,0.04)] cursor-pointer"
                         >
-                          <span className="w-10 h-10 rounded-xl border border-white/[0.07] bg-white/[0.03] group-hover:border-[#F8801D]/35 group-hover:bg-[#F8801D]/[0.08] text-slate-300 group-hover:text-[#F8801D] flex items-center justify-center shrink-0 transition-colors">
-                            <Icon className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                          <span className="w-11 h-11 rounded-xl border border-[#EAD2B5] bg-[#FFF0E2] group-hover:bg-[#F8801D] text-[#B84D04] group-hover:text-[#41230F] flex items-center justify-center shrink-0 transition-colors">
+                            <Icon className="w-5 h-5" strokeWidth={1.8} />
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium text-white flex items-center justify-between gap-2">
+                            <div className="text-sm font-semibold text-[#41230F] flex items-center justify-between gap-2">
                               <span className="truncate">{s.label}</span>
                               {s.view === 'checklist' && pendingChecklistCount > 0 && (
-                                <span className="text-xs font-semibold text-amber-400 tabular-nums shrink-0">
+                                <span className="text-xs font-bold text-[#B84D04] tabular-nums shrink-0">
                                   {pendingChecklistCount}
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.hint}</div>
+                            <div className="text-xs text-[#734A2D] mt-0.5 line-clamp-1">{s.hint}</div>
                           </div>
                         </button>
                       );
@@ -857,7 +1155,7 @@ export const CaneliaMiniApp: React.FC = () => {
                   className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}
                 >
                   {msg.role === 'user' ? (
-                    <div className="max-w-[85%] rounded-2xl bg-[#F8801D] text-[#040508] px-4 py-2.5 text-sm font-medium whitespace-pre-wrap leading-relaxed">
+                    <div className="max-w-[85%] rounded-2xl bg-[#F8801D] text-[#41230F] px-4 py-2.5 text-sm font-semibold whitespace-pre-wrap leading-relaxed shadow-[0_2px_8px_rgba(248,128,29,0.25)]">
                       {msg.text}
                     </div>
                   ) : (
@@ -877,7 +1175,7 @@ export const CaneliaMiniApp: React.FC = () => {
                       })}
                       <div
                         className={`text-sm leading-relaxed whitespace-pre-wrap ${
-                          msg.error ? 'text-rose-300' : 'text-slate-200'
+                          msg.error ? 'text-[#B42318] font-medium' : 'text-[#41230F]'
                         }`}
                       >
                         {renderLightMarkdown(msg.text)}
@@ -899,10 +1197,10 @@ export const CaneliaMiniApp: React.FC = () => {
                     />
                   ))}
                   {statusText && (
-                    <div className="text-xs text-slate-400">{statusText}</div>
+                    <div className="text-xs font-medium text-[#734A2D]">{statusText}</div>
                   )}
                   {streamingText && (
-                    <div className="text-sm leading-relaxed whitespace-pre-wrap text-slate-200">
+                    <div className="text-sm leading-relaxed whitespace-pre-wrap text-[#41230F]">
                       {renderLightMarkdown(streamingText)}
                     </div>
                   )}
@@ -914,45 +1212,183 @@ export const CaneliaMiniApp: React.FC = () => {
           )}
         </main>
 
-        {/* Bottom composer */}
+        {/* Bottom Gemini-style floating composer */}
         {viewMode === 'chat' && (
-          <footer className="shrink-0 px-3 sm:px-6 pt-3 pb-[calc(1.75rem+env(safe-area-inset-bottom))] border-t border-white/[0.07] bg-[#040508]">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSend();
-              }}
-              className="max-w-2xl mx-auto flex items-end gap-2"
-            >
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={input}
-                onChange={(e) => {
-                  setInput(e.target.value);
-                  e.target.style.height = 'auto';
-                  const nextHeight = Math.min(e.target.scrollHeight, 140);
-                  e.target.style.height = `${nextHeight}px`;
-                  e.target.style.overflowY = e.target.scrollHeight > 140 ? 'auto' : 'hidden';
+          <footer className="shrink-0 px-3 sm:px-6 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-[#F3E9DD] via-[#F3E9DD]/95 to-transparent">
+            <div className="max-w-2xl mx-auto space-y-2">
+              {voiceError && (
+                <div className="rounded-xl border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-[#B42318]">
+                  <span className="leading-snug">{voiceError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceError(null)}
+                    aria-label="Cerrar aviso"
+                    className="p-1 text-[#B42318]/80 hover:text-[#B42318] shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSend();
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
-                placeholder="Escribe tu pregunta o pega una receta..."
-                className="flex-1 min-h-[44px] max-h-[140px] px-3.5 py-2.5 rounded-2xl bg-[#0d1018] border border-white/12 text-sm leading-snug text-white placeholder-slate-500 resize-none overflow-hidden focus:outline-hidden focus:border-[#F8801D]"
-              />
-              <button
-                type="submit"
-                disabled={sending || !input.trim()}
-                aria-label="Enviar consulta"
-                className="h-[44px] w-[44px] shrink-0 rounded-2xl bg-[#F8801D] hover:bg-[#ff943a] disabled:opacity-40 text-[#040508] flex items-center justify-center transition-colors"
+                className={`relative rounded-[28px] bg-[#FFFFFF] border-[1.5px] transition-all shadow-[0_6px_24px_rgba(65,35,15,0.10)] ${
+                  isRecording
+                    ? 'border-[#B42318] ring-2 ring-[#B42318]/15'
+                    : 'border-[#D5BFA5] focus-within:border-[#F8801D] focus-within:ring-2 focus-within:ring-[#F8801D]/20'
+                }`}
               >
-                <ArrowUp className="w-5 h-5" />
-              </button>
-            </form>
+                {/* Text input row */}
+                <div className="px-4 pt-3.5 pb-1">
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => {
+                      setInput(e.target.value);
+                      resizeTextarea(e.target);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSend();
+                      }
+                    }}
+                    placeholder={
+                      isRecording
+                        ? 'Escuchando tu voz... pulsa detener al terminar'
+                        : isTranscribing
+                        ? 'Transcribiendo tu audio...'
+                        : 'Escribe o dicta tu consulta...'
+                    }
+                    className="w-full min-h-[30px] max-h-[148px] bg-transparent text-[15px] leading-snug text-[#41230F] placeholder-[#734A2D]/75 resize-none overflow-hidden focus:outline-hidden"
+                  />
+                </div>
+
+                {/* Bottom action row (Gemini layout) */}
+                <div className="px-2.5 pb-2.5 pt-1 flex items-center justify-between gap-2">
+                  {/* Left: + Tools menu + quick shortcut */}
+                  <div className="flex items-center gap-1.5 relative" ref={toolsMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setToolsMenuOpen((v) => !v);
+                      }}
+                      aria-label="Abrir herramientas rápidas"
+                      aria-expanded={toolsMenuOpen}
+                      className={`h-[40px] w-[40px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        toolsMenuOpen
+                          ? 'bg-[#41230F] text-[#FFFBF7]'
+                          : 'bg-[#F3E9DD] hover:bg-[#EAD2B5] text-[#41230F]'
+                      }`}
+                    >
+                      <Plus className={`w-5 h-5 transition-transform duration-200 ${toolsMenuOpen ? 'rotate-45' : ''}`} />
+                    </button>
+
+                    {isRecording ? (
+                      <div className="flex items-center gap-2 pl-2 pr-1 h-[38px] rounded-full bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318]">
+                        <span className="text-xs font-semibold tabular-nums">
+                          Grabando {formatDuration(recordSeconds)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelRecording}
+                          aria-label="Cancelar grabación"
+                          className="h-7 w-7 rounded-full hover:bg-[#FECDCA]/60 flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : isTranscribing ? (
+                      <div className="flex items-center gap-1.5 px-3 h-[38px] rounded-full bg-[#FFF0E2] border border-[#F8801D]/35 text-[#B84D04] text-xs font-semibold">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Transcribiendo...</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={openScalerView}
+                        className="h-[38px] px-3 rounded-full bg-[#F7ECDF] hover:bg-[#EAD2B5] border border-[#E2C7A6] text-[#41230F] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Scale className="w-3.5 h-3.5 text-[#B84D04]" />
+                        <span>Tamaño</span>
+                      </button>
+                    )}
+
+                    {/* Upward Quick Tools Menu */}
+                    {toolsMenuOpen && (
+                      <div className="absolute bottom-[50px] left-0 z-30 w-64 rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-1.5 shadow-[0_12px_32px_rgba(65,35,15,0.16)] space-y-0.5">
+                        {starters.map((s) => {
+                          const Icon = s.icon;
+                          return (
+                            <button
+                              key={s.label}
+                              type="button"
+                              onClick={() => {
+                                if (s.view === 'scaler') openScalerView();
+                                else if (s.view === 'checklist') openChecklistView();
+                                else if (s.template) handlePrefillPrompt(s.template);
+                              }}
+                              className="w-full min-h-[44px] px-3 rounded-xl hover:bg-[#FFF0E2] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                            >
+                              <span className="w-8 h-8 rounded-lg bg-[#F3E9DD] text-[#B84D04] flex items-center justify-center shrink-0">
+                                <Icon className="w-4 h-4" strokeWidth={1.85} />
+                              </span>
+                              <span className="text-xs font-semibold text-[#41230F] truncate">
+                                {s.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right: Microphone (dictation) + Send button */}
+                  <div className="flex items-center gap-1.5">
+                    {isRecording ? (
+                      <button
+                        type="button"
+                        onClick={stopRecordingAndTranscribe}
+                        aria-label="Detener y transcribir voz"
+                        className="h-[42px] px-3.5 rounded-full bg-[#B42318] hover:bg-[#912018] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>Listo</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={sending || isTranscribing}
+                        onClick={startVoiceRecording}
+                        aria-label="Dictar por voz"
+                        title="Dictar por voz"
+                        className="h-[42px] w-[42px] rounded-full bg-[#F3E9DD] hover:bg-[#EAD2B5] disabled:opacity-45 text-[#41230F] flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        {isTranscribing ? (
+                          <Loader2 className="w-5 h-5 animate-spin text-[#B84D04]" />
+                        ) : (
+                          <Mic className="w-5 h-5" />
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={sending || isRecording || isTranscribing || !input.trim()}
+                      aria-label="Enviar consulta"
+                      className="h-[42px] w-[42px] shrink-0 rounded-full bg-[#F8801D] hover:bg-[#E87114] disabled:bg-[#EAD2B5] disabled:text-[#734A2D]/60 text-[#41230F] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ArrowUp className="w-5 h-5" strokeWidth={2.3} />
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
           </footer>
         )}
       </div>

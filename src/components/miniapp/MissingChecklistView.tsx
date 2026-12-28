@@ -87,8 +87,8 @@ export const MissingChecklistView: React.FC<{
   return (
     <div className="max-w-2xl mx-auto space-y-4">
       <div className="space-y-1">
-        <h2 className="text-lg font-semibold text-white">Checklist de faltantes</h2>
-        <p className="text-xs text-slate-400 leading-relaxed">
+        <h2 className="text-lg font-semibold text-[#41230F]">Checklist de faltantes</h2>
+        <p className="text-xs text-[#5E3A20] leading-relaxed">
           Insumos sin precio confirmado en tus recetas o agregados por ti. Cuando estés en el supermercado, anota su precio, tamaño y tienda para guardarlos en Firebase.
         </p>
       </div>
@@ -100,12 +100,12 @@ export const MissingChecklistView: React.FC<{
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
           placeholder="Agregar insumo para buscar (ej. vainilla, canela...)"
-          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#0d1018] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-[#F8801D]"
+          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#FFFBF7] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/75 focus:outline-hidden focus:border-[#F8801D]"
         />
         <button
           type="submit"
           disabled={!newName.trim() || adding}
-          className="min-h-[44px] px-4 rounded-xl bg-[#F8801D] hover:bg-[#ff943a] disabled:opacity-40 text-[#040508] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          className="min-h-[44px] px-4 rounded-xl bg-[#F8801D] hover:bg-[#E87114] disabled:opacity-45 text-[#41230F] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Agregar</span>
@@ -113,12 +113,12 @@ export const MissingChecklistView: React.FC<{
       </form>
 
       {/* Segmented filter */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/[0.04] tabular-nums">
+      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EAD2B5]/60 tabular-nums">
         <button
           type="button"
           onClick={() => setFilter('pending')}
-          className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-            filter === 'pending' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200'
+          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            filter === 'pending' ? 'bg-[#FFFBF7] text-[#41230F] shadow-xs' : 'text-[#5E3A20] hover:text-[#41230F]'
           }`}
         >
           Pendientes · {pendingCount}
@@ -126,8 +126,8 @@ export const MissingChecklistView: React.FC<{
         <button
           type="button"
           onClick={() => setFilter('resolved')}
-          className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-            filter === 'resolved' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200'
+          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            filter === 'resolved' ? 'bg-[#FFFBF7] text-[#41230F] shadow-xs' : 'text-[#5E3A20] hover:text-[#41230F]'
           }`}
         >
           Listos · {resolvedCount}
@@ -135,8 +135,8 @@ export const MissingChecklistView: React.FC<{
         <button
           type="button"
           onClick={() => setFilter('all')}
-          className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-            filter === 'all' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200'
+          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            filter === 'all' ? 'bg-[#FFFBF7] text-[#41230F] shadow-xs' : 'text-[#5E3A20] hover:text-[#41230F]'
           }`}
         >
           Todos · {items.length}
@@ -144,17 +144,17 @@ export const MissingChecklistView: React.FC<{
       </div>
 
       {feedback && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] px-3.5 py-2.5 text-xs text-emerald-200">
+        <div className="rounded-xl border border-[#B8DFC5] bg-[#EAF6EE] px-3.5 py-2.5 text-xs font-medium text-[#178A3E]">
           {feedback}
         </div>
       )}
 
       {loading ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0d1018] p-8 text-center text-xs text-slate-400">
+        <div className="rounded-2xl border border-[#EAD2B5] bg-[#FFFBF7] p-8 text-center text-xs text-[#734A2D]">
           Revisando insumos sin precio confirmado...
         </div>
       ) : visibleItems.length === 0 ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0d1018] p-8 text-center text-xs text-slate-400">
+        <div className="rounded-2xl border border-[#EAD2B5] bg-[#FFFBF7] p-8 text-center text-xs text-[#734A2D]">
           {filter === 'pending'
             ? 'No tienes faltantes pendientes por anotar.'
             : 'No hay elementos en esta vista.'}
@@ -170,31 +170,31 @@ export const MissingChecklistView: React.FC<{
                 key={item.id}
                 className={`rounded-2xl border p-3.5 space-y-3 transition-colors ${
                   isResolved
-                    ? 'border-emerald-500/20 bg-emerald-500/[0.03]'
+                    ? 'border-[#B8DFC5] bg-[#EAF6EE]/70'
                     : isEditing
-                    ? 'border-[#F8801D]/45 bg-[#111520]'
-                    : 'border-white/[0.08] bg-[#0d1018]'
+                    ? 'border-[#F8801D] bg-[#FFFDF9] shadow-[0_4px_16px_rgba(65,35,15,0.08)]'
+                    : 'border-[#E2C7A6] bg-[#FFFBF7]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      {isResolved && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+                      {isResolved && <Check className="w-4 h-4 text-[#178A3E] shrink-0" />}
                       <span
-                        className={`text-sm font-medium leading-snug break-words ${
-                          isResolved ? 'text-slate-300 line-through decoration-slate-500/60' : 'text-white'
+                        className={`text-sm font-semibold leading-snug break-words ${
+                          isResolved ? 'text-[#5E3A20] line-through decoration-[#734A2D]/60' : 'text-[#41230F]'
                         }`}
                       >
                         {item.nombre}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-400 leading-snug">
+                    <div className="text-xs text-[#734A2D] leading-snug">
                       {isResolved && item.resolvedPriceUSD
                         ? `${fmtUSD(item.resolvedPriceUSD)}${item.resolvedSize ? ` · ${item.resolvedSize}` : ''}${item.resolvedSupplier ? ` · ${item.resolvedSupplier}` : ''} (${fmtBs(item.resolvedPriceBs || item.resolvedPriceUSD * usdRate)})`
                         : item.nota || 'Por verificar precio en tienda'}
                     </div>
                     {item.recetas.length > 0 && (
-                      <div className="text-[11px] text-slate-500 leading-snug">
+                      <div className="text-[11px] text-[#734A2D]/90 leading-snug">
                         Usado en: {item.recetas.slice(0, 3).join(', ')}
                         {item.recetas.length > 3 ? ` (+${item.recetas.length - 3})` : ''}
                       </div>
@@ -206,10 +206,10 @@ export const MissingChecklistView: React.FC<{
                       <button
                         type="button"
                         onClick={() => handleStartResolve(item)}
-                        className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`min-h-[40px] px-3 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                           isResolved
-                            ? 'border border-white/12 text-slate-300 hover:bg-white/[0.05]'
-                            : 'bg-[#F8801D]/15 border border-[#F8801D]/45 text-[#F8801D] hover:bg-[#F8801D]/25'
+                            ? 'border border-[#D5BFA5] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD]'
+                            : 'bg-[#FFF0E2] border border-[#F8801D]/60 text-[#B84D04] hover:bg-[#F8801D] hover:text-[#41230F]'
                         }`}
                       >
                         {isResolved ? 'Actualizar' : 'Anotar precio'}
@@ -220,7 +220,7 @@ export const MissingChecklistView: React.FC<{
                         type="button"
                         onClick={() => onDelete(item.id)}
                         aria-label="Eliminar faltante"
-                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:text-rose-400 hover:bg-white/[0.04] cursor-pointer"
+                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#734A2D] hover:text-[#B42318] hover:bg-[#FEF3F2] cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -229,10 +229,10 @@ export const MissingChecklistView: React.FC<{
                 </div>
 
                 {isEditing && (
-                  <div className="pt-2 border-t border-white/[0.07] space-y-2.5">
+                  <div className="pt-2 border-t border-[#EAD2B5] space-y-2.5">
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
-                        <label className="block text-[11px] text-slate-400 mb-1">Precio</label>
+                        <label className="block text-[11px] font-medium text-[#5E3A20] mb-1">Precio</label>
                         <input
                           type="text"
                           inputMode="decimal"
@@ -240,19 +240,19 @@ export const MissingChecklistView: React.FC<{
                           value={priceInput}
                           onChange={(e) => setPriceInput(e.target.value)}
                           placeholder={currency === 'USD' ? 'Ej: 1.45' : 'Ej: 1380'}
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#090c12] border border-white/12 text-sm text-white placeholder-slate-500 tabular-nums focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-sm text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden focus:border-[#F8801D]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Moneda</label>
-                        <div className="grid grid-cols-2 p-0.5 rounded-xl bg-white/[0.05] h-[44px]">
+                        <label className="block text-[11px] font-medium text-[#5E3A20] mb-1">Moneda</label>
+                        <div className="grid grid-cols-2 p-0.5 rounded-xl bg-[#EAD2B5]/60 h-[44px]">
                           {(['USD', 'Bs'] as const).map((m) => (
                             <button
                               key={m}
                               type="button"
                               onClick={() => setCurrency(m)}
-                              className={`rounded-lg text-xs font-semibold cursor-pointer ${
-                                currency === m ? 'bg-[#F8801D] text-[#040508]' : 'text-slate-300'
+                              className={`rounded-lg text-xs font-bold cursor-pointer ${
+                                currency === m ? 'bg-[#F8801D] text-[#41230F]' : 'text-[#5E3A20]'
                               }`}
                             >
                               {m}
@@ -264,23 +264,23 @@ export const MissingChecklistView: React.FC<{
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Tamaño / peso</label>
+                        <label className="block text-[11px] font-medium text-[#5E3A20] mb-1">Tamaño / peso</label>
                         <input
                           type="text"
                           value={sizeInput}
                           onChange={(e) => setSizeInput(e.target.value)}
                           placeholder="Ej: 395 g, 1 kg, 500 ml"
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#090c12] border border-white/12 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#F8801D]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Tienda / proveedor</label>
+                        <label className="block text-[11px] font-medium text-[#5E3A20] mb-1">Tienda / proveedor</label>
                         <input
                           type="text"
                           value={supplierInput}
                           onChange={(e) => setSupplierInput(e.target.value)}
                           placeholder="Ej: SATURNO"
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#090c12] border border-white/12 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-[#F8801D]"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-[#FBF1EB] border border-[#D5BFA5] text-xs text-[#41230F] placeholder-[#734A2D]/70 focus:outline-hidden focus:border-[#F8801D]"
                         />
                       </div>
                     </div>
@@ -290,14 +290,14 @@ export const MissingChecklistView: React.FC<{
                         type="button"
                         disabled={!priceInput.trim() || savingId === item.id}
                         onClick={() => handleSaveResolve(item)}
-                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#ff943a] disabled:opacity-40 text-[#040508] text-xs font-semibold cursor-pointer"
+                        className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#E87114] disabled:opacity-45 text-[#41230F] text-xs font-bold cursor-pointer"
                       >
                         {savingId === item.id ? 'Guardando...' : 'Guardar precio en Firebase'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="min-h-[44px] px-3.5 rounded-xl bg-white/[0.06] text-slate-300 text-xs cursor-pointer"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[#EAD2B5]/70 hover:bg-[#EAD2B5] text-[#41230F] text-xs font-semibold cursor-pointer"
                       >
                         Cancelar
                       </button>

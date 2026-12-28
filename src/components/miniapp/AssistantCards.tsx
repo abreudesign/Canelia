@@ -33,33 +33,33 @@ export const BudgetCardView: React.FC<{
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
 
-  // Manual prices added directly by the user on unpriced (or editable) items: key = `${sec.titulo}::${idx}`
+  // Manual prices added directly by the user on unpriced items: key = `${sec.titulo}::${idx}`
   const [manualPrices, setManualPrices] = useState<Record<string, number>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [draftPriceInput, setDraftPriceInput] = useState('');
 
   if (data.modo === 'solo_en_catalogo' && data.catalogoSolo) {
     return (
-      <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+      <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
         <div className="space-y-1">
-          <div className="text-xs text-slate-400">Producto en Catálogo sin receta</div>
-          <h3 className="text-base font-semibold text-white">{data.catalogoSolo.nombre}</h3>
+          <div className="text-xs text-[#734A2D]">Producto en Catálogo sin receta</div>
+          <h3 className="text-base font-semibold text-[#41230F]">{data.catalogoSolo.nombre}</h3>
         </div>
-        <div className="flex items-baseline justify-between py-2.5 border-y border-white/[0.08]">
-          <span className="text-xs text-slate-400">Precio de venta actual</span>
+        <div className="flex items-baseline justify-between py-2.5 border-y border-[#EAD2B5]">
+          <span className="text-xs text-[#734A2D]">Precio de venta actual</span>
           <div className="text-right tabular-nums">
-            <span className="text-lg font-bold text-[#F8801D]">{fmtUSD(data.catalogoSolo.precioVentaUSD)}</span>
-            <span className="text-xs text-slate-400 ml-2">{fmtBs(data.catalogoSolo.precioVentaBs)}</span>
+            <span className="text-lg font-bold text-[#B84D04]">{fmtUSD(data.catalogoSolo.precioVentaUSD)}</span>
+            <span className="text-xs text-[#734A2D] ml-2">{fmtBs(data.catalogoSolo.precioVentaBs)}</span>
           </div>
         </div>
-        <p className="text-xs text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#5E3A20] leading-relaxed">
           No tiene receta cargada en el Recetario, por lo que no puedo calcular su costo real de producción.
         </p>
         {onQuickPrompt && (
           <button
             type="button"
             onClick={() => onQuickPrompt(`Quiero agregar la receta para ${data.catalogoSolo?.nombre}`)}
-            className="w-full min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <BookmarkPlus className="w-4 h-4" />
             <span>Agregar receta a este producto</span>
@@ -69,7 +69,6 @@ export const BudgetCardView: React.FC<{
     );
   }
 
-  // Recompute sections, raw material, services, total cost, and margin options live with any manual prices entered
   const tasa = data.tasaDolarBCV > 0 ? data.tasaDolarBCV : 1;
   const serviceRatio =
     data.costoMateriaPrimaUSD > 0 && data.serviciosUSD > 0
@@ -196,17 +195,17 @@ export const BudgetCardView: React.FC<{
   };
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-4">
+    <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-4 shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
       {/* Header */}
       <div className="space-y-1">
-        <div className="text-xs text-slate-400">
+        <div className="text-xs text-[#734A2D]">
           Presupuesto en vivo · BCV {data.tasaDolarBCV.toFixed(2).replace('.', ',')} Bs/$
           {data.factorEscala !== 1 ? ` · Escala ×${data.factorEscala}` : ''}
         </div>
-        <h3 className="text-base font-semibold text-white">{data.titulo}</h3>
+        <h3 className="text-base font-semibold text-[#41230F]">{data.titulo}</h3>
       </div>
 
-      {/* Collapsible sections (clearly interactive accordion cards) */}
+      {/* Collapsible sections */}
       {computedSections.length > 0 && (
         <div className="space-y-2">
           {computedSections.map((sec) => {
@@ -219,8 +218,8 @@ export const BudgetCardView: React.FC<{
                 key={sec.titulo}
                 className={`rounded-xl border transition-colors ${
                   isOpen
-                    ? 'border-[#F8801D]/40 bg-[#121622]'
-                    : 'border-white/10 bg-white/[0.025] hover:border-white/20 hover:bg-white/[0.04]'
+                    ? 'border-[#F8801D] bg-[#FFFDF9]'
+                    : 'border-[#EAD2B5] bg-[#FBF1EB] hover:border-[#F8801D]/60'
                 }`}
               >
                 <button
@@ -230,31 +229,31 @@ export const BudgetCardView: React.FC<{
                   className="w-full min-h-[54px] px-3.5 py-2.5 flex items-center justify-between text-left gap-3 cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white truncate">{sec.titulo}</div>
-                    <div className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
+                    <div className="text-sm font-semibold text-[#41230F] truncate">{sec.titulo}</div>
+                    <div className="text-xs text-[#734A2D] flex items-center gap-1.5 flex-wrap">
                       <span>
                         {sec.items.length} {sec.items.length === 1 ? 'ingrediente' : 'ingredientes'}
                       </span>
-                      <span className="text-slate-600">·</span>
-                      <span className="text-[#F8801D] font-medium">
+                      <span className="text-[#CBB092]">·</span>
+                      <span className="text-[#B84D04] font-semibold">
                         {isOpen ? 'Ocultar detalle' : 'Ver detalle'}
                       </span>
                       {unpricedCount > 0 && (
                         <>
-                          <span className="text-slate-600">·</span>
-                          <span className="text-amber-400">{unpricedCount} sin precio</span>
+                          <span className="text-[#CBB092]">·</span>
+                          <span className="text-[#9A5200] font-medium">{unpricedCount} sin precio</span>
                         </>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
                     <div className="text-right">
-                      <div className="text-sm font-semibold text-white">{fmtUSD(sec.subtotalUSD)}</div>
-                      <div className="text-[11px] text-slate-400">{fmtBs(sec.subtotalBs)}</div>
+                      <div className="text-sm font-semibold text-[#41230F]">{fmtUSD(sec.subtotalUSD)}</div>
+                      <div className="text-[11px] text-[#734A2D]">{fmtBs(sec.subtotalBs)}</div>
                     </div>
                     <span
                       className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                        isOpen ? 'bg-[#F8801D]/20 text-[#F8801D]' : 'bg-white/[0.06] text-slate-300'
+                        isOpen ? 'bg-[#F8801D] text-[#41230F]' : 'bg-[#EAD2B5]/70 text-[#5E3A20]'
                       }`}
                     >
                       <ChevronDown
@@ -264,7 +263,7 @@ export const BudgetCardView: React.FC<{
                   </div>
                 </button>
                 {isOpen && (
-                  <div className="px-3.5 pb-3 pt-1 border-t border-white/[0.07] space-y-2">
+                  <div className="px-3.5 pb-3 pt-1 border-t border-[#EAD2B5] space-y-2">
                     {sec.items.map((it) => {
                       const isMissingPrice =
                         !it._isManual && (it.estado === 'falta_precio' || it.estado === 'no_identificado');
@@ -273,16 +272,16 @@ export const BudgetCardView: React.FC<{
                       return (
                         <div
                           key={it._key}
-                          className="py-1.5 border-b last:border-b-0 border-white/[0.05] space-y-1.5"
+                          className="py-1.5 border-b last:border-b-0 border-[#EAD2B5]/70 space-y-1.5"
                         >
                           <div className="flex items-start justify-between gap-3 text-xs">
                             <div className="min-w-0">
-                              <div className="text-slate-100 font-medium">
+                              <div className="text-[#41230F] font-medium">
                                 {it.cantidad !== undefined ? `${it.cantidad} ${it.unidad || ''} ` : ''}
                                 {it.nombre}
                               </div>
                               {(it.proveedor || it.nota) && (
-                                <div className="text-[11px] text-slate-400 leading-snug">
+                                <div className="text-[11px] text-[#734A2D] leading-snug">
                                   {it.nota ||
                                     `${it.proveedor || ''}${it.precioReferenciaLabel ? ` · ${it.precioReferenciaLabel}` : ''}`}
                                 </div>
@@ -296,15 +295,15 @@ export const BudgetCardView: React.FC<{
                                     setEditingKey(it._key);
                                     setDraftPriceInput('');
                                   }}
-                                  className="min-h-[32px] px-2.5 rounded-lg border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                                  className="min-h-[32px] px-2.5 rounded-lg border border-[#F0CFA0] bg-[#FFF4E5] hover:bg-[#F8801D]/20 text-[#9A5200] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                                 >
                                   + Poner precio
                                 </button>
                               ) : (
                                 <div className="flex items-start gap-2">
                                   <div>
-                                    <div className="text-slate-100 font-medium">{fmtUSD(it.costoUSD)}</div>
-                                    <div className="text-[11px] text-slate-500">{fmtBs(it.costoBs)}</div>
+                                    <div className="text-[#41230F] font-semibold">{fmtUSD(it.costoUSD)}</div>
+                                    <div className="text-[11px] text-[#734A2D]">{fmtBs(it.costoBs)}</div>
                                   </div>
                                   {it._isManual && (
                                     <button
@@ -312,7 +311,7 @@ export const BudgetCardView: React.FC<{
                                       onClick={() => handleRemoveManualPrice(it._key)}
                                       aria-label="Quitar precio manual"
                                       title="Quitar precio manual"
-                                      className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                                      className="p-1 text-[#734A2D] hover:text-[#B42318] cursor-pointer"
                                     >
                                       <X className="w-3.5 h-3.5" />
                                     </button>
@@ -325,7 +324,7 @@ export const BudgetCardView: React.FC<{
                           {isEditing && (
                             <div className="flex items-center gap-2 pt-1">
                               <div className="relative flex-1 min-w-0">
-                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">$</span>
+                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#734A2D]">$</span>
                                 <input
                                   type="text"
                                   inputMode="decimal"
@@ -341,20 +340,20 @@ export const BudgetCardView: React.FC<{
                                     }
                                   }}
                                   placeholder="Ej: 0.45 (costo USD)"
-                                  className="w-full min-h-[38px] pl-6 pr-2.5 rounded-lg border border-[#F8801D]/60 bg-[#090c12] text-xs text-white placeholder-slate-500 tabular-nums focus:outline-hidden"
+                                  className="w-full min-h-[38px] pl-6 pr-2.5 rounded-lg border border-[#F8801D] bg-[#FFFFFF] text-xs text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden"
                                 />
                               </div>
                               <button
                                 type="button"
                                 onClick={() => handleCommitManualPrice(it._key)}
-                                className="min-h-[38px] px-3 rounded-lg bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold cursor-pointer"
+                                className="min-h-[38px] px-3 rounded-lg bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold cursor-pointer"
                               >
                                 Sumar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingKey(null)}
-                                className="min-h-[38px] px-2.5 rounded-lg bg-white/[0.06] text-slate-300 text-xs cursor-pointer"
+                                className="min-h-[38px] px-2.5 rounded-lg bg-[#EAD2B5]/70 text-[#41230F] text-xs font-medium cursor-pointer"
                               >
                                 Cancelar
                               </button>
@@ -373,7 +372,7 @@ export const BudgetCardView: React.FC<{
 
       {/* Cost Totals */}
       <div className="space-y-1.5 text-xs tabular-nums">
-        <div className="flex justify-between text-slate-300">
+        <div className="flex justify-between text-[#5E3A20]">
           <span>
             Materia prima{hasManualEdits ? ' (con ajuste manual)' : ''}
           </span>
@@ -382,24 +381,24 @@ export const BudgetCardView: React.FC<{
           </span>
         </div>
         {data.empaqueUSD > 0 && (
-          <div className="flex justify-between text-slate-400">
+          <div className="flex justify-between text-[#734A2D]">
             <span>Empaque (Domo)</span>
             <span>{fmtUSD(data.empaqueUSD)}</span>
           </div>
         )}
         {data.manoObraUSD > 0 && (
-          <div className="flex justify-between text-slate-400">
+          <div className="flex justify-between text-[#734A2D]">
             <span>Mano de obra</span>
             <span>{fmtUSD(data.manoObraUSD)}</span>
           </div>
         )}
         {liveServiciosUSD > 0 && (
-          <div className="flex justify-between text-slate-400">
+          <div className="flex justify-between text-[#734A2D]">
             <span>Servicios (luz y gas)</span>
             <span>{fmtUSD(liveServiciosUSD)}</span>
           </div>
         )}
-        <div className="flex justify-between pt-2 border-t border-white/[0.08] text-sm font-semibold text-white">
+        <div className="flex justify-between pt-2 border-t border-[#EAD2B5] text-sm font-bold text-[#41230F]">
           <span>Costo total operativo</span>
           <span>
             {fmtUSD(liveTotalOpUSD)} · {fmtBs(liveTotalOpBs)}
@@ -410,34 +409,34 @@ export const BudgetCardView: React.FC<{
       {/* Margin Segmented Selector */}
       {liveOpcionesMargen.length > 0 && activeOpt && (
         <div className="space-y-2.5 pt-1">
-          <div className="text-xs text-slate-400">Precio sugerido según margen</div>
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-white/[0.04]">
+          <div className="text-xs text-[#734A2D]">Precio sugerido según margen</div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EAD2B5]/60">
             {liveOpcionesMargen.map((opt) => (
               <button
                 key={opt.pct}
                 type="button"
                 onClick={() => setSelectedMargin(opt.pct)}
-                className={`min-h-[44px] rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                className={`min-h-[44px] rounded-lg text-xs font-bold tabular-nums transition-colors cursor-pointer ${
                   selectedMargin === opt.pct
-                    ? 'bg-[#F8801D] text-[#040508]'
-                    : 'text-slate-300 hover:bg-white/[0.05]'
+                    ? 'bg-[#F8801D] text-[#41230F] shadow-xs'
+                    : 'text-[#5E3A20] hover:bg-[#FFFBF7]/70'
                 }`}
               >
                 {opt.pct}%
               </button>
             ))}
           </div>
-          <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 flex items-center justify-between gap-3 tabular-nums">
+          <div className="rounded-xl bg-[#FBF1EB] border border-[#EAD2B5] p-3 flex items-center justify-between gap-3 tabular-nums">
             <div>
-              <div className="text-xs text-slate-400">{activeOpt.etiqueta}</div>
-              <div className="text-xl font-bold text-white">{fmtUSD(activeOpt.precioUSD)}</div>
-              <div className="text-xs text-slate-400">{fmtBs(activeOpt.precioBs)}</div>
+              <div className="text-xs text-[#734A2D]">{activeOpt.etiqueta}</div>
+              <div className="text-xl font-bold text-[#41230F]">{fmtUSD(activeOpt.precioUSD)}</div>
+              <div className="text-xs text-[#734A2D]">{fmtBs(activeOpt.precioBs)}</div>
             </div>
             <div className="text-right">
-              <div className="text-xs text-slate-400">Ganancia</div>
-              <div className="text-sm font-semibold text-emerald-400">{fmtUSD(activeOpt.gananciaUSD)}</div>
+              <div className="text-xs text-[#734A2D]">Ganancia</div>
+              <div className="text-sm font-bold text-[#178A3E]">{fmtUSD(activeOpt.gananciaUSD)}</div>
               {activeOpt.porPorcionUSD && (
-                <div className="text-[11px] text-slate-400">{fmtUSD(activeOpt.porPorcionUSD)} / porción</div>
+                <div className="text-[11px] text-[#734A2D]">{fmtUSD(activeOpt.porPorcionUSD)} / porción</div>
               )}
             </div>
           </div>
@@ -446,16 +445,16 @@ export const BudgetCardView: React.FC<{
 
       {/* Warnings / Missing */}
       {(remainingFaltantes.length > 0 || data.advertencias.length > 0) && (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 space-y-1.5 text-xs text-amber-200">
-          <div className="flex items-center gap-1.5 font-medium text-amber-300">
+        <div className="rounded-xl border border-[#F0CFA0] bg-[#FFF4E5] p-3 space-y-1.5 text-xs text-[#734A2D]">
+          <div className="flex items-center gap-1.5 font-semibold text-[#9A5200]">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span>Detalles a revisar antes de cotizar</span>
           </div>
           {remainingFaltantes.map((f, i) => (
-            <div key={`f-${i}`} className="text-[11px] leading-relaxed text-amber-100/90">• {f}</div>
+            <div key={`f-${i}`} className="text-[11px] leading-relaxed text-[#5E3A20]">• {f}</div>
           ))}
           {data.advertencias.map((w, i) => (
-            <div key={`w-${i}`} className="text-[11px] leading-relaxed text-amber-100/80">• {w}</div>
+            <div key={`w-${i}`} className="text-[11px] leading-relaxed text-[#5E3A20]">• {w}</div>
           ))}
         </div>
       )}
@@ -465,9 +464,9 @@ export const BudgetCardView: React.FC<{
         <button
           type="button"
           onClick={handleCopyQuote}
-          className="min-h-[44px] px-3 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+          className="min-h-[44px] px-3 rounded-xl border border-[#D5BFA5] bg-[#FFFBF7] hover:bg-[#F3E9DD] text-[#41230F] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
         >
-          {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+          {copied ? <Check className="w-4 h-4 text-[#178A3E]" /> : <Copy className="w-4 h-4" />}
           <span>{copied ? 'Copiado' : 'Copiar cotización'}</span>
         </button>
         {onQuickPrompt && (
@@ -481,7 +480,7 @@ export const BudgetCardView: React.FC<{
                 `Guarda "${data.whatsappQuoteBase.producto}" como receta nueva en el Recetario con precio sugerido ${activeOpt ? fmtUSD(activeOpt.precioUSD) : ''}${manualNote}`
               );
             }}
-            className="min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <BookmarkPlus className="w-4 h-4" />
             <span>Guardar receta</span>
@@ -504,20 +503,20 @@ export const PriceHistoryCardView: React.FC<{
   const rows = showAll ? data.historialCompleto : data.historialCompleto.slice(0, 6);
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+    <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
       <div className="space-y-1">
-        <div className="text-xs text-slate-400">
+        <div className="text-xs text-[#734A2D]">
           Historial completo · {data.historialCompleto.length} registros
         </div>
-        <h3 className="text-base font-semibold text-white">{data.productoConsultado}</h3>
+        <h3 className="text-base font-semibold text-[#41230F]">{data.productoConsultado}</h3>
       </div>
 
       {data.proveedores.length > 0 && (
-        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3 space-y-2">
-          <div className="text-xs font-semibold text-emerald-300">
+        <div className="rounded-xl border border-[#B8DFC5] bg-[#EAF6EE] p-3 space-y-2">
+          <div className="text-xs font-bold text-[#178A3E]">
             Top {Math.min(3, data.proveedores.length)} mejores precios
           </div>
-          <div className="divide-y divide-white/[0.06]">
+          <div className="divide-y divide-[#B8DFC5]/70">
             {data.proveedores.slice(0, 3).map((p, idx) => {
               const splitFallback = p.proveedor.split(' · ');
               const prodLine = p.productoNombre || splitFallback[0] || p.proveedor;
@@ -533,27 +532,27 @@ export const PriceHistoryCardView: React.FC<{
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
                     <span
-                      className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                      className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold shrink-0 ${
                         idx === 0
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-white/[0.06] text-slate-300'
+                          ? 'bg-[#178A3E] text-white'
+                          : 'bg-[#FFFBF7] border border-[#B8DFC5] text-[#41230F]'
                       }`}
                     >
                       {idx + 1}
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <div className="text-slate-100 font-medium leading-snug break-words">
+                      <div className="text-[#41230F] font-semibold leading-snug break-words">
                         {prodLine}
                         {p.presentacionLabel && !prodLine.toLowerCase().includes(p.presentacionLabel.toLowerCase()) ? (
-                          <span className="text-slate-400 font-normal"> · {p.presentacionLabel}</span>
+                          <span className="text-[#5E3A20] font-normal"> · {p.presentacionLabel}</span>
                         ) : null}
                       </div>
                       {storeLine && (
-                        <div className="text-[11px] font-medium text-[#F8801D]/90 leading-snug break-words">
+                        <div className="text-[11px] font-semibold text-[#B84D04] leading-snug break-words">
                           {storeLine}
                         </div>
                       )}
-                      <div className="text-[11px] text-slate-400 leading-snug">
+                      <div className="text-[11px] text-[#5E3A20] leading-snug">
                         {p.ultimaFecha} · {p.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
                         {p.totalCompraLabel && p.totalCompraLabel !== p.presentacionLabel
                           ? ` · ${p.totalCompraLabel}`
@@ -562,17 +561,17 @@ export const PriceHistoryCardView: React.FC<{
                     </div>
                   </div>
                   <div className="text-right shrink-0 space-y-0.5">
-                    <div className={idx === 0 ? 'text-emerald-300 font-bold text-[13px]' : 'text-white font-semibold'}>
+                    <div className={idx === 0 ? 'text-[#178A3E] font-bold text-[13px]' : 'text-[#41230F] font-bold'}>
                       {fmtUSD(p.precioUnitUSD)}
-                      <span className="text-[11px] font-normal">{priceSuffix}</span>
+                      <span className="text-[11px] font-medium">{priceSuffix}</span>
                     </div>
                     {p.precioSecundarioLabel && (
-                      <div className="text-[10px] text-slate-400">{p.precioSecundarioLabel}</div>
+                      <div className="text-[10px] text-[#5E3A20]">{p.precioSecundarioLabel}</div>
                     )}
                     {idx > 0 && p.diferenciaPct > 0 ? (
-                      <div className="text-[10px] text-slate-400">+{Math.round(p.diferenciaPct)}% vs mejor</div>
+                      <div className="text-[10px] text-[#5E3A20]">+{Math.round(p.diferenciaPct)}% vs mejor</div>
                     ) : idx === 0 ? (
-                      <div className="text-[10px] text-emerald-400/90">Mejor opción</div>
+                      <div className="text-[10px] font-semibold text-[#178A3E]">Mejor opción</div>
                     ) : null}
                   </div>
                 </div>
@@ -583,25 +582,25 @@ export const PriceHistoryCardView: React.FC<{
       )}
 
       <div className="space-y-1">
-        <div className="text-[11px] text-slate-400 font-medium">
+        <div className="text-[11px] text-[#734A2D] font-semibold">
           Historial por fecha (más reciente primero)
         </div>
-        <div className="divide-y divide-white/[0.06]">
+        <div className="divide-y divide-[#EAD2B5]">
           {rows.map((r, i) => {
             const rowUnit = r.unitTag || 'u';
             const rowUnitSuffix = rowUnit === 'c/u' ? ' c/u' : `/${rowUnit}`;
             return (
               <div key={`${r.fecha}-${r.nombre}-${i}`} className="py-2 flex items-start justify-between gap-3 text-xs">
                 <div className="min-w-0 space-y-0.5">
-                  <div className="text-slate-100 font-medium leading-snug break-words">{r.nombre}</div>
-                  <div className="text-[11px] text-slate-400 leading-snug break-words">
-                    {r.fechaDDMMYYYY} · <span className="text-slate-300">{r.proveedor}</span> · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                  <div className="text-[#41230F] font-medium leading-snug break-words">{r.nombre}</div>
+                  <div className="text-[11px] text-[#734A2D] leading-snug break-words">
+                    {r.fechaDDMMYYYY} · <span className="text-[#5E3A20] font-medium">{r.proveedor}</span> · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
                   </div>
                 </div>
                 <div className="text-right shrink-0 tabular-nums">
-                  <div className="text-white font-semibold">{fmtUSD(r.precioTotalUSD)}</div>
+                  <div className="text-[#41230F] font-bold">{fmtUSD(r.precioTotalUSD)}</div>
                   {r.precioUnitUSD ? (
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] text-[#734A2D]">
                       {fmtUSD(r.precioUnitUSD)}{rowUnitSuffix}
                     </div>
                   ) : null}
@@ -616,15 +615,15 @@ export const PriceHistoryCardView: React.FC<{
         <button
           type="button"
           onClick={() => setShowAll((v) => !v)}
-          className="w-full min-h-[44px] rounded-xl border border-white/10 text-xs text-slate-300 hover:bg-white/[0.04] transition-colors cursor-pointer"
+          className="w-full min-h-[44px] rounded-xl border border-[#D5BFA5] bg-[#FBF1EB] text-xs font-semibold text-[#41230F] hover:bg-[#F3E9DD] transition-colors cursor-pointer"
         >
           {showAll ? 'Mostrar menos' : `Ver los ${data.historialCompleto.length} registros`}
         </button>
       )}
 
       {onQuickPrompt && data.sugerencias && data.sugerencias.length > 0 && (
-        <div className="pt-2 border-t border-white/[0.07] space-y-2">
-          <div className="text-xs text-slate-400">
+        <div className="pt-2 border-t border-[#EAD2B5] space-y-2">
+          <div className="text-xs text-[#734A2D]">
             ¿Quieres comparar otro insumo?
           </div>
           <div className="flex flex-wrap gap-2">
@@ -634,7 +633,7 @@ export const PriceHistoryCardView: React.FC<{
                 type="button"
                 disabled={disabled}
                 onClick={() => onQuickPrompt(s.prompt)}
-                className="min-h-[44px] px-3.5 rounded-xl border border-white/12 bg-white/[0.03] hover:border-[#F8801D]/55 hover:bg-[#F8801D]/10 disabled:opacity-45 text-xs font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#E2C7A6] bg-[#FBF1EB] hover:border-[#F8801D] hover:bg-[#FFF0E2] disabled:opacity-45 text-xs font-semibold text-[#41230F] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {s.label}
               </button>
@@ -647,7 +646,7 @@ export const PriceHistoryCardView: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
-// 2b. Disambiguation Card (guides broad ingredient queries before calculating)
+// 2b. Disambiguation Card
 // ---------------------------------------------------------------------------
 export const DisambiguationCardView: React.FC<{
   data: AssistantDisambiguationCardData;
@@ -655,12 +654,12 @@ export const DisambiguationCardView: React.FC<{
   disabled?: boolean;
 }> = ({ data, onQuickPrompt, disabled }) => {
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3">
+    <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
       <div className="space-y-1">
-        <div className="text-xs text-slate-400">
+        <div className="text-xs text-[#734A2D]">
           Aclaración rápida · {data.consultaOriginal}
         </div>
-        <h3 className="text-sm font-semibold text-white leading-snug">
+        <h3 className="text-sm font-semibold text-[#41230F] leading-snug">
           {data.pregunta}
         </h3>
       </div>
@@ -672,16 +671,16 @@ export const DisambiguationCardView: React.FC<{
             type="button"
             disabled={disabled}
             onClick={() => onQuickPrompt?.(opt.prompt)}
-            className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border border-white/10 bg-white/[0.025] hover:border-[#F8801D]/55 hover:bg-[#F8801D]/[0.08] disabled:opacity-45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+            className="w-full min-h-[56px] px-3.5 py-2.5 rounded-xl border border-[#EAD2B5] bg-[#FBF1EB] hover:border-[#F8801D] hover:bg-[#FFF0E2] disabled:opacity-45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
           >
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white truncate">{opt.label}</div>
-              <div className="text-xs text-slate-400 tabular-nums mt-0.5">
+              <div className="text-sm font-semibold text-[#41230F] truncate">{opt.label}</div>
+              <div className="text-xs text-[#734A2D] tabular-nums mt-0.5">
                 {opt.count} {opt.count === 1 ? 'registro' : 'registros'}
                 {opt.bestPriceLabel ? ` · ${opt.bestPriceLabel}` : ''}
               </div>
             </div>
-            <span className="w-8 h-8 rounded-lg bg-white/[0.06] text-slate-300 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-[#EAD2B5]/70 text-[#41230F] flex items-center justify-center shrink-0">
               <ChevronRight className="w-4 h-4" />
             </span>
           </button>
@@ -705,25 +704,25 @@ export const OfferVerdictCardView: React.FC<{ data: AssistantOfferVerdictCardDat
       : 'Sin referencia previa';
   const verdictColor =
     data.veredicto === 'COMPRAR'
-      ? 'text-emerald-400'
+      ? 'text-[#178A3E]'
       : data.veredicto === 'NO_CONVIENE'
-      ? 'text-rose-400'
-      : 'text-amber-400';
+      ? 'text-[#B42318]'
+      : 'text-[#9A5200]';
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-2.5 text-xs">
-      <div className={`text-sm font-semibold ${verdictColor}`}>{verdictText}</div>
-      <div className="text-white font-medium">{data.producto} ({data.presentacionLabel})</div>
-      <div className="flex justify-between py-2 border-y border-white/[0.08] tabular-nums">
-        <span className="text-slate-400">Oferta evaluada</span>
-        <span className="text-white font-semibold">
+    <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-2.5 text-xs shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
+      <div className={`text-sm font-bold ${verdictColor}`}>{verdictText}</div>
+      <div className="text-[#41230F] font-semibold">{data.producto} ({data.presentacionLabel})</div>
+      <div className="flex justify-between py-2 border-y border-[#EAD2B5] tabular-nums">
+        <span className="text-[#734A2D]">Oferta evaluada</span>
+        <span className="text-[#41230F] font-bold">
           {fmtUSD(data.ofertaTotalUSD)} · {fmtUSD(data.ofertaUnitUSD)}/{data.unidad}
         </span>
       </div>
       {data.mejorHistorico && (
-        <div className="text-slate-300 tabular-nums">
+        <div className="text-[#5E3A20] tabular-nums">
           Mejor referencia: {data.mejorHistorico.proveedor} ({data.mejorHistorico.fecha}) a{' '}
-          <span className="text-white font-semibold">{fmtUSD(data.mejorHistorico.precioUnitUSD)}/{data.unidad}</span>
+          <span className="text-[#41230F] font-bold">{fmtUSD(data.mejorHistorico.precioUnitUSD)}/{data.unidad}</span>
         </div>
       )}
     </div>
@@ -734,34 +733,34 @@ export const OfferVerdictCardView: React.FC<{ data: AssistantOfferVerdictCardDat
 // 4. Finance Summary Card (Admin Only)
 // ---------------------------------------------------------------------------
 export const FinanceSummaryCardView: React.FC<{ data: AssistantFinanceCardData }> = ({ data }) => (
-  <div className="rounded-2xl border border-white/10 bg-[#0d1018] p-4 space-y-3 text-xs tabular-nums">
+  <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 text-xs tabular-nums shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
     <div>
-      <div className="text-xs text-slate-400">Resumen exclusivo Admin · {data.periodo}</div>
-      <div className="grid grid-cols-2 gap-3 mt-2 pt-2 border-t border-white/[0.08]">
+      <div className="text-xs text-[#734A2D]">Resumen exclusivo Admin · {data.periodo}</div>
+      <div className="grid grid-cols-2 gap-3 mt-2 pt-2 border-t border-[#EAD2B5]">
         <div>
-          <div className="text-slate-400">Ventas ({data.ventasCount})</div>
-          <div className="text-lg font-bold text-white">{fmtUSD(data.totalVentasUSD)}</div>
-          <div className="text-[11px] text-slate-400">{fmtBs(data.totalVentasBs)}</div>
+          <div className="text-[#734A2D]">Ventas ({data.ventasCount})</div>
+          <div className="text-lg font-bold text-[#41230F]">{fmtUSD(data.totalVentasUSD)}</div>
+          <div className="text-[11px] text-[#734A2D]">{fmtBs(data.totalVentasBs)}</div>
         </div>
         <div>
-          <div className="text-slate-400">Gastos ({data.gastosCount})</div>
-          <div className="text-lg font-bold text-amber-400">{fmtUSD(data.totalGastosUSD)}</div>
-          <div className="text-[11px] text-slate-400">{fmtBs(data.totalGastosBs)}</div>
+          <div className="text-[#734A2D]">Gastos ({data.gastosCount})</div>
+          <div className="text-lg font-bold text-[#B84D04]">{fmtUSD(data.totalGastosUSD)}</div>
+          <div className="text-[11px] text-[#734A2D]">{fmtBs(data.totalGastosBs)}</div>
         </div>
       </div>
     </div>
 
-    <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+    <div className="divide-y divide-[#EAD2B5] border-y border-[#EAD2B5]">
       {data.pilares.map((p) => (
         <div key={p.nombre} className="py-1.5 flex justify-between">
-          <span className="text-slate-300">{p.nombre} ({p.porcentaje}%)</span>
-          <span className="text-white font-medium">{fmtUSD(p.montoUSD)}</span>
+          <span className="text-[#5E3A20]">{p.nombre} ({p.porcentaje}%)</span>
+          <span className="text-[#41230F] font-semibold">{fmtUSD(p.montoUSD)}</span>
         </div>
       ))}
     </div>
 
     {data.deudasPendientesCount > 0 && (
-      <div className="flex justify-between text-rose-300 font-medium">
+      <div className="flex justify-between text-[#B42318] font-semibold">
         <span>Deudas pendientes ({data.deudasPendientesCount})</span>
         <span>{fmtUSD(data.deudasPendientesUSD)} · {fmtBs(data.deudasPendientesBs)}</span>
       </div>
@@ -842,10 +841,10 @@ export const EditableDraftCardView: React.FC<{
     .reduce((acc, i) => acc + (Number(i.costoUSD) || 0), 0);
 
   return (
-    <div className="rounded-2xl border border-[#F8801D]/35 bg-[#12100d] p-4 space-y-3">
+    <div className="rounded-2xl border border-[#F8801D]/60 bg-[#FFF8F1] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.06)]">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="text-xs text-[#F8801D]">
+          <div className="text-xs font-semibold text-[#B84D04]">
             {draft.tipo === 'expense'
               ? 'Borrador de compra'
               : draft.tipo === 'observed_price'
@@ -853,39 +852,39 @@ export const EditableDraftCardView: React.FC<{
               : 'Receta nueva por guardar'}
             {draft.source === 'telegram' ? ' · Desde Telegram' : ''}
           </div>
-          <h4 className="text-sm font-semibold text-white">{draft.title}</h4>
+          <h4 className="text-sm font-semibold text-[#41230F]">{draft.title}</h4>
         </div>
         {isDone && (
-          <span className="text-xs font-medium text-emerald-400">
+          <span className="text-xs font-bold text-[#178A3E]">
             {draft.status === 'confirmed' ? 'Confirmado' : 'Cancelado'}
           </span>
         )}
       </div>
 
       {isDone && draft.confirmedSummary ? (
-        <p className="text-xs text-slate-300">{draft.confirmedSummary}</p>
+        <p className="text-xs text-[#5E3A20]">{draft.confirmedSummary}</p>
       ) : (
         <>
           {(draft.tipo === 'expense' || draft.tipo === 'observed_price') && (
             <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                 <span>Proveedor</span>
                 <input
                   value={proveedor}
                   onChange={(e) => setProveedor(e.target.value)}
                   disabled={isDone}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                   placeholder="Ej. SATURNO"
                 />
               </label>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                 <span>Fecha</span>
                 <input
                   type="date"
                   value={fecha}
                   onChange={(e) => setFecha(e.target.value)}
                   disabled={isDone}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                 />
               </label>
             </div>
@@ -896,7 +895,7 @@ export const EditableDraftCardView: React.FC<{
               {expenseItems.map((it, idx) => (
                 <div
                   key={it.id}
-                  className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.07]"
+                  className="flex items-center gap-2 p-2 rounded-lg bg-[#FFFBF7] border border-[#EAD2B5]"
                 >
                   <input
                     type="checkbox"
@@ -916,7 +915,7 @@ export const EditableDraftCardView: React.FC<{
                           prev.map((row, rIdx) => (rIdx === idx ? { ...row, nombre: e.target.value } : row))
                         )
                       }
-                      className="px-2 py-1 rounded bg-[#090b10] border border-white/10 text-xs text-white"
+                      className="px-2 py-1 rounded bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                     />
                     <input
                       type="number"
@@ -932,20 +931,20 @@ export const EditableDraftCardView: React.FC<{
                           )
                         );
                       }}
-                      className="px-2 py-1 rounded bg-[#090b10] border border-white/10 text-xs text-white text-right tabular-nums"
+                      className="px-2 py-1 rounded bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F] text-right tabular-nums"
                     />
                   </div>
                   <button
                     type="button"
                     aria-label="Quitar ítem"
                     onClick={() => setExpenseItems((prev) => prev.filter((_, rIdx) => rIdx !== idx))}
-                    className="p-2 text-slate-400 hover:text-rose-400"
+                    className="p-2 text-[#734A2D] hover:text-[#B42318] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ))}
-              <div className="flex justify-between text-xs font-semibold text-white pt-1 tabular-nums">
+              <div className="flex justify-between text-xs font-bold text-[#41230F] pt-1 tabular-nums">
                 <span>Total seleccionado</span>
                 <span>{fmtUSD(selectedTotal)} · {fmtBs(selectedTotal * (draft.tasaDolar || 949.22))}</span>
               </div>
@@ -954,30 +953,30 @@ export const EditableDraftCardView: React.FC<{
 
           {draft.tipo === 'observed_price' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <label className="space-y-1 text-[11px] text-slate-400 sm:col-span-2">
+              <label className="space-y-1 text-[11px] font-medium text-[#5E3A20] sm:col-span-2">
                 <span>Producto</span>
                 <input
                   value={obsNombre}
                   onChange={(e) => setObsNombre(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                 />
               </label>
-              <label className="space-y-1 text-[11px] text-slate-400">
+              <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                 <span>Precio USD</span>
                 <input
                   type="number"
                   step="0.01"
                   value={obsUSD}
                   onChange={(e) => setObsUSD(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F] tabular-nums"
                 />
               </label>
-              <label className="space-y-1 text-[11px] text-slate-400 sm:col-span-3">
+              <label className="space-y-1 text-[11px] font-medium text-[#5E3A20] sm:col-span-3">
                 <span>Presentación (ej. 395 g, 500 ml)</span>
                 <input
                   value={obsPeso}
                   onChange={(e) => setObsPeso(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                 />
               </label>
             </div>
@@ -985,46 +984,46 @@ export const EditableDraftCardView: React.FC<{
 
           {draft.tipo === 'recipe' && draft.recipe && (
             <div className="space-y-2">
-              <label className="block space-y-1 text-[11px] text-slate-400">
+              <label className="block space-y-1 text-[11px] font-medium text-[#5E3A20]">
                 <span>Nombre de receta</span>
                 <input
                   value={recNombre}
                   onChange={(e) => setRecNombre(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white"
+                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F]"
                 />
               </label>
               <div className="grid grid-cols-3 gap-2">
-                <label className="space-y-1 text-[11px] text-slate-400">
+                <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                   <span>Porciones</span>
                   <input
                     type="number"
                     value={recPorciones}
                     onChange={(e) => setRecPorciones(e.target.value)}
-                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F] tabular-nums"
                   />
                 </label>
-                <label className="space-y-1 text-[11px] text-slate-400">
+                <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                   <span>Mano obra $</span>
                   <input
                     type="number"
                     step="0.01"
                     value={recManoObra}
                     onChange={(e) => setRecManoObra(e.target.value)}
-                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F] tabular-nums"
                   />
                 </label>
-                <label className="space-y-1 text-[11px] text-slate-400">
+                <label className="space-y-1 text-[11px] font-medium text-[#5E3A20]">
                   <span>Venta $</span>
                   <input
                     type="number"
                     step="0.01"
                     value={recVentaUSD}
                     onChange={(e) => setRecVentaUSD(e.target.value)}
-                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#090b10] border border-white/15 text-xs text-white tabular-nums"
+                    className="w-full min-h-[40px] px-2 rounded-lg bg-[#FFFFFF] border border-[#D5BFA5] text-xs text-[#41230F] tabular-nums"
                   />
                 </label>
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[#734A2D]">
                 {draft.recipe.ingredientes.length} ingredientes vinculados listos para guardar.
               </div>
             </div>
@@ -1035,7 +1034,7 @@ export const EditableDraftCardView: React.FC<{
               type="button"
               disabled={busy}
               onClick={handleCancelClick}
-              className="min-h-[44px] rounded-xl border border-white/15 text-slate-200 hover:bg-white/[0.06] text-xs font-medium flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl border border-[#D5BFA5] bg-[#FFFBF7] text-[#5E3A20] hover:bg-[#F3E9DD] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Cancelar</span>
@@ -1044,7 +1043,7 @@ export const EditableDraftCardView: React.FC<{
               type="button"
               disabled={busy}
               onClick={handleConfirmClick}
-              className="min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#ff943a] text-[#040508] text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>{busy ? 'Guardando...' : 'Confirmar y guardar'}</span>

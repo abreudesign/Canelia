@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   appendAssistantMessage,
@@ -40,6 +41,34 @@ import type {
   MissingPriceChecklistItem,
 } from '../types/assistant.js';
 import type { ExpenseItem, Recipe, SupplierObservedPrice } from '../types.js';
+
+// Audio transcription (gemini-3.5-transcribe) requires v1beta on @google/genai 3.x.
+let cachedAudioAi: GoogleGenAI | null = null;
+function getAudioAiClient(): GoogleGenAI {
+  if (!cachedAudioAi) {
+    cachedAudioAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAudioAi;
+}
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/aac',
+  'audio/flac',
+]);
 
 async function fetchLiveBcvRates(): Promise<{ usd: number; eur: number; source: string }> {
   try {
@@ -354,6 +383,80 @@ export function mountAssistantRoutes(app: Express): void {
       if (!res.writableEnded) res.end();
     } finally {
       clearInterval(keepAliveTimer);
+    }
+  });
+
+  // 6b) Voice note transcription endpoint (gemini-3.5-transcribe on v1beta)
+  app.post('/api/assistant/transcribe', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role || !auth.telegramUserId) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error || 'No autorizado' });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        ok: false,
+        error: 'El servicio de transcripción no está disponible en el servidor.',
+      });
+    }
+
+    const rawBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+    const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : 'audio/webm';
+    const strippedBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
+
+    if (!strippedBase64 || strippedBase64.length < 100) {
+      return res.status(400).json({ ok: false, error: 'El audio está vacío o es demasiado corto.' });
+    }
+    // ~12MB base64 ≈ ~9MB audio file
+    if (strippedBase64.length > 12_000_000) {
+      return res.status(413).json({ ok: false, error: 'La nota de voz es demasiado larga. Intenta grabaciones más cortas.' });
+    }
+
+    let cleanMime = rawMime.split(';')[0].trim();
+    if (cleanMime === 'audio/x-m4a' || cleanMime === 'audio/m4a' || cleanMime === 'video/mp4') {
+      cleanMime = 'audio/mp4';
+    } else if (cleanMime === 'video/webm') {
+      cleanMime = 'audio/webm';
+    } else if (cleanMime === 'audio/x-wav') {
+      cleanMime = 'audio/wav';
+    }
+    if (!ALLOWED_AUDIO_MIME_TYPES.has(cleanMime)) {
+      cleanMime = 'audio/webm';
+    }
+
+    try {
+      const audioAi = getAudioAiClient();
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          {
+            type: 'audio',
+            data: strippedBase64,
+            mime_type: cleanMime,
+          },
+          {
+            type: 'text',
+            text: 'Transcribe fielmente este audio en español. Devuelve únicamente el texto transcrito, sin comillas ni comentarios adicionales. Respeta ingredientes, proveedores, medidas (g, kg, ml, 1/4, 1/2, 3/4) y precios.',
+          },
+        ],
+        store: false,
+      });
+
+      const transcript = (interaction.output_text || '').trim();
+      if (!transcript) {
+        return res.status(422).json({
+          ok: false,
+          error: 'No se detectó voz clara en la grabación. Intenta hablar más cerca del micrófono.',
+        });
+      }
+
+      return res.json({ ok: true, text: transcript });
+    } catch (err: any) {
+      console.error('[AssistantRoutes] Error in /api/assistant/transcribe:', err?.message || err);
+      return res.status(502).json({
+        ok: false,
+        error: 'No se pudo transcribir el audio en este momento. Intenta de nuevo.',
+      });
     }
   });
 
