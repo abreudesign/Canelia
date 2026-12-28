@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
+  ClipboardCheck,
   Inbox,
   Menu,
   MessageSquarePlus,
+  Scale,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,18 +16,25 @@ import type {
   AssistantRole,
   AssistantSessionUser,
   AssistantThread,
+  CatalogScalerProduct,
   EditableDraftCard,
+  MissingPriceChecklistItem,
 } from '../../types/assistant';
 import {
+  addChecklistItem,
   cancelEditableDraft,
   confirmEditableDraft,
   createNewAssistantThread,
+  deleteChecklistItem,
   fetchAssistantSession,
   fetchAssistantThreads,
+  fetchCatalogScaler,
   fetchEditableDrafts,
+  fetchMissingChecklist,
   fetchThreadDetail,
   initTelegramWebAppShell,
   removeAssistantThread,
+  resolveChecklistItem,
   streamAssistantChat,
   triggerHaptic,
 } from './assistantApi';
@@ -37,6 +46,8 @@ import {
   OfferVerdictCardView,
   PriceHistoryCardView,
 } from './AssistantCards';
+import { ScalerView } from './ScalerView';
+import { MissingChecklistView } from './MissingChecklistView';
 
 function renderLightMarkdown(text: string): React.ReactNode[] {
   const parts = (text || '').split(/(\*\*[^*]+\*\*)/g);
@@ -51,7 +62,14 @@ function renderLightMarkdown(text: string): React.ReactNode[] {
   );
 }
 
-const STARTER_ADMIN = [
+type StarterAction = {
+  label: string;
+  hint: string;
+  template?: string;
+  view?: 'scaler' | 'checklist';
+};
+
+const STARTER_ADMIN: StarterAction[] = [
   {
     label: 'Sacar presupuesto',
     hint: 'Escribe o pega tu receta y tamaño',
@@ -59,22 +77,27 @@ const STARTER_ADMIN = [
   },
   {
     label: 'Historial de precios',
-    hint: 'Consulta compras y precios anotados',
-    template: '¿Qué precio tengo en todo el historial de ',
+    hint: 'Escribe el producto para ver su Top 3',
+    template: 'Historial de ',
   },
   {
-    label: 'Comparar una oferta',
-    hint: 'Evalúa si conviene comprar un insumo',
-    template: '¿Me conviene comprar ',
+    label: 'Comparar producto',
+    hint: 'Evalúa un precio frente a tu historial',
+    template: 'Comparar producto: ',
   },
   {
-    label: 'Resumen del mes',
-    hint: 'Ventas, gastos, pilares y deudas',
-    template: 'Dame el resumen de ventas, gastos, pilares y deudas pendientes de este mes.',
+    label: 'Cambiar tamaño o porción',
+    hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
+    view: 'scaler',
+  },
+  {
+    label: 'Checklist de faltantes',
+    hint: 'Anota precios y tamaños en el super',
+    view: 'checklist',
   },
 ];
 
-const STARTER_MAMA = [
+const STARTER_MAMA: StarterAction[] = [
   {
     label: 'Sacar presupuesto',
     hint: 'Escribe o pega tu receta nueva',
@@ -82,13 +105,23 @@ const STARTER_MAMA = [
   },
   {
     label: 'Historial de precios',
-    hint: 'Compara insumos en todos los meses',
-    template: '¿Qué precio tengo en todo el historial de ',
+    hint: 'Escribe el producto para ver su Top 3',
+    template: 'Historial de ',
   },
   {
-    label: 'Anotar precio en tienda',
-    hint: 'Crea tarjeta editable sin comprar',
-    template: 'Anota precio sin compra: \nProveedor: \nPrecio: ',
+    label: 'Comparar producto',
+    hint: 'Revisa si conviene un precio en tienda',
+    template: 'Comparar producto: ',
+  },
+  {
+    label: 'Cambiar tamaño o porción',
+    hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
+    view: 'scaler',
+  },
+  {
+    label: 'Checklist de faltantes',
+    hint: 'Anota precios y tamaños en el super',
+    view: 'checklist',
   },
 ];
 
@@ -112,12 +145,18 @@ export const CaneliaMiniApp: React.FC = () => {
   const [streamingDrafts, setStreamingDrafts] = useState<EditableDraftCard[]>([]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'chat' | 'drafts'>('chat');
+  const [viewMode, setViewMode] = useState<'chat' | 'drafts' | 'scaler' | 'checklist'>('chat');
+
+  const [scalerItems, setScalerItems] = useState<CatalogScalerProduct[]>([]);
+  const [scalerLoading, setScalerLoading] = useState(false);
+  const [checklistItems, setChecklistItems] = useState<MissingPriceChecklistItem[]>([]);
+  const [checklistLoading, setChecklistLoading] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const pendingDraftsCount = drafts.filter((d) => d.status === 'pending').length;
+  const pendingChecklistCount = checklistItems.filter((i) => i.status === 'pending').length;
 
   useEffect(() => {
     initTelegramWebAppShell();
@@ -136,13 +175,17 @@ export const CaneliaMiniApp: React.FC = () => {
           return;
         }
         setSession(res.user);
-        const [thrList, drfList] = await Promise.all([
+        const [thrList, drfList, chkRes] = await Promise.all([
           fetchAssistantThreads(previewRole),
           fetchEditableDrafts(previewRole),
+          fetchMissingChecklist(previewRole).catch(() => null),
         ]);
         if (cancelled) return;
         setThreads(thrList);
         setDrafts(drfList);
+        if (chkRes && chkRes.ok) {
+          setChecklistItems(chkRes.items || []);
+        }
         const draftMap: Record<string, EditableDraftCard> = {};
         for (const d of drfList) draftMap[d.id] = d;
         setMessageDraftCards(draftMap);
@@ -194,6 +237,76 @@ export const CaneliaMiniApp: React.FC = () => {
     setViewMode('chat');
     setDrawerOpen(false);
     textareaRef.current?.focus();
+  };
+
+  const openScalerView = async () => {
+    triggerHaptic('light');
+    setDrawerOpen(false);
+    setViewMode('scaler');
+    setScalerLoading(true);
+    try {
+      const res = await fetchCatalogScaler(previewRole);
+      if (res.ok && Array.isArray(res.items)) {
+        setScalerItems(res.items);
+      }
+    } finally {
+      setScalerLoading(false);
+    }
+  };
+
+  const openChecklistView = async () => {
+    triggerHaptic('light');
+    setDrawerOpen(false);
+    setViewMode('checklist');
+    setChecklistLoading(true);
+    try {
+      const res = await fetchMissingChecklist(previewRole);
+      if (res.ok && Array.isArray(res.items)) {
+        setChecklistItems(res.items);
+      }
+    } finally {
+      setChecklistLoading(false);
+    }
+  };
+
+  const handleAddChecklist = async (payload: { nombre: string; nota?: string }) => {
+    const res = await addChecklistItem(payload, previewRole);
+    if (res.ok && res.item) {
+      triggerHaptic('success');
+      setChecklistItems((prev) => [res.item!, ...prev]);
+    } else {
+      triggerHaptic('error');
+    }
+  };
+
+  const handleResolveChecklist = async (payload: {
+    id: string;
+    nombre: string;
+    precio: string;
+    moneda: 'USD' | 'Bs';
+    pesoOContenido?: string;
+    proveedor?: string;
+    recetas?: string[];
+  }): Promise<boolean> => {
+    const res = await resolveChecklistItem(payload, previewRole);
+    if (res.ok && res.item) {
+      triggerHaptic('success');
+      setChecklistItems((prev) => {
+        const exists = prev.some((x) => x.id === res.item!.id);
+        if (exists) return prev.map((x) => (x.id === res.item!.id ? { ...x, ...res.item! } : x));
+        return [res.item!, ...prev];
+      });
+      return true;
+    }
+    triggerHaptic('error');
+    return false;
+  };
+
+  const handleDeleteChecklist = async (id: string) => {
+    const ok = await deleteChecklistItem(id, previewRole);
+    if (ok) {
+      setChecklistItems((prev) => prev.filter((x) => x.id !== id));
+    }
   };
 
   const handlePrefillPrompt = (template: string) => {
@@ -417,6 +530,33 @@ export const CaneliaMiniApp: React.FC = () => {
         </button>
         <button
           type="button"
+          onClick={openScalerView}
+          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors ${
+            viewMode === 'scaler'
+              ? 'bg-white/10 text-white'
+              : 'text-slate-300 hover:bg-white/[0.05]'
+          }`}
+        >
+          <Scale className="w-4 h-4" />
+          <span>Cambiar tamaño o porción</span>
+        </button>
+        <button
+          type="button"
+          onClick={openChecklistView}
+          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors ${
+            viewMode === 'checklist'
+              ? 'bg-white/10 text-white'
+              : 'text-slate-300 hover:bg-white/[0.05]'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <ClipboardCheck className="w-4 h-4" />
+            <span>Checklist de faltantes</span>
+          </span>
+          <span className="tabular-nums text-xs text-amber-400">{pendingChecklistCount}</span>
+        </button>
+        <button
+          type="button"
           onClick={() => {
             setViewMode('drafts');
             setDrawerOpen(false);
@@ -536,7 +676,7 @@ export const CaneliaMiniApp: React.FC = () => {
             >
               <Menu className="w-5 h-5" />
             </button>
-            {viewMode === 'drafts' && (
+            {viewMode !== 'chat' && (
               <button
                 type="button"
                 onClick={() => setViewMode('chat')}
@@ -550,6 +690,10 @@ export const CaneliaMiniApp: React.FC = () => {
               <h1 className="text-sm font-semibold text-white truncate">
                 {viewMode === 'drafts'
                   ? 'Borradores editables'
+                  : viewMode === 'scaler'
+                  ? 'Cambiar tamaño o porción'
+                  : viewMode === 'checklist'
+                  ? 'Checklist de faltantes'
                   : activeThread?.title || 'Asistente Canelia'}
               </h1>
               <div className="text-[11px] text-slate-400 truncate tabular-nums">
@@ -559,19 +703,55 @@ export const CaneliaMiniApp: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setViewMode(viewMode === 'drafts' ? 'chat' : 'drafts')}
-            className="min-h-[40px] px-3 rounded-xl border border-white/10 text-xs text-slate-200 hover:bg-white/[0.05] whitespace-nowrap shrink-0 flex items-center gap-1.5 tabular-nums"
-          >
-            <Inbox className="w-4 h-4" />
-            <span>{pendingDraftsCount}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openChecklistView}
+              aria-label="Checklist de faltantes"
+              className={`min-h-[40px] px-2.5 rounded-xl border text-xs whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums ${
+                viewMode === 'checklist'
+                  ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
+                  : 'border-white/10 text-slate-200 hover:bg-white/[0.05]'
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              <span>{pendingChecklistCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode(viewMode === 'drafts' ? 'chat' : 'drafts')}
+              aria-label="Borradores pendientes"
+              className={`min-h-[40px] px-2.5 rounded-xl border text-xs whitespace-nowrap shrink-0 flex items-center gap-1 tabular-nums ${
+                viewMode === 'drafts'
+                  ? 'border-[#F8801D]/50 bg-[#F8801D]/10 text-[#F8801D]'
+                  : 'border-white/10 text-slate-200 hover:bg-white/[0.05]'
+              }`}
+            >
+              <Inbox className="w-4 h-4" />
+              <span>{pendingDraftsCount}</span>
+            </button>
+          </div>
         </header>
 
         {/* Scrollable body */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-          {viewMode === 'drafts' ? (
+          {viewMode === 'scaler' ? (
+            <ScalerView
+              items={scalerItems}
+              usdRate={session.usdRate}
+              loading={scalerLoading}
+              onAskInChat={(prompt) => handleSend(prompt)}
+            />
+          ) : viewMode === 'checklist' ? (
+            <MissingChecklistView
+              items={checklistItems}
+              usdRate={session.usdRate}
+              loading={checklistLoading}
+              onAdd={handleAddChecklist}
+              onResolve={handleResolveChecklist}
+              onDelete={handleDeleteChecklist}
+            />
+          ) : viewMode === 'drafts' ? (
             <div className="max-w-2xl mx-auto space-y-4">
               <p className="text-xs text-slate-400">
                 Aquí aparecen las compras y precios enviados desde Telegram o creados aquí. Revisa, edita si hace falta y pulsa Confirmar.
@@ -608,10 +788,21 @@ export const CaneliaMiniApp: React.FC = () => {
                       <button
                         key={s.label}
                         type="button"
-                        onClick={() => handlePrefillPrompt(s.template)}
-                        className="min-h-[56px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 text-left transition-colors"
+                        onClick={() => {
+                          if (s.view === 'scaler') openScalerView();
+                          else if (s.view === 'checklist') openChecklistView();
+                          else if (s.template) handlePrefillPrompt(s.template);
+                        }}
+                        className="min-h-[56px] p-3.5 rounded-2xl border border-white/[0.08] bg-[#0d1018] hover:border-[#F8801D]/45 text-left transition-colors cursor-pointer"
                       >
-                        <div className="text-sm font-medium text-white">{s.label}</div>
+                        <div className="text-sm font-medium text-white flex items-center justify-between gap-2">
+                          <span>{s.label}</span>
+                          {s.view === 'checklist' && pendingChecklistCount > 0 && (
+                            <span className="text-xs font-semibold text-amber-400 tabular-nums">
+                              {pendingChecklistCount}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.hint}</div>
                       </button>
                     ))}

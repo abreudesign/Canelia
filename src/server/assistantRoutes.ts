@@ -32,7 +32,13 @@ import {
 } from '../utils/serverTelegram.js';
 import { getCaracasTodayDate } from '../utils/calculations.js';
 import { calcularPrecioUnitarioObservado, normalizarProducto } from '../utils/purchaseAnalytics.js';
-import type { AssistantStreamEvent, EditableDraftCard } from '../types/assistant.js';
+import { normalizeText } from '../utils/recipeCostEngine.js';
+import type {
+  AssistantStreamEvent,
+  CatalogScalerProduct,
+  EditableDraftCard,
+  MissingPriceChecklistItem,
+} from '../types/assistant.js';
 import type { ExpenseItem, Recipe, SupplierObservedPrice } from '../types.js';
 
 async function fetchLiveBcvRates(): Promise<{ usd: number; eur: number; source: string }> {
@@ -624,6 +630,343 @@ export function mountAssistantRoutes(app: Express): void {
     };
     await saveEditableDraftCard(updated);
     return res.json({ ok: true, draft: updated });
+  });
+
+  // 9b) Live Catalog Cake Size / Portion Scaler (1/4 kg, 1/2 kg, 3/4 kg, 1 kg)
+  app.get('/api/assistant/scaler', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    try {
+      const [snapshot, rates] = await Promise.all([
+        loadBusinessSnapshotForRole(auth.role),
+        fetchLiveBcvRates(),
+      ]);
+
+      const sellableCatalog = snapshot.catalog.filter((c) => {
+        const nom = (c.nombre || '').toLowerCase();
+        const cat = (c.categoria || '').toLowerCase();
+        if (cat === 'insumos' || nom.includes('preparación:') || nom.includes('preparacion:') || nom.includes('(insumo')) {
+          return false;
+        }
+        return Number(c.precioSugeridoUSD || 0) > 0;
+      });
+
+      const items: CatalogScalerProduct[] = sellableCatalog.map((c) => {
+        const matchedRecipe = snapshot.recipes.find(
+          (r) => r.catalogProductId === c.id || normalizeText(r.nombre) === normalizeText(c.nombre)
+        );
+        const nom = c.nombre || '';
+        const isSmall = /peque[ñn]a/i.test(nom);
+        const isGenericTorta = /torta|tarta|tres leches|marmoleada/i.test(nom) && !isSmall;
+        const baseLabel = isSmall
+          ? 'Pequeña (base actual)'
+          : isGenericTorta
+          ? '1/4 kg (base actual)'
+          : 'Base actual';
+
+        return {
+          id: c.id,
+          nombre: c.nombre,
+          categoria: c.categoria || 'Tortas',
+          baseLabel,
+          precioBaseUSD: Number(Number(c.precioSugeridoUSD || 0).toFixed(2)),
+          costoBaseUSD: matchedRecipe?.costoTotalProduccionUSD
+            ? Number(Number(matchedRecipe.costoTotalProduccionUSD).toFixed(2))
+            : undefined,
+          porcionesBase: matchedRecipe?.rendimientoPorciones || 12,
+          hasRecipe: Boolean(matchedRecipe),
+        };
+      });
+
+      // Sort Tortas first, then Postres/Recetario alphabetically
+      items.sort((a, b) => {
+        const aTorta = /torta|tarta|tres leches|marmoleada/i.test(a.nombre) ? 0 : 1;
+        const bTorta = /torta|tarta|tres leches|marmoleada/i.test(b.nombre) ? 0 : 1;
+        if (aTorta !== bTorta) return aTorta - bTorta;
+        return a.nombre.localeCompare(b.nombre, 'es');
+      });
+
+      return res.json({
+        ok: true,
+        usdRate: rates.usd,
+        items,
+      });
+    } catch (err: any) {
+      console.error('[AssistantRoutes] Error loading scaler:', err);
+      return res.status(500).json({ ok: false, error: err?.message || 'Error cargando catálogo.' });
+    }
+  });
+
+  // 9c) Missing / Unconfirmed Price Checklist (supermarket helper synced to Firestore)
+  const CHECKLIST_DOC_PATH = ['settings', 'missingPriceChecklist'] as const;
+
+  const isUnconfirmedDetail = (det?: string) => {
+    const d = (det || '').toLowerCase();
+    return (
+      !d ||
+      d.includes('manual:') ||
+      d.includes('ref.') ||
+      d.includes('ref temporal') ||
+      d.includes('por confirmar') ||
+      d.includes('sin precio')
+    );
+  };
+
+  app.get('/api/assistant/checklist', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    try {
+      const db = getAssistantFirestore();
+      const [snapshot, rates, checklistSnap] = await Promise.all([
+        loadBusinessSnapshotForRole(auth.role),
+        fetchLiveBcvRates(),
+        db ? getDoc(doc(db, CHECKLIST_DOC_PATH[0], CHECKLIST_DOC_PATH[1])) : Promise.resolve(null),
+      ]);
+
+      const storedItems: MissingPriceChecklistItem[] =
+        checklistSnap && checklistSnap.exists() && Array.isArray(checklistSnap.data()?.items)
+          ? (checklistSnap.data()!.items as MissingPriceChecklistItem[])
+          : [];
+
+      const byNormName = new Map<string, MissingPriceChecklistItem>();
+      for (const item of storedItems) {
+        const key = normalizeText(item.nombre);
+        if (key) byNormName.set(key, { ...item, recetas: Array.isArray(item.recetas) ? item.recetas : [] });
+      }
+
+      // Skip already-derived sub-preparations, plain water, and generic packaging names
+      const SKIP_RE = /\b(agua|bizcocho base|crema pastelera|nevado para torta|empaque|bolsas para|bandeja|domo|envase|bases de torta)\b/i;
+
+      for (const rec of snapshot.recipes) {
+        for (const ing of rec.ingredientes || []) {
+          const rawName = String(ing.nombreInsumo || '').trim();
+          if (!rawName || SKIP_RE.test(rawName)) continue;
+
+          // Clean parenthetical hints for cleaner supermarket checklist names
+          const cleanName = rawName.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+          const normKey = normalizeText(cleanName);
+          if (!normKey || normKey.length < 3) continue;
+
+          const missingOrEstimated =
+            Number(ing.costoTotalUSD || 0) <= 0 ||
+            (!ing.matchedExpenseId && isUnconfirmedDetail(ing.insumoGastoDetalle));
+
+          if (!missingOrEstimated) continue;
+
+          // Check if user already recorded an observed price or expense after saving
+          const alreadyObserved = snapshot.observedPrices.some((o) => {
+            const on = normalizeText(o.nombre || '');
+            return on && (on.includes(normKey) || normKey.includes(on)) && Number(o.precioUSD || o.precioBs || 0) > 0;
+          });
+
+          const existing = byNormName.get(normKey);
+          if (existing) {
+            if (!existing.recetas.includes(rec.nombre)) {
+              existing.recetas.push(rec.nombre);
+            }
+            continue;
+          }
+
+          byNormName.set(normKey, {
+            id: `chk-rec-${normKey.replace(/[^a-z0-9]+/g, '-').slice(0, 40)}`,
+            nombre: cleanName,
+            origen: 'receta',
+            recetas: [rec.nombre],
+            nota:
+              Number(ing.costoTotalUSD || 0) <= 0
+                ? 'Sin precio registrado'
+                : 'Precio estimado / referencia por confirmar',
+            status: alreadyObserved ? 'resolved' : 'pending',
+            createdAt: Date.now(),
+          });
+        }
+      }
+
+      const merged = Array.from(byNormName.values()).sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+        if (a.origen !== b.origen) return a.origen === 'manual' ? -1 : 1;
+        return a.nombre.localeCompare(b.nombre, 'es');
+      });
+
+      return res.json({
+        ok: true,
+        usdRate: rates.usd,
+        items: merged,
+      });
+    } catch (err: any) {
+      console.error('[AssistantRoutes] Error loading checklist:', err);
+      return res.status(500).json({ ok: false, error: err?.message || 'Error cargando faltantes.' });
+    }
+  });
+
+  app.post('/api/assistant/checklist', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre.trim() : '';
+    const nota = typeof req.body?.nota === 'string' ? req.body.nota.trim() : undefined;
+    if (!nombre) {
+      return res.status(400).json({ ok: false, error: 'Escribe el nombre del producto.' });
+    }
+    const db = getAssistantFirestore();
+    if (!db) {
+      return res.status(500).json({ ok: false, error: 'Firebase no disponible.' });
+    }
+    const ref = doc(db, CHECKLIST_DOC_PATH[0], CHECKLIST_DOC_PATH[1]);
+    const snap = await getDoc(ref);
+    const current: MissingPriceChecklistItem[] =
+      snap.exists() && Array.isArray(snap.data()?.items) ? snap.data()!.items : [];
+
+    const newItem: MissingPriceChecklistItem = {
+      id: `chk-man-${Date.now().toString(36)}`,
+      nombre,
+      origen: 'manual',
+      recetas: [],
+      nota: nota || 'Agregado para buscar en el supermercado',
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+    const next = [newItem, ...current];
+    await setDoc(ref, stripUndefinedForFirestore({ items: next, updatedAt: Date.now() }), { merge: true });
+    return res.json({ ok: true, item: newItem });
+  });
+
+  app.post('/api/assistant/checklist/resolve', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    const db = getAssistantFirestore();
+    if (!db) {
+      return res.status(500).json({ ok: false, error: 'Firebase no disponible.' });
+    }
+
+    const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const nombre = typeof req.body?.nombre === 'string' ? req.body.nombre.trim() : '';
+    const proveedor =
+      typeof req.body?.proveedor === 'string' && req.body.proveedor.trim()
+        ? req.body.proveedor.trim()
+        : 'Supermercado';
+    const pesoOContenido =
+      typeof req.body?.pesoOContenido === 'string' ? req.body.pesoOContenido.trim() : '';
+    const moneda: 'USD' | 'Bs' = req.body?.moneda === 'Bs' ? 'Bs' : 'USD';
+    const rawMonto = Number(String(req.body?.precio || '').replace(',', '.'));
+
+    if (!nombre || !Number.isFinite(rawMonto) || rawMonto <= 0) {
+      return res.status(400).json({ ok: false, error: 'Indica el nombre y un precio válido mayor a 0.' });
+    }
+
+    const rates = await fetchLiveBcvRates();
+    const tasaDolar = rates.usd > 0 ? rates.usd : 949.22;
+    const precioUSD = moneda === 'USD' ? Number(rawMonto.toFixed(2)) : Number((rawMonto / tasaDolar).toFixed(2));
+    const precioBs = moneda === 'Bs' ? Math.round(rawMonto) : Math.round(rawMonto * tasaDolar);
+    const fecha = getCaracasTodayDate();
+
+    const unitInfo = calcularPrecioUnitarioObservado({
+      cantidad: 1,
+      unidad: 'unidad',
+      pesoOContenido: pesoOContenido || undefined,
+      precioBs,
+      precioUSD,
+      tasaDolar,
+      nombre,
+    });
+
+    const obsEntry: SupplierObservedPrice = {
+      id: `obs-chk-${Date.now().toString(36)}`,
+      fecha,
+      nombre,
+      productoNormalizado: normalizarProducto(nombre),
+      proveedor,
+      cantidad: 1,
+      unidad: 'unidad',
+      ...(pesoOContenido ? { pesoOContenido } : {}),
+      precioBs,
+      precioUSD,
+      tasaDolar,
+      ...(unitInfo
+        ? {
+            unitPriceBs: unitInfo.precioBs,
+            unitPriceUSD: unitInfo.precioUSD,
+            unitLabel: unitInfo.unidad,
+          }
+        : {}),
+      esCompraReal: false,
+      fuente: 'telegram',
+      notas: 'Anotado desde Checklist de faltantes (Mini App)',
+      createdAt: Date.now(),
+    };
+
+    const watchRef = doc(db, 'settings', 'supplierPriceWatch');
+    const watchSnap = await getDoc(watchRef);
+    const watchItems: SupplierObservedPrice[] =
+      watchSnap.exists() && Array.isArray(watchSnap.data()?.items) ? watchSnap.data()!.items : [];
+    await setDoc(
+      watchRef,
+      stripUndefinedForFirestore({ items: [obsEntry, ...watchItems], updatedAt: Date.now() }),
+      { merge: true }
+    );
+
+    const chkRef = doc(db, CHECKLIST_DOC_PATH[0], CHECKLIST_DOC_PATH[1]);
+    const chkSnap = await getDoc(chkRef);
+    const stored: MissingPriceChecklistItem[] =
+      chkSnap.exists() && Array.isArray(chkSnap.data()?.items) ? chkSnap.data()!.items : [];
+
+    const normName = normalizeText(nombre);
+    const updatedItem: MissingPriceChecklistItem = {
+      id: id || `chk-rec-${normName.replace(/[^a-z0-9]+/g, '-').slice(0, 40)}`,
+      nombre,
+      origen: id.startsWith('chk-man-') ? 'manual' : 'receta',
+      recetas: Array.isArray(req.body?.recetas) ? req.body.recetas : [],
+      status: 'resolved',
+      resolvedPriceUSD: precioUSD,
+      resolvedPriceBs: precioBs,
+      resolvedSize: pesoOContenido || undefined,
+      resolvedSupplier: proveedor,
+      resolvedAt: fecha,
+      createdAt: Date.now(),
+    };
+
+    const foundIdx = stored.findIndex((x) => x.id === updatedItem.id || normalizeText(x.nombre) === normName);
+    const nextStored =
+      foundIdx >= 0
+        ? stored.map((x, i) => (i === foundIdx ? { ...x, ...updatedItem } : x))
+        : [updatedItem, ...stored];
+
+    await setDoc(
+      chkRef,
+      stripUndefinedForFirestore({ items: nextStored, updatedAt: Date.now() }),
+      { merge: true }
+    );
+
+    return res.json({ ok: true, item: updatedItem, observedPrice: obsEntry });
+  });
+
+  app.delete('/api/assistant/checklist/:id', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    const db = getAssistantFirestore();
+    if (!db) {
+      return res.status(500).json({ ok: false, error: 'Firebase no disponible.' });
+    }
+    const chkRef = doc(db, CHECKLIST_DOC_PATH[0], CHECKLIST_DOC_PATH[1]);
+    const chkSnap = await getDoc(chkRef);
+    const stored: MissingPriceChecklistItem[] =
+      chkSnap.exists() && Array.isArray(chkSnap.data()?.items) ? chkSnap.data()!.items : [];
+    const next = stored.filter((x) => x.id !== req.params.id);
+    await setDoc(
+      chkRef,
+      stripUndefinedForFirestore({ items: next, updatedAt: Date.now() }),
+      { merge: true }
+    );
+    return res.json({ ok: true });
   });
 
   // 10) Settings for Admin Panel (`TelegramBotModal.tsx` — same-origin admin config)

@@ -4,7 +4,9 @@ import type {
   AssistantSessionUser,
   AssistantStreamEvent,
   AssistantThread,
+  CatalogScalerProduct,
   EditableDraftCard,
+  MissingPriceChecklistItem,
 } from '../../types/assistant';
 
 declare global {
@@ -165,6 +167,67 @@ export async function cancelEditableDraft(
     headers: buildHeaders(previewRole),
   });
   return res.json();
+}
+
+export async function fetchCatalogScaler(
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; usdRate: number; items: CatalogScalerProduct[]; error?: string }> {
+  const res = await fetch('/api/assistant/scaler', {
+    headers: buildHeaders(previewRole),
+  });
+  return res.json();
+}
+
+export async function fetchMissingChecklist(
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; usdRate: number; items: MissingPriceChecklistItem[]; error?: string }> {
+  const res = await fetch('/api/assistant/checklist', {
+    headers: buildHeaders(previewRole),
+  });
+  return res.json();
+}
+
+export async function addChecklistItem(
+  payload: { nombre: string; nota?: string },
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; item?: MissingPriceChecklistItem; error?: string }> {
+  const res = await fetch('/api/assistant/checklist', {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function resolveChecklistItem(
+  payload: {
+    id: string;
+    nombre: string;
+    precio: string | number;
+    moneda: 'USD' | 'Bs';
+    pesoOContenido?: string;
+    proveedor?: string;
+    recetas?: string[];
+  },
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; item?: MissingPriceChecklistItem; error?: string }> {
+  const res = await fetch('/api/assistant/checklist/resolve', {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function deleteChecklistItem(
+  id: string,
+  previewRole?: AssistantRole
+): Promise<boolean> {
+  const res = await fetch(`/api/assistant/checklist/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildHeaders(previewRole),
+  });
+  return res.ok;
 }
 
 export async function streamAssistantChat(params: {

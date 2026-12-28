@@ -518,40 +518,66 @@ export const PriceHistoryCardView: React.FC<{
             Top {Math.min(3, data.proveedores.length)} mejores precios
           </div>
           <div className="divide-y divide-white/[0.06]">
-            {data.proveedores.slice(0, 3).map((p, idx) => (
-              <div
-                key={`${p.proveedor}-${idx}`}
-                className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs tabular-nums"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                      idx === 0
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-white/[0.06] text-slate-300'
-                    }`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-slate-100 font-medium truncate">{p.proveedor}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {p.ultimaFecha} · {p.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+            {data.proveedores.slice(0, 3).map((p, idx) => {
+              const splitFallback = p.proveedor.split(' · ');
+              const prodLine = p.productoNombre || splitFallback[0] || p.proveedor;
+              const storeLine =
+                p.proveedorNombre || (splitFallback.length > 1 ? splitFallback.slice(1).join(' · ') : '');
+              const rowUnit = p.unitTag || data.unidad || 'kg';
+              const priceSuffix = rowUnit === 'c/u' ? ' c/u' : `/${rowUnit}`;
+
+              return (
+                <div
+                  key={`${p.proveedor}-${idx}`}
+                  className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs tabular-nums"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                        idx === 0
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-white/[0.06] text-slate-300'
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-slate-100 font-medium leading-snug break-words">
+                        {prodLine}
+                        {p.presentacionLabel && !prodLine.toLowerCase().includes(p.presentacionLabel.toLowerCase()) ? (
+                          <span className="text-slate-400 font-normal"> · {p.presentacionLabel}</span>
+                        ) : null}
+                      </div>
+                      {storeLine && (
+                        <div className="text-[11px] font-medium text-[#F8801D]/90 leading-snug break-words">
+                          {storeLine}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-slate-400 leading-snug">
+                        {p.ultimaFecha} · {p.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                        {p.totalCompraLabel && p.totalCompraLabel !== p.presentacionLabel
+                          ? ` · ${p.totalCompraLabel}`
+                          : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className={idx === 0 ? 'text-emerald-300 font-bold' : 'text-white font-semibold'}>
-                    {fmtUSD(p.precioUnitUSD)}{data.unidad ? `/${data.unidad}` : ''}
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <div className={idx === 0 ? 'text-emerald-300 font-bold text-[13px]' : 'text-white font-semibold'}>
+                      {fmtUSD(p.precioUnitUSD)}
+                      <span className="text-[11px] font-normal">{priceSuffix}</span>
+                    </div>
+                    {p.precioSecundarioLabel && (
+                      <div className="text-[10px] text-slate-400">{p.precioSecundarioLabel}</div>
+                    )}
+                    {idx > 0 && p.diferenciaPct > 0 ? (
+                      <div className="text-[10px] text-slate-400">+{Math.round(p.diferenciaPct)}% vs mejor</div>
+                    ) : idx === 0 ? (
+                      <div className="text-[10px] text-emerald-400/90">Mejor opción</div>
+                    ) : null}
                   </div>
-                  {idx > 0 && p.diferenciaPct > 0 ? (
-                    <div className="text-[10px] text-slate-400">+{Math.round(p.diferenciaPct)}% vs mejor</div>
-                  ) : idx === 0 && data.ahorroVsMasCaroPct ? (
-                    <div className="text-[10px] text-emerald-400/90">Mejor opción</div>
-                  ) : null}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -561,24 +587,28 @@ export const PriceHistoryCardView: React.FC<{
           Historial por fecha (más reciente primero)
         </div>
         <div className="divide-y divide-white/[0.06]">
-          {rows.map((r, i) => (
-            <div key={`${r.fecha}-${r.nombre}-${i}`} className="py-2 flex items-start justify-between gap-3 text-xs">
-              <div className="min-w-0">
-                <div className="text-slate-100 font-medium truncate">{r.nombre}</div>
-                <div className="text-[11px] text-slate-400">
-                  {r.fechaDDMMYYYY} · {r.proveedor} · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+          {rows.map((r, i) => {
+            const rowUnit = r.unitTag || 'u';
+            const rowUnitSuffix = rowUnit === 'c/u' ? ' c/u' : `/${rowUnit}`;
+            return (
+              <div key={`${r.fecha}-${r.nombre}-${i}`} className="py-2 flex items-start justify-between gap-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-slate-100 font-medium leading-snug break-words">{r.nombre}</div>
+                  <div className="text-[11px] text-slate-400 leading-snug break-words">
+                    {r.fechaDDMMYYYY} · <span className="text-slate-300">{r.proveedor}</span> · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                  </div>
+                </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <div className="text-white font-semibold">{fmtUSD(r.precioTotalUSD)}</div>
+                  {r.precioUnitUSD ? (
+                    <div className="text-[11px] text-slate-400">
+                      {fmtUSD(r.precioUnitUSD)}{rowUnitSuffix}
+                    </div>
+                  ) : null}
                 </div>
               </div>
-              <div className="text-right shrink-0 tabular-nums">
-                <div className="text-white font-semibold">{fmtUSD(r.precioTotalUSD)}</div>
-                {r.precioUnitUSD ? (
-                  <div className="text-[11px] text-slate-400">
-                    {fmtUSD(r.precioUnitUSD)}/{r.unitTag || 'u'}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

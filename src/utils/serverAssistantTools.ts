@@ -795,7 +795,8 @@ export async function executeAssistantTool(
       label: string;
       queryValue: string;
       prompt: string;
-      unitFallback: 'kg' | 'L' | 'unidad';
+      unitFallback: 'kg' | 'L' | 'unidad' | 'c/u';
+      unitMode?: 'unit' | 'weight';
       match: (normName: string) => boolean;
     };
 
@@ -902,7 +903,8 @@ export async function executeAssistantTool(
             label: 'Leche condensada',
             queryValue: 'leche condensada',
             prompt: 'Muéstrame el historial y Top 3 mejores precios de leche condensada',
-            unitFallback: 'kg',
+            unitFallback: 'c/u',
+            unitMode: 'unit',
             match: (n) => /\bleche\b/.test(n) && /\bcondensada\b/.test(n),
           },
           {
@@ -920,7 +922,8 @@ export async function executeAssistantTool(
             label: 'Crema de leche',
             queryValue: 'crema de leche',
             prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
-            unitFallback: 'L',
+            unitFallback: 'c/u',
+            unitMode: 'unit',
             match: (n) => /\bcrema\b/.test(n) && /\bleche\b/.test(n),
           },
         ],
@@ -937,7 +940,8 @@ export async function executeAssistantTool(
             label: 'Crema de leche',
             queryValue: 'crema de leche',
             prompt: 'Muéstrame el historial y Top 3 mejores precios de crema de leche',
-            unitFallback: 'L',
+            unitFallback: 'c/u',
+            unitMode: 'unit',
             match: (n) => /\bcrema\b/.test(n) && /\b(leche|tres\s*leches|natulac|pastorena)\b/.test(n),
           },
           {
@@ -952,6 +956,12 @@ export async function executeAssistantTool(
       },
     ];
 
+    type EnrichedHistoryRow = AssistantPriceHistoryCardData['historialCompleto'][number] & {
+      presentacionLabel?: string;
+      precioSecundarioLabel?: string;
+      totalCompraLabel?: string;
+    };
+
     const parseNormalizedUnitCost = (
       entry: {
         nombre: string;
@@ -961,30 +971,104 @@ export async function executeAssistantTool(
         totalUSD: number;
         totalBs: number;
       },
-      forceKgFallback = false
-    ): { unitUSD: number; unitBs: number; unitTag: 'kg' | 'L' | 'unidad'; presentacion: string } | null => {
+      opts: { forceKgFallback?: boolean; unitMode?: 'unit' | 'weight' } = {}
+    ): {
+      unitUSD: number;
+      unitBs: number;
+      unitTag: 'kg' | 'L' | 'unidad' | 'c/u';
+      presentacion: string;
+      presentacionLabel?: string;
+      precioSecundarioLabel?: string;
+      totalCompraLabel?: string;
+    } | null => {
+      const { forceKgFallback = false, unitMode = 'weight' } = opts;
       const qty = Math.max(0.001, Number(entry.cantidad || 1));
       const uRaw = String(entry.unidad || 'unidad').toLowerCase().trim();
-      const pesoRaw = `${entry.pesoOContenido || ''} ${entry.nombre || ''}`.toLowerCase();
+      const pesoFieldRaw = String(entry.pesoOContenido || '').trim();
+      const pesoRaw = `${pesoFieldRaw} ${entry.nombre || ''}`.toLowerCase();
       const totalUSD = Number(entry.totalUSD || 0);
       const totalBs = Number(entry.totalBs || 0);
       if (totalUSD <= 0 && totalBs <= 0) return null;
 
-      // Extract weight/volume per package if present (e.g. "Bulto 50kg", "1 kg", "380 g", "500 ml")
+      // Extract weight/volume per package if present (e.g. "Bulto 50kg", "395 g", "354", "500 ml")
       const kgM = pesoRaw.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilos?)\b/);
-      const gM = pesoRaw.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramos?)\b/);
+      const gM = pesoRaw.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|grs|gramos?)\b/);
       const lM = pesoRaw.match(/(\d+(?:[.,]\d+)?)\s*(?:l|lt|lts|litros?)\b/);
       const mlM = pesoRaw.match(/(\d+(?:[.,]\d+)?)\s*(?:ml|cc|mililitros?)\b/);
+      const bareNumPeso = !kgM && !gM && !lM && !mlM ? pesoFieldRaw.match(/^(\d+(?:[.,]\d+)?)$/) : null;
+
+      const isWeightUnit = /^(?:kg|kilo|kilos|kilogramo|kilogramos)$/.test(uRaw);
+      const isGramUnit = /^(?:g|gr|grs|gramo|gramos)$/.test(uRaw);
+      const isLiterUnit = /^(?:l|lt|lts|litro|litros)$/.test(uRaw);
+      const isMlUnit = /^(?:ml|cc|mililitro|mililitros)$/.test(uRaw);
+
+      // Discrete packaged mode (e.g., Leche condensada, Crema de leche UHT):
+      // ALWAYS prioritize price per package/unit ("c/u"), and display $/kg or $/L as a clean secondary note!
+      if (unitMode === 'unit') {
+        const unitCount = qty;
+        const perUnitUSD = totalUSD / unitCount;
+        const perUnitBs = (totalBs > 0 ? totalBs : totalUSD * safeUsd) / unitCount;
+
+        let pkgLabel: string | undefined;
+        let pkgNormKgOrL = 0;
+        let secUnit: 'kg' | 'L' | undefined;
+        if (kgM?.[1]) {
+          pkgNormKgOrL = parseFloat(kgM[1].replace(',', '.'));
+          pkgLabel = `${kgM[1]} kg`;
+          secUnit = 'kg';
+        } else if (gM?.[1]) {
+          pkgNormKgOrL = parseFloat(gM[1].replace(',', '.')) / 1000;
+          pkgLabel = `${gM[1]} g`;
+          secUnit = 'kg';
+        } else if (lM?.[1]) {
+          pkgNormKgOrL = parseFloat(lM[1].replace(',', '.'));
+          pkgLabel = `${lM[1]} L`;
+          secUnit = 'L';
+        } else if (mlM?.[1]) {
+          pkgNormKgOrL = parseFloat(mlM[1].replace(',', '.')) / 1000;
+          pkgLabel = `${mlM[1]} ml`;
+          secUnit = 'L';
+        } else if (bareNumPeso?.[1]) {
+          const val = parseFloat(bareNumPeso[1].replace(',', '.'));
+          const unitHint = isMlUnit || isLiterUnit ? 'ml' : 'g';
+          pkgNormKgOrL = val / 1000;
+          pkgLabel = `${bareNumPeso[1]} ${unitHint}`;
+          secUnit = unitHint === 'ml' ? 'L' : 'kg';
+        }
+
+        const hasValidPkgSize = pkgNormKgOrL >= 0.05 && Boolean(secUnit);
+        const safePkgLabel = hasValidPkgSize ? pkgLabel : undefined;
+        const precioSecundarioLabel =
+          hasValidPkgSize && secUnit
+            ? `$${(perUnitUSD / pkgNormKgOrL).toFixed(2)}/${secUnit}`
+            : undefined;
+        const totalCompraLabel =
+          unitCount > 1
+            ? `${unitCount} × $${perUnitUSD.toFixed(2)} = $${totalUSD.toFixed(2)}`
+            : safePkgLabel
+            ? safePkgLabel
+            : undefined;
+
+        return {
+          unitUSD: Number(perUnitUSD.toFixed(2)),
+          unitBs: Math.round(perUnitBs),
+          unitTag: 'c/u',
+          presentacion: safePkgLabel ? `${unitCount} × ${safePkgLabel}` : `${unitCount} u`,
+          presentacionLabel: safePkgLabel,
+          precioSecundarioLabel,
+          totalCompraLabel,
+        };
+      }
 
       let normAmount = 0;
-      let unitTag: 'kg' | 'L' | 'unidad' = 'unidad';
+      let unitTag: 'kg' | 'L' | 'unidad' | 'c/u' = 'unidad';
       let presentacion = `${qty} ${entry.unidad || 'u'}`;
 
-      if (/^(?:kg|kilo|kilos|kilogramo|kilogramos)$/.test(uRaw)) {
+      if (isWeightUnit) {
         normAmount = qty;
         unitTag = 'kg';
         presentacion = `${qty} kg`;
-      } else if (/^(?:g|gr|grs|gramo|gramos)$/.test(uRaw)) {
+      } else if (isGramUnit) {
         normAmount = qty / 1000;
         unitTag = 'kg';
         if (qty === 1 && gM?.[1]) {
@@ -993,11 +1077,11 @@ export async function executeAssistantTool(
         } else {
           presentacion = `${qty} g`;
         }
-      } else if (/^(?:l|lt|lts|litro|litros)$/.test(uRaw)) {
+      } else if (isLiterUnit) {
         normAmount = qty;
         unitTag = 'L';
         presentacion = `${qty} L`;
-      } else if (/^(?:ml|cc|mililitro|mililitros)$/.test(uRaw)) {
+      } else if (isMlUnit) {
         normAmount = qty / 1000;
         unitTag = 'L';
         if (qty === 1 && mlM?.[1]) {
@@ -1029,24 +1113,26 @@ export async function executeAssistantTool(
         presentacion = `${qty} × ${mlM[1]} ml`;
       } else {
         normAmount = qty;
-        unitTag = forceKgFallback ? 'kg' : 'unidad';
+        unitTag = forceKgFallback ? 'kg' : 'c/u';
         presentacion = `${qty} ${forceKgFallback ? 'kg (aprox)' : entry.unidad || 'u'}`;
       }
 
       if (normAmount <= 0) return null;
+      const computedUnitUSD = Number((totalUSD / normAmount).toFixed(2));
       return {
-        unitUSD: Number((totalUSD / normAmount).toFixed(2)),
+        unitUSD: computedUnitUSD,
         unitBs: Math.round((totalBs > 0 ? totalBs : totalUSD * safeUsd) / normAmount),
         unitTag,
         presentacion,
+        totalCompraLabel: qty > 1 ? presentacion : undefined,
       };
     };
 
     const collectMatchingRows = (
       matcher: (normName: string) => boolean,
-      forceKgFallback = false
-    ): AssistantPriceHistoryCardData['historialCompleto'] => {
-      const rows: AssistantPriceHistoryCardData['historialCompleto'] = [];
+      opts: { forceKgFallback?: boolean; unitMode?: 'unit' | 'weight' } = {}
+    ): EnrichedHistoryRow[] => {
+      const rows: EnrichedHistoryRow[] = [];
       for (const e of snapshot.expenses) {
         if (!matcher(normalizeText(e.nombre || ''))) continue;
         const normCost = parseNormalizedUnitCost(
@@ -1058,7 +1144,7 @@ export async function executeAssistantTool(
             totalUSD: Number(e.costoUSD || 0),
             totalBs: Number(e.costoBs || 0),
           },
-          forceKgFallback
+          opts
         );
         if (!normCost) continue;
         rows.push({
@@ -1066,6 +1152,9 @@ export async function executeAssistantTool(
           fechaDDMMYYYY: fmtDDMMYYYY(e.fecha),
           nombre: e.nombre,
           presentacion: normCost.presentacion,
+          presentacionLabel: normCost.presentacionLabel,
+          precioSecundarioLabel: normCost.precioSecundarioLabel,
+          totalCompraLabel: normCost.totalCompraLabel,
           proveedor: e.proveedor || 'Sin proveedor',
           precioTotalUSD: Number(Number(e.costoUSD || 0).toFixed(2)),
           precioTotalBs: Math.round(Number(e.costoBs || 0) || Number(e.costoUSD || 0) * safeUsd),
@@ -1086,7 +1175,7 @@ export async function executeAssistantTool(
             totalUSD: Number(o.precioUSD || 0),
             totalBs: Number(o.precioBs || 0),
           },
-          forceKgFallback
+          opts
         );
         if (!normCost) continue;
         rows.push({
@@ -1094,6 +1183,9 @@ export async function executeAssistantTool(
           fechaDDMMYYYY: fmtDDMMYYYY(o.fecha),
           nombre: o.nombre,
           presentacion: normCost.presentacion,
+          presentacionLabel: normCost.presentacionLabel,
+          precioSecundarioLabel: normCost.precioSecundarioLabel,
+          totalCompraLabel: normCost.totalCompraLabel,
           proveedor: o.proveedor || 'Sin proveedor',
           precioTotalUSD: Number(Number(o.precioUSD || 0).toFixed(2)),
           precioTotalBs: Math.round(Number(o.precioBs || 0) || Number(o.precioUSD || 0) * safeUsd),
@@ -1123,13 +1215,23 @@ export async function executeAssistantTool(
     if (broadFamily) {
       const optionsWithCounts = broadFamily.subtypes
         .map((sub) => {
-          const rows = collectMatchingRows(sub.match, sub.unitFallback === 'kg' && broadFamily.id === 'azucar');
+          const rows = collectMatchingRows(sub.match, {
+            forceKgFallback: sub.unitFallback === 'kg' && broadFamily.id === 'azucar',
+            unitMode: sub.unitMode || 'weight',
+          });
           if (rows.length === 0) return null;
           const validPrices = rows.filter((r) => (r.precioUnitUSD || 0) > 0);
-          validPrices.sort((a, b) => (a.precioUnitUSD || 9999) - (b.precioUnitUSD || 9999));
+          validPrices.sort((a, b) => {
+            const diff = (a.precioUnitUSD || 9999) - (b.precioUnitUSD || 9999);
+            if (Math.abs(diff) > 0.001) return diff;
+            return (b.fecha || '').localeCompare(a.fecha || '');
+          });
           const cheapest = validPrices[0];
+          const unitDisplay = cheapest?.unitTag || sub.unitFallback;
           const bestPriceLabel = cheapest
-            ? `desde $${cheapest.precioUnitUSD!.toFixed(2)}/${cheapest.unitTag || sub.unitFallback}`
+            ? unitDisplay === 'c/u'
+              ? `desde $${cheapest.precioUnitUSD!.toFixed(2)} c/u`
+              : `desde $${cheapest.precioUnitUSD!.toFixed(2)}/${unitDisplay}`
             : undefined;
           return {
             label: sub.label,
@@ -1223,7 +1325,10 @@ export async function executeAssistantTool(
 
     const combinedRows = collectMatchingRows(
       matchedSubtype ? matchedSubtype.match : genericMatcher,
-      isSugarSubtype
+      {
+        forceKgFallback: isSugarSubtype,
+        unitMode: matchedSubtype?.unitMode || 'weight',
+      }
     );
 
     // Choose authoritative rows: prefer exact subtype rows whenever matched, else richer coverage
@@ -1231,7 +1336,9 @@ export async function executeAssistantTool(
       Boolean(matchedSubtype && combinedRows.length > 0) ||
       combinedRows.length > (res.historialCompleto?.length || 0) ||
       !res.encontrado;
-    const finalHistory = useComprehensive ? combinedRows : res.historialCompleto || [];
+    const finalHistory: EnrichedHistoryRow[] = useComprehensive
+      ? combinedRows
+      : (res.historialCompleto || []).map((h) => ({ ...h }));
 
     if (finalHistory.length === 0) {
       return {
@@ -1244,8 +1351,8 @@ export async function executeAssistantTool(
     }
 
     // Deduplicate by (normalized product name + supplier) keeping the MOST RECENT entry for each,
-    // then sort ascending by normalized unit price to surface the TRUE TOP 3 best prices.
-    const latestByProductSupplier = new Map<string, (typeof finalHistory)[number]>();
+    // then sort ascending by normalized unit price (tie-break by MOST RECENT date descending!).
+    const latestByProductSupplier = new Map<string, EnrichedHistoryRow>();
     for (const row of finalHistory) {
       if (!row.precioUnitUSD || row.precioUnitUSD <= 0) continue;
       const key = `${normalizeText(row.nombre)}::${normalizeText(row.proveedor)}`;
@@ -1255,9 +1362,11 @@ export async function executeAssistantTool(
       }
     }
 
-    const rankedBest = Array.from(latestByProductSupplier.values()).sort(
-      (a, b) => (a.precioUnitUSD || 9999) - (b.precioUnitUSD || 9999)
-    );
+    const rankedBest = Array.from(latestByProductSupplier.values()).sort((a, b) => {
+      const diff = (a.precioUnitUSD || 9999) - (b.precioUnitUSD || 9999);
+      if (Math.abs(diff) > 0.001) return diff;
+      return (b.fecha || '').localeCompare(a.fecha || '');
+    });
     const bestRow = rankedBest[0];
     const worstRow = rankedBest[rankedBest.length - 1];
     const topUnit = bestRow?.unitTag || matchedSubtype?.unitFallback || res.unidad || 'kg';
@@ -1337,6 +1446,12 @@ export async function executeAssistantTool(
       tasaDolarBCV: safeUsd,
       proveedores: rankedBest.slice(0, 3).map((r) => ({
         proveedor: `${r.nombre} · ${r.proveedor}`,
+        productoNombre: r.nombre,
+        proveedorNombre: r.proveedor,
+        unitTag: r.unitTag || topUnit,
+        presentacionLabel: r.presentacionLabel,
+        precioSecundarioLabel: r.precioSecundarioLabel,
+        totalCompraLabel: r.totalCompraLabel,
         precioUnitUSD: r.precioUnitUSD || 0,
         precioUnitBs: r.precioUnitBs || 0,
         ultimaFecha: r.fechaDDMMYYYY || r.fecha,

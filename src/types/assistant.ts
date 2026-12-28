@@ -132,6 +132,12 @@ export interface AssistantPriceHistoryCardData {
   tasaDolarBCV: number;
   proveedores: Array<{
     proveedor: string;
+    productoNombre?: string;
+    proveedorNombre?: string;
+    unitTag?: string;
+    presentacionLabel?: string;
+    precioSecundarioLabel?: string;
+    totalCompraLabel?: string;
     precioUnitUSD: number;
     precioUnitBs: number;
     ultimaFecha: string;
@@ -140,6 +146,32 @@ export interface AssistantPriceHistoryCardData {
   }>;
   historialCompleto: AssistantPriceHistoryRow[];
   sugerencias?: AssistantFollowUpSuggestion[];
+}
+
+export interface MissingPriceChecklistItem {
+  id: string;
+  nombre: string;
+  origen: 'receta' | 'manual';
+  recetas: string[];
+  nota?: string;
+  status: 'pending' | 'resolved';
+  resolvedPriceUSD?: number;
+  resolvedPriceBs?: number;
+  resolvedSize?: string;
+  resolvedSupplier?: string;
+  resolvedAt?: string;
+  createdAt: number;
+}
+
+export interface CatalogScalerProduct {
+  id: string;
+  nombre: string;
+  categoria: string;
+  baseLabel: string;
+  precioBaseUSD: number;
+  costoBaseUSD?: number;
+  porcionesBase?: number;
+  hasRecipe: boolean;
 }
 
 export interface AssistantOfferVerdictCardData {
