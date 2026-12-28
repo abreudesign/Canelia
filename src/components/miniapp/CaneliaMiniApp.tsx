@@ -828,7 +828,7 @@ export const CaneliaMiniApp: React.FC = () => {
         </button>
       </div>
 
-      <div className="p-3 space-y-1.5 border-b border-[#EAD2B5]">
+      <div className="p-3 border-b border-[#EAD2B5]">
         <button
           type="button"
           onClick={handleNewChat}
@@ -836,33 +836,6 @@ export const CaneliaMiniApp: React.FC = () => {
         >
           <MessageSquarePlus className="w-4 h-4" />
           <span>Nueva conversación</span>
-        </button>
-        <button
-          type="button"
-          onClick={openScalerView}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
-            viewMode === 'scaler'
-              ? 'bg-[#FFEAD5] text-[#7C3300]'
-              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
-          }`}
-        >
-          <Scale className="w-4 h-4" />
-          <span>Cambiar tamaño o porción</span>
-        </button>
-        <button
-          type="button"
-          onClick={openChecklistView}
-          className={`w-full min-h-[44px] px-3 rounded-xl text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-            viewMode === 'checklist'
-              ? 'bg-[#FFEAD5] text-[#7C3300]'
-              : 'text-[#5E3A20] hover:bg-[#F3E9DD]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <ClipboardCheck className="w-4 h-4" />
-            <span>Precios por registrar</span>
-          </span>
-          <span className="tabular-nums text-xs font-semibold text-[#B84D04]">{pendingChecklistCount}</span>
         </button>
       </div>
 
@@ -933,20 +906,30 @@ export const CaneliaMiniApp: React.FC = () => {
         {sidebarContent}
       </aside>
 
-      {/* Mobile drawer */}
-      {drawerOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="w-80 max-w-[85vw] h-full border-r border-[#E2C7A6] shadow-2xl">
-            {sidebarContent}
-          </div>
-          <button
-            type="button"
-            aria-label="Cerrar fondo"
-            onClick={() => setDrawerOpen(false)}
-            className="flex-1 bg-[#41230F]/35 backdrop-blur-[1px]"
-          />
+      {/* Mobile drawer with smooth left-to-right slide */}
+      <div
+        aria-hidden={!drawerOpen}
+        className={`lg:hidden fixed inset-0 z-50 flex transition-[visibility] duration-200 ${
+          drawerOpen ? 'pointer-events-auto visible' : 'pointer-events-none invisible'
+        }`}
+      >
+        <div
+          className={`w-80 max-w-[85vw] h-full border-r border-[#E2C7A6] shadow-2xl transform transition-transform duration-200 ease-out ${
+            drawerOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {sidebarContent}
         </div>
-      )}
+        <button
+          type="button"
+          aria-label="Cerrar fondo"
+          tabIndex={drawerOpen ? 0 : -1}
+          onClick={() => setDrawerOpen(false)}
+          className={`flex-1 bg-[#41230F]/35 backdrop-blur-[1px] transition-opacity duration-200 ease-out ${
+            drawerOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      </div>
 
       {/* Main chat area */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
@@ -992,7 +975,7 @@ export const CaneliaMiniApp: React.FC = () => {
               onClick={handleGoHome}
               aria-label="Ir al inicio"
               title="Ir al inicio"
-              className="h-[38px] w-[38px] rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-white flex items-center justify-center transition-colors cursor-pointer shadow-[0_2px_8px_rgba(248,128,29,0.28)]"
+              className="h-[38px] w-[38px] rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] flex items-center justify-center transition-colors cursor-pointer shadow-[0_2px_8px_rgba(248,128,29,0.28)]"
             >
               <Home className="w-[18px] h-[18px]" strokeWidth={2.2} />
             </button>
@@ -1259,10 +1242,14 @@ export const CaneliaMiniApp: React.FC = () => {
                         onClick={startVoiceRecording}
                         aria-label="Dictar por voz"
                         title="Dictar por voz"
-                        className="h-[42px] w-[42px] rounded-full bg-[#F3E9DD] hover:bg-[#EAD2B5] disabled:opacity-45 text-[#41230F] flex items-center justify-center transition-colors cursor-pointer"
+                        className={`h-[42px] w-[42px] rounded-full flex items-center justify-center transition-all cursor-pointer disabled:opacity-45 ${
+                          input.trim().length > 0
+                            ? 'bg-[#F3E9DD]/75 text-[#734A2D]/70 hover:bg-[#EAD2B5] hover:text-[#41230F]'
+                            : 'bg-[#F8801D] hover:bg-[#E87114] text-[#41230F]'
+                        }`}
                       >
                         {isTranscribing ? (
-                          <Loader2 className="w-5 h-5 animate-spin text-[#B84D04]" />
+                          <Loader2 className="w-5 h-5 animate-spin text-[#41230F]" />
                         ) : (
                           <Mic className="w-5 h-5" />
                         )}
@@ -1273,7 +1260,7 @@ export const CaneliaMiniApp: React.FC = () => {
                       type="submit"
                       disabled={sending || isRecording || isTranscribing || !input.trim()}
                       aria-label="Enviar consulta"
-                      className="h-[42px] w-[42px] shrink-0 rounded-full bg-[#F8801D] hover:bg-[#E87114] disabled:bg-[#EAD2B5] disabled:text-[#734A2D]/60 text-[#41230F] flex items-center justify-center transition-colors cursor-pointer"
+                      className="h-[42px] w-[42px] shrink-0 rounded-full bg-[#F8801D] hover:bg-[#E87114] disabled:bg-[#F3E9DD]/80 disabled:text-[#734A2D]/55 text-[#41230F] flex items-center justify-center transition-all cursor-pointer"
                     >
                       <ArrowUp className="w-5 h-5" strokeWidth={2.3} />
                     </button>
