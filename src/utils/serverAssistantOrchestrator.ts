@@ -266,10 +266,20 @@ export async function runAssistantTurn(params: {
       });
     }
 
+    const hasDisambiguationOnly =
+      collectedCards.some((c) => c.kind === 'disambiguation') && collectedDrafts.length === 0;
+    if (hasDisambiguationOnly) {
+      finalAnswerText = '';
+      break;
+    }
+
     conversationInput = [...conversationInput, ...steps, ...resultSteps];
   }
 
-  if (!finalAnswerText) {
+  const hasDisambiguationOnly =
+    collectedCards.some((c) => c.kind === 'disambiguation') && collectedDrafts.length === 0;
+
+  if (!finalAnswerText && !hasDisambiguationOnly) {
     finalAnswerText =
       collectedDrafts.length > 0
         ? 'Te dejé la tarjeta editable lista abajo. Revisa los datos y pulsa **Confirmar** cuando estés listo para guardar en Firebase.'
@@ -279,9 +289,11 @@ export async function runAssistantTurn(params: {
   }
 
   // Emit smooth text deltas for crisp UX
-  const chunks = finalAnswerText.match(/[\s\S]{1,48}/g) || [finalAnswerText];
-  for (const ch of chunks) {
-    emit({ type: 'delta', text: ch });
+  if (finalAnswerText) {
+    const chunks = finalAnswerText.match(/[\s\S]{1,48}/g) || [finalAnswerText];
+    for (const ch of chunks) {
+      emit({ type: 'delta', text: ch });
+    }
   }
 
   return {

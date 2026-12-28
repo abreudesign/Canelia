@@ -1027,12 +1027,9 @@ export const CaneliaMiniApp: React.FC = () => {
                       alt="Canelia"
                       className="h-5 w-auto object-contain object-left mb-1"
                     />
-                    <h2 className="text-2xl font-semibold text-[#41230F] tracking-tight text-balance">
+                    <h2 className="text-[clamp(1.05rem,4.6vw,1.35rem)] sm:text-xl font-semibold text-[#41230F] tracking-tight whitespace-nowrap truncate">
                       Hola, {session.displayName}. ¿Qué hacemos hoy?
                     </h2>
-                    <p className="text-sm text-[#5E3A20] leading-relaxed">
-                      Escribe o dicta tu consulta con el micrófono
-                    </p>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     {starters.map((s) => {
@@ -1090,41 +1087,48 @@ export const CaneliaMiniApp: React.FC = () => {
                 </div>
               )}
 
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}
-                >
-                  {msg.role === 'user' ? (
-                    <div className="max-w-[85%] rounded-2xl bg-[#F8801D] text-[#41230F] px-4 py-2.5 text-sm font-semibold whitespace-pre-wrap leading-relaxed shadow-[0_2px_8px_rgba(248,128,29,0.25)]">
-                      {msg.text}
-                    </div>
-                  ) : (
-                    <>
-                      {msg.cards?.map((card, cIdx) => renderCard(card, `${msg.id}-c-${cIdx}`))}
-                      {msg.draftIds?.map((id) => {
-                        const d = messageDraftCards[id];
-                        if (!d) return null;
-                        return (
-                          <EditableDraftCardView
-                            key={`${msg.id}-d-${id}`}
-                            draft={d}
-                            onConfirm={handleConfirmDraft}
-                            onCancel={handleCancelDraft}
-                          />
-                        );
-                      })}
-                      <div
-                        className={`text-sm leading-relaxed whitespace-pre-wrap ${
-                          msg.error ? 'text-[#B42318] font-medium' : 'text-[#41230F]'
-                        }`}
-                      >
-                        {renderLightMarkdown(msg.text)}
+              {messages.map((msg) => {
+                const hasDisambiguationCard = (msg.cards || []).some(
+                  (c) => c.kind === 'disambiguation'
+                );
+                return (
+                  <div
+                    key={msg.id}
+                    className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}
+                  >
+                    {msg.role === 'user' ? (
+                      <div className="max-w-[85%] rounded-2xl bg-[#F8801D] text-[#41230F] px-4 py-2.5 text-sm font-semibold whitespace-pre-wrap leading-relaxed shadow-[0_2px_8px_rgba(248,128,29,0.25)]">
+                        {msg.text}
                       </div>
-                    </>
-                  )}
-                </div>
-              ))}
+                    ) : (
+                      <>
+                        {msg.cards?.map((card, cIdx) => renderCard(card, `${msg.id}-c-${cIdx}`))}
+                        {msg.draftIds?.map((id) => {
+                          const d = messageDraftCards[id];
+                          if (!d) return null;
+                          return (
+                            <EditableDraftCardView
+                              key={`${msg.id}-d-${id}`}
+                              draft={d}
+                              onConfirm={handleConfirmDraft}
+                              onCancel={handleCancelDraft}
+                            />
+                          );
+                        })}
+                        {(msg.error || (!hasDisambiguationCard && Boolean(msg.text?.trim()))) && (
+                          <div
+                            className={`text-sm leading-relaxed whitespace-pre-wrap ${
+                              msg.error ? 'text-[#B42318] font-medium' : 'text-[#41230F]'
+                            }`}
+                          >
+                            {renderLightMarkdown(msg.text)}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
 
               {sending && (
                 <div className="space-y-3">
@@ -1140,11 +1144,12 @@ export const CaneliaMiniApp: React.FC = () => {
                   {statusText && (
                     <div className="text-xs font-medium text-[#734A2D]">{statusText}</div>
                   )}
-                  {streamingText && (
-                    <div className="text-sm leading-relaxed whitespace-pre-wrap text-[#41230F]">
-                      {renderLightMarkdown(streamingText)}
-                    </div>
-                  )}
+                  {streamingText &&
+                    !streamingCards.some((c) => c.kind === 'disambiguation') && (
+                      <div className="text-sm leading-relaxed whitespace-pre-wrap text-[#41230F]">
+                        {renderLightMarkdown(streamingText)}
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -1205,7 +1210,7 @@ export const CaneliaMiniApp: React.FC = () => {
                         ? 'Transcribiendo tu audio...'
                         : 'Escribe o dicta tu consulta...'
                     }
-                    className="w-full min-h-[30px] max-h-[148px] bg-transparent text-[15px] leading-snug text-[#41230F] placeholder-[#734A2D]/75 resize-none overflow-hidden focus:outline-hidden"
+                    className="w-full min-h-[30px] max-h-[148px] px-0.5 bg-transparent text-[15px] leading-snug text-[#41230F] placeholder-[#734A2D]/75 caret-[#F8801D] resize-none overflow-y-auto focus:outline-hidden"
                   />
                 </div>
 

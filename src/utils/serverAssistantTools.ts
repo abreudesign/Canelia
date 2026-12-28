@@ -812,7 +812,7 @@ export async function executeAssistantTool(
       {
         id: 'azucar',
         displayName: 'azúcar',
-        question: 'Tengo varias clases de azúcar registradas. ¿A cuál te refieres?',
+        question: '¿Cuál quieres revisar?',
         isBroadQuery: (q) =>
           /\bazucar\b/.test(q) &&
           !/\b(blanca|refinada|morena|glass|glas|pulverizada|impalpable|majaguas|konfi|konfit|alvarigua|riopaila|bulto)\b/.test(q),
@@ -849,7 +849,7 @@ export async function executeAssistantTool(
       {
         id: 'harina',
         displayName: 'harina',
-        question: 'Encontré distintos tipos de harina en tu historial. ¿Cuál quieres revisar?',
+        question: '¿Cuál quieres revisar?',
         isBroadQuery: (q) =>
           /\bharina\b/.test(q) &&
           !/\b(leudante|todo\s*uso|morada|verde|mary|robin\s*hood|aveiro|maiz|almendra|trigo\s+sarraceno)\b/.test(q),
@@ -885,7 +885,7 @@ export async function executeAssistantTool(
       {
         id: 'leche',
         displayName: 'leche',
-        question: 'Tengo varios tipos de leche registrados. ¿Cuál quieres comparar?',
+        question: '¿Cuál quieres revisar?',
         isBroadQuery: (q) =>
           /\bleche\b/.test(q) &&
           !/\b(polvo|condensada|evaporada|liquida|deslactosada|descremada|entera|crema|purisima|catatumbo|tigo|san\s*simon)\b/.test(q),
@@ -931,7 +931,7 @@ export async function executeAssistantTool(
       {
         id: 'crema',
         displayName: 'crema',
-        question: 'Encontré dos tipos de crema distintos. ¿Cuál te interesa?',
+        question: '¿Cuál quieres revisar?',
         isBroadQuery: (q) =>
           /\bcrema\b/.test(q) && !/\b(leche|queso|tres\s*leches|natulac|pastorena|agua\s*linda)\b/.test(q),
         subtypes: [

@@ -55,6 +55,11 @@
   color: #41230F !important;
 }
 
+.miniapp-light input,
+.miniapp-light textarea {
+  caret-color: #F8801D !important;
+}
+
 .miniapp-light * {
   scrollbar-width: thin;
   scrollbar-color: #D5BFA5 #F3E9DD;

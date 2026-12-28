@@ -653,16 +653,17 @@ export const DisambiguationCardView: React.FC<{
   onQuickPrompt?: (text: string) => void;
   disabled?: boolean;
 }> = ({ data, onQuickPrompt, disabled }) => {
+  const questionMatches = (data.pregunta || '').match(/¿[^?]+\?/g);
+  const cleanQuestion =
+    questionMatches && questionMatches.length > 0
+      ? questionMatches[questionMatches.length - 1]
+      : data.pregunta || '¿Cuál quieres revisar?';
+
   return (
     <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
-      <div className="space-y-1">
-        <div className="text-xs text-[#734A2D]">
-          Aclaración rápida · {data.consultaOriginal}
-        </div>
-        <h3 className="text-sm font-semibold text-[#41230F] leading-snug">
-          {data.pregunta}
-        </h3>
-      </div>
+      <h3 className="text-sm font-semibold text-[#41230F] leading-snug">
+        {cleanQuestion}
+      </h3>
 
       <div className="space-y-2">
         {data.opciones.map((opt) => (

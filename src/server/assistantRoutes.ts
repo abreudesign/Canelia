@@ -337,10 +337,13 @@ export function mountAssistantRoutes(app: Express): void {
       });
 
       await saveThreadActiveContext(thread.id, result.nextActiveContext);
+      const disambigCard = result.cards.find((c) => c.kind === 'disambiguation');
+      const previewSource =
+        result.text || (disambigCard && disambigCard.kind === 'disambiguation' ? disambigCard.pregunta : '');
       const updatedThread = {
         ...thread,
         title: nextTitle,
-        lastMessagePreview: result.text.slice(0, 120),
+        lastMessagePreview: previewSource.slice(0, 120),
         messageCount: (thread.messageCount || 0) + 2,
         updatedAt: Date.now(),
         activeContext: result.nextActiveContext,
