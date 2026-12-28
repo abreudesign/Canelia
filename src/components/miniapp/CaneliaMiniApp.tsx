@@ -104,72 +104,42 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 type StarterAction = {
-  eyebrow: string;
   label: string;
   hint: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-  tileClass: string;
-  iconColorClass: string;
-  eyebrowClass: string;
-  titleClass: string;
   template?: string;
   view?: 'scaler' | 'checklist';
 };
 
 const STARTER_ACTIONS: StarterAction[] = [
   {
-    eyebrow: 'Calcular',
-    label: 'Presupuesto',
-    hint: 'Receta y tamaño',
+    label: 'Sacar presupuesto',
+    hint: 'Escribe o pega tu receta y tamaño',
     icon: Calculator,
-    tileClass: 'bg-[#FFEAD5] hover:bg-[#FFE0C1]',
-    iconColorClass: 'text-[#C45304]',
-    eyebrowClass: 'text-[#8F4A17]',
-    titleClass: 'text-[#7C3300]',
     template: 'Presupuesto de receta:\nNombre: \nTamaño: \nIngredientes:\n',
   },
   {
-    eyebrow: 'Consultar',
-    label: 'Historial',
-    hint: 'Top 3 mejores precios',
+    label: 'Historial de precios',
+    hint: 'Escribe el producto para ver su Top 3',
     icon: History,
-    tileClass: 'bg-[#E0F4E7] hover:bg-[#D1EDD9]',
-    iconColorClass: 'text-[#178A3E]',
-    eyebrowClass: 'text-[#2D6A43]',
-    titleClass: 'text-[#105428]',
     template: 'Historial de ',
   },
   {
-    eyebrow: 'Evaluar',
-    label: 'Comparar',
-    hint: 'Precio en tienda',
+    label: 'Comparar producto',
+    hint: 'Evalúa un precio frente a tu historial',
     icon: ArrowLeftRight,
-    tileClass: 'bg-[#E4F0FC] hover:bg-[#D4E7FA]',
-    iconColorClass: 'text-[#2563EB]',
-    eyebrowClass: 'text-[#3B5B8A]',
-    titleClass: 'text-[#1E3A8A]',
     template: 'Comparar producto: ',
   },
   {
-    eyebrow: 'Escalar torta',
-    label: 'Tamaños',
-    hint: '1/4, 1/2, 3/4 y 1 kg',
+    label: 'Cambiar tamaño o porción',
+    hint: 'Escala tortas: 1/4, 1/2, 3/4 y 1 kg',
     icon: Scale,
-    tileClass: 'bg-[#FCE8EF] hover:bg-[#F9D9E4]',
-    iconColorClass: 'text-[#BE185D]',
-    eyebrowClass: 'text-[#7F3A55]',
-    titleClass: 'text-[#831843]',
     view: 'scaler',
   },
   {
-    eyebrow: 'Supermercado',
     label: 'Checklist de faltantes',
-    hint: 'Anota precios y tamaños',
+    hint: 'Anota precios y tamaños en el super',
     icon: ClipboardCheck,
-    tileClass: 'bg-[#FFF2CC] hover:bg-[#FFE9AD]',
-    iconColorClass: 'text-[#B45309]',
-    eyebrowClass: 'text-[#7A5616]',
-    titleClass: 'text-[#713F00]',
     view: 'checklist',
   },
 ];
@@ -1145,28 +1115,26 @@ export const CaneliaMiniApp: React.FC = () => {
                             else if (s.view === 'checklist') openChecklistView();
                             else if (s.template) handlePrefillPrompt(s.template);
                           }}
-                          className={`group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] ${s.tileClass} ${
+                          className={`group rounded-3xl p-4 text-left transition-all cursor-pointer active:scale-[0.98] bg-[#FFFBF7] hover:bg-[#FFFDF9] border border-[#E2C7A6]/80 shadow-[0_2px_10px_rgba(65,35,15,0.04)] ${
                             isWide
-                              ? 'col-span-2 flex items-center gap-3.5 min-h-[84px]'
+                              ? 'col-span-2 flex items-center gap-3.5 min-h-[82px]'
                               : 'flex flex-col justify-between min-h-[144px]'
                           }`}
                         >
-                          <span
-                            className={`w-12 h-12 rounded-full bg-white shadow-[0_2px_10px_rgba(65,35,15,0.06)] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${s.iconColorClass}`}
-                          >
-                            <Icon className="w-[22px] h-[22px]" strokeWidth={2} />
+                          <span className="w-11 h-11 rounded-full bg-[#FFF0E2] text-[#B84D04] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+                            <Icon className="w-5 h-5" strokeWidth={1.9} />
                           </span>
-                          <div className={isWide ? 'min-w-0 flex-1' : 'mt-4 min-w-0'}>
-                            <div className={`text-xs font-medium leading-tight ${s.eyebrowClass}`}>
-                              {s.eyebrow}
-                            </div>
-                            <div className={`text-[15px] font-bold leading-snug mt-0.5 flex items-center justify-between gap-2 ${s.titleClass}`}>
-                              <span className="truncate">{s.label}</span>
+                          <div className={isWide ? 'min-w-0 flex-1' : 'mt-3.5 min-w-0'}>
+                            <div className="text-[14px] font-semibold leading-snug text-[#41230F] flex items-center justify-between gap-2">
+                              <span className="leading-tight">{s.label}</span>
                               {s.view === 'checklist' && pendingChecklistCount > 0 && (
-                                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/80 text-[#8A5300] tabular-nums shrink-0">
+                                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#FFF0E2] text-[#B84D04] tabular-nums shrink-0">
                                   {pendingChecklistCount}
                                 </span>
                               )}
+                            </div>
+                            <div className="text-[11px] leading-snug text-[#734A2D] mt-1">
+                              {s.hint}
                             </div>
                           </div>
                         </button>
