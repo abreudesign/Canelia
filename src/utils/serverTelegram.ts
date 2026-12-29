@@ -126,6 +126,8 @@ import {
   formatObservedPriceSavedHtml,
   formatSupplierComparisonHtml,
   formatSupermarketVerdictHtml,
+  parseOfferFallbackFromText,
+  PendingObservedDraftCandidate,
 } from './serverTelegramPurchasesAdvisor.js';
 import {
   computeBusinessAnalysis,
@@ -163,10 +165,11 @@ function buildVenezuelanTranscribePrompt(addOns: AddOn[] = []): string {
     ? `\nAdicionales activos del catálogo que pueden mencionarse en pedidos: ${activeNames.join(', ')}.`
     : '';
   return `Transcribe este audio con máxima exactitud en español venezolano.
-El audio es una nota de voz para una pastelería y repostería artesanal llamada Canelia. Puede ser un pedido de venta O un registro de gasto/compra de insumos.
-Si es un pedido: el usuario dicta el producto (ej: torta vainilla grande, torta piña pequeña, torta de chocolate, marmoleada, tres leches, quesillo, galletas craqueladas, roles de canela), opcionalmente adicionales/toppings, el cliente y el monto en Bolívares o dólares.${addOnsHint}
-Si es un gasto o compra: el usuario dicta insumos, cantidades, pesos/presentaciones (ej: harina 900g, 30 huevos, leche 1L, azúcar, mantequilla, bolsas), proveedor/comercio (ej: Proveedor A, Distribuidora Ejemplo), método de pago (ej: pago móvil) y el monto en Bolívares o dólares.
-Conserva fielmente las cifras numéricas, unidades, marcas, palabras monetarias y nombres propios tal como fueron pronunciados.
+El audio es una nota de voz para una pastelería y repostería artesanal llamada Canelia. Puede ser:
+1) Anotar un precio visto en el supermercado (sin comprar), ej.: "anota polvo de hornear, un dólar con cero dos, setenta gramos, en Saturno", "vainilla miel quinientos mililitros uno con quince en Saturno", "bicarbonato cero setenta".
+2) Un pedido de venta: producto (torta vainilla grande, torta piña pequeña, chocolate, marmoleada, tres leches, quesillo, galletas craqueladas, roles de canela), adicionales/toppings, cliente y monto.${addOnsHint}
+3) Un gasto o compra real: insumos, cantidades, pesos/presentaciones (harina 900g, 30 huevos, leche 1L, azúcar, mantequilla, bolsas), proveedor/comercio (Saturno, Farmatodo, Fasto, Maraplus, etc.), método de pago (pago móvil) y monto en Bolívares o dólares.
+Conserva fielmente las palabras numéricas, decimales y frases exactas de dinero ("un dólar con dos", "uno con cero dos", "uno punto veinte", "cero setenta", "novecientos sesenta bolívares", "dólares", "bolívares", "ref") y unidades ("gramos", "kilos", "mililitros", "litros"). No inventes ni redondees cifras.
 Devuelve exclusivamente el texto transcrito sin comillas, sin encabezados y sin explicaciones adicionales.`;
 }
 
@@ -1718,12 +1721,36 @@ async function processQueryAndReplyOnTelegram(params: {
 
       const answerHtml = formatObservedPriceSavedHtml(built);
       if (!built.ok || !built.entry) {
-        await deliverReply(answerHtml);
+        if (built.pendingCandidate && built.missingField) {
+          pendingObservedDrafts.set(chatKey, {
+            candidate: built.pendingCandidate,
+            missingField: built.missingField,
+            ambiguousPriceOptions: built.ambiguousPriceOptions,
+            createdAt: Date.now(),
+          });
+        }
+        const replyKb =
+          built.missingField === 'ambiguous_price' &&
+          built.ambiguousPriceOptions &&
+          built.ambiguousPriceOptions.length > 0
+            ? {
+                inline_keyboard: [
+                  built.ambiguousPriceOptions.map((opt, idx) => ({
+                    text: opt.label,
+                    callback_data: `opp:${chatKey}:${idx}`,
+                  })),
+                  [{ text: 'Cancelar', callback_data: `opc:${chatKey}` }],
+                ],
+              }
+            : undefined;
+        await deliverReply(answerHtml, replyKb);
         pushChatHistory(chatKey, question, answerHtml);
         state.lastProcessedAt = Date.now();
         state.lastError = null;
         return;
       }
+
+      pendingObservedDrafts.delete(chatKey);
 
       const entriesToSave: SupplierObservedPrice[] =
         built.entries && built.entries.length > 0
@@ -2339,6 +2366,96 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
       preDetectedIntent: dispatched.intent,
       preResolvedCandidate: dispatched.preResolvedCandidate,
     });
+    return null;
+  }
+
+  // Handle 1-tap observed price ambiguity confirmation: opp:<chatId>:<idx>
+  if (action === 'opp') {
+    const targetChatId = parts[1];
+    const optIdx = parseInt(parts[2] || '', 10);
+    const effectiveChatKey = String(chatId ?? targetChatId);
+    const pendingObs = getPendingObservedDraft(effectiveChatKey);
+    const chosen =
+      pendingObs?.ambiguousPriceOptions && !isNaN(optIdx)
+        ? pendingObs.ambiguousPriceOptions[optIdx]
+        : undefined;
+
+    if (!pendingObs || !chosen) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Esta opción ya expiró. Envía el precio de nuevo.');
+      if (chatId && messageId) {
+        await editServerTelegramMessage(
+          token,
+          chatId,
+          messageId,
+          '<i>Opción expirada. Envía el precio nuevamente si deseas anotarlo.</i>',
+          { inline_keyboard: [] }
+        );
+      }
+      return null;
+    }
+
+    pendingObservedDrafts.delete(effectiveChatKey);
+    await answerTelegramCallbackQuery(token, callbackId, `Anotando ${chosen.label}...`);
+    const [{ expenses, suppliers }, observedPrices, rates] = await Promise.all([
+      loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
+      loadObservedPricesFromFirestore(),
+      fetchBcvRatesTodayServer(),
+    ]);
+    const built = await evaluateAndBuildObservedPrice({
+      question: `${chosen.precio} ${chosen.moneda}`,
+      intent: {
+        intencion: 'anotar_precio_proveedor',
+        confianza: 'alta',
+        precioOferta: chosen.precio,
+        monedaOferta: chosen.moneda,
+      },
+      expenses,
+      observedPrices,
+      suppliers,
+      usdRate: rates.usd,
+      pendingCandidate: {
+        ...pendingObs.candidate,
+        precio: chosen.precio,
+        moneda: chosen.moneda,
+      },
+      allowBarePrice: true,
+      skipAmbiguityCheck: true,
+    });
+    const html = formatObservedPriceSavedHtml(built);
+    if (built.ok && built.entry) {
+      const okSave = await addObservedPricesBatchToFirestore([built.entry]);
+      if (okSave) {
+        const kb = {
+          inline_keyboard: [[{ text: '🗑️ Borrar nota', callback_data: `op:${built.entry.id}` }]],
+        };
+        if (chatId && messageId) {
+          await editServerTelegramMessage(token, chatId, messageId, html, kb);
+        } else if (chatId) {
+          await sendServerTelegramMessage(token, chatId, html, kb);
+        }
+        pushChatHistory(effectiveChatKey, chosen.label, html);
+        return null;
+      }
+    }
+    if (chatId && messageId) {
+      await editServerTelegramMessage(token, chatId, messageId, html, { inline_keyboard: [] });
+    }
+    return null;
+  }
+
+  if (action === 'opc') {
+    const targetChatId = parts[1];
+    pendingObservedDrafts.delete(String(chatId ?? targetChatId));
+    await answerTelegramCallbackQuery(token, callbackId, 'Cancelado');
+    if (chatId && messageId) {
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        '<i>Nota cancelada.</i>',
+        { inline_keyboard: [] }
+      );
+    }
     return null;
   }
 
@@ -3231,6 +3348,108 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       // action === 'topic_changed': estado limpiado; sigue flujo normal del mensaje nuevo
     }
 
+    // 3.6. Revisar borrador pendiente de "anotar precio" (ej. foto donde faltó solo el precio o el comercio)
+    const pendingObs = getPendingObservedDraft(String(chatId));
+    if (pendingObs && incomingText.trim().length > 0) {
+      const trimmedReply = incomingText.trim();
+      const normReply = normalizeText(trimmedReply);
+      const isCancelReply = /^(?:cancelar|cancela|no|olvidalo|dejalo|salir|\/cancelar)$/.test(normReply);
+      const isClearlyNewCommand = /^\/(?!cancelar\b)\w+/.test(trimmedReply) ||
+        /\b(?:presupuesto|cotizar|comparar|cuanto\s+(?:cuesta|vale|salio)|ventas|gaste|compre|factura|pedido)\b/.test(normReply);
+
+      if (isCancelReply) {
+        pendingObservedDrafts.delete(String(chatId));
+        await sendServerTelegramMessage(token, chatId, '✅ Listo, cancelé ese precio pendiente.');
+        return null;
+      }
+
+      if (!isClearlyNewCommand) {
+        const probePrice = parseOfferFallbackFromText(trimmedReply, { allowBarePrice: true });
+        const canResolvePrice =
+          pendingObs.missingField === 'price' &&
+          Boolean(probePrice.precioOferta && probePrice.precioOferta > 0);
+        const canResolveSupplier =
+          pendingObs.missingField === 'supplier' &&
+          trimmedReply.length >= 2 &&
+          trimmedReply.length <= 45 &&
+          !trimmedReply.includes('?');
+        const canResolveAmbiguous =
+          pendingObs.missingField === 'ambiguous_price' &&
+          Boolean(probePrice.precioOferta && probePrice.precioOferta > 0);
+
+        if (canResolvePrice || canResolveSupplier || canResolveAmbiguous) {
+          isReadOnlyQuery = true;
+          const [{ expenses, suppliers }, observedPrices, rates] = await Promise.all([
+            loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
+            loadObservedPricesFromFirestore(),
+            fetchBcvRatesTodayServer(),
+          ]);
+          const built = await evaluateAndBuildObservedPrice({
+            question: trimmedReply,
+            intent: {
+              intencion: 'anotar_precio_proveedor',
+              confianza: 'alta',
+              precioOferta: probePrice.precioOferta,
+              monedaOferta: probePrice.monedaOferta,
+              ...(canResolveSupplier
+                ? { proveedorOferta: trimmedReply.replace(/^(?:en|del?|el|la)\s+/i, '').trim() }
+                : {}),
+            },
+            expenses,
+            observedPrices,
+            suppliers,
+            usdRate: rates.usd,
+            pendingCandidate: pendingObs.candidate,
+            allowBarePrice: true,
+          });
+          const answerHtml = formatObservedPriceSavedHtml(built);
+          if (built.ok && built.entry) {
+            pendingObservedDrafts.delete(String(chatId));
+            const saved = await addObservedPricesBatchToFirestore([built.entry]);
+            if (!saved) {
+              await sendServerTelegramMessage(
+                token,
+                chatId,
+                '⏳ No pude guardar el precio en este momento. Intenta de nuevo.'
+              );
+              return null;
+            }
+            pushChatHistory(String(chatId), trimmedReply, answerHtml);
+            setChatFollowUpState(String(chatId), {
+              lastIntent: 'anotar_precio_proveedor',
+              lastProducto: built.entry.nombre,
+            });
+            await sendServerTelegramMessage(token, chatId, answerHtml, {
+              inline_keyboard: [[{ text: '🗑️ Borrar nota', callback_data: `op:${built.entry.id}` }]],
+            });
+            return null;
+          }
+          if (built.missingField === 'ambiguous_price' && built.ambiguousPriceOptions?.length) {
+            pendingObservedDrafts.set(String(chatId), {
+              candidate: built.pendingCandidate || pendingObs.candidate,
+              missingField: 'ambiguous_price',
+              ambiguousPriceOptions: built.ambiguousPriceOptions,
+              createdAt: Date.now(),
+            });
+            await sendServerTelegramMessage(token, chatId, answerHtml, {
+              inline_keyboard: [
+                built.ambiguousPriceOptions.map((opt, idx) => ({
+                  text: opt.label,
+                  callback_data: `opp:${String(chatId)}:${idx}`,
+                })),
+                [{ text: 'Cancelar', callback_data: `opc:${String(chatId)}` }],
+              ],
+            });
+            return null;
+          }
+        } else {
+          pendingObservedDrafts.delete(String(chatId));
+        }
+      } else {
+        pendingObservedDrafts.delete(String(chatId));
+      }
+    }
+
     if (incomingText.trim().length <= 3) {
       return null;
     }
@@ -3525,6 +3744,26 @@ function startServerPollingLoop() {
 
 let lastCommandsSyncedToken = '';
 const pendingAnnotatePhotoChats = new Map<string, number>();
+
+interface PendingObservedDraftEntry {
+  candidate: PendingObservedDraftCandidate;
+  missingField: 'price' | 'supplier' | 'ambiguous_price';
+  ambiguousPriceOptions?: Array<{ precio: number; moneda: 'USD' | 'Bs'; label: string }>;
+  createdAt: number;
+}
+
+const pendingObservedDrafts = new Map<string, PendingObservedDraftEntry>();
+const PENDING_OBSERVED_TTL_MS = 10 * 60 * 1000;
+
+function getPendingObservedDraft(chatKey: string): PendingObservedDraftEntry | null {
+  const entry = pendingObservedDrafts.get(chatKey);
+  if (!entry) return null;
+  if (Date.now() - entry.createdAt > PENDING_OBSERVED_TTL_MS) {
+    pendingObservedDrafts.delete(chatKey);
+    return null;
+  }
+  return entry;
+}
 
 async function syncTelegramBotCommands(token: string): Promise<void> {
   if (!token || lastCommandsSyncedToken === token) return;

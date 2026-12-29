@@ -148,9 +148,24 @@ export interface SupermarketOfferEvaluation {
   tasaDolarBCV: number;
 }
 
+export interface PendingObservedDraftCandidate {
+  nombreConMarca: string;
+  proveedor?: string;
+  cantidad?: number;
+  unidad?: string;
+  capacidad?: string;
+  precio?: number;
+  moneda?: 'USD' | 'Bs';
+  info?: string;
+  fromPhoto?: boolean;
+}
+
 export interface ObservedPriceEvaluationResult {
   ok: boolean;
   preguntaAclaracion?: string;
+  pendingCandidate?: PendingObservedDraftCandidate;
+  missingField?: 'price' | 'supplier' | 'ambiguous_price';
+  ambiguousPriceOptions?: Array<{ precio: number; moneda: 'USD' | 'Bs'; label: string }>;
   entry?: SupplierObservedPrice;
   mejorAlternativa?: {
     proveedor: string;
@@ -2235,52 +2250,252 @@ Comentario del dueño: "${params.caption || ''}"`;
   }
 }
 
-export function parseOfferFallbackFromText(question: string): {
+const SPANISH_UNITS_MAP: Record<string, number> = {
+  cero: 0,
+  un: 1,
+  uno: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+};
+
+const SPANISH_TEENS_TENS_MAP: Record<string, number> = {
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  dieciseis: 16,
+  diecisiete: 17,
+  dieciocho: 18,
+  diecinueve: 19,
+  veinte: 20,
+  veintiun: 21,
+  veintiuno: 21,
+  veintidos: 22,
+  veintitres: 23,
+  veinticuatro: 24,
+  veinticinco: 25,
+  veintiseis: 26,
+  veintisiete: 27,
+  veintiocho: 28,
+  veintinueve: 29,
+  treinta: 30,
+  cuarenta: 40,
+  cincuenta: 50,
+  sesenta: 60,
+  setenta: 70,
+  ochenta: 80,
+  noventa: 90,
+};
+
+function parseSpanishSmallNumber(phrase: string): number | undefined {
+  const s = normalizeText(phrase).trim();
+  if (!s) return undefined;
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  if (s in SPANISH_UNITS_MAP) return SPANISH_UNITS_MAP[s];
+  if (s in SPANISH_TEENS_TENS_MAP) return SPANISH_TEENS_TENS_MAP[s];
+  const parts = s.split(/\s+y\s+/);
+  if (parts.length === 2) {
+    const tens = SPANISH_TEENS_TENS_MAP[parts[0]];
+    const unit = SPANISH_UNITS_MAP[parts[1]];
+    if (tens !== undefined && tens >= 30 && unit !== undefined) return tens + unit;
+  }
+  return undefined;
+}
+
+/**
+ * Detecta precios dictados de forma natural en español venezolano:
+ * - "uno con cero dos" / "un dólar con cero dos" -> $1.02 (seguro)
+ * - "uno con veinte" / "un dólar con veinte" -> $1.20 (seguro)
+ * - "un dólar con dos" / "dos con cinco" -> AMBIGUO ($1.02 vs $1.20, $2.05 vs $2.50)
+ * - "cero setenta" / "cero con setenta" -> $0.70 (seguro)
+ */
+export function parseSpokenVeAmount(rawText: string): {
+  precio?: number;
+  moneda?: 'USD' | 'Bs';
+  ambiguousOptions?: Array<{ precio: number; moneda: 'USD' | 'Bs'; label: string }>;
+} {
+  const norm = normalizeText(rawText || '');
+  if (!norm) return {};
+
+  const numWordsInt =
+    '(?:cero|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte|veinti\\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|\\d+)';
+  const decWordSingle = '(?:uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|[1-9])';
+  const monedaHint =
+    /\b(?:bs\.?[dfsv]?|bolivar(?:es)?|ves|vef|bsf|bsd|bss)\b/.test(norm)
+      ? 'Bs'
+      : /\b(?:dolar(?:es)?|usd|ref\.?|divisas?)\b|\$/.test(rawText || '')
+      ? 'USD'
+      : undefined;
+
+  // Caso 1: "un dólar con cero dos" / "uno punto cero dos" / "cero con cero cinco" (NO ambiguo)
+  const zeroDecRe = new RegExp(
+    `\\b(${numWordsInt})\\s*(?:dolares?|dolar|usd|ref\\.?|bolivares?|bs\\.?)?\\s*(?:con|punto|coma)\\s+cero\\s+(${decWordSingle})\\b`,
+    'i'
+  );
+  const zeroDecM = norm.match(zeroDecRe);
+  if (zeroDecM) {
+    const intVal = parseSpanishSmallNumber(zeroDecM[1]);
+    const decVal = parseSpanishSmallNumber(zeroDecM[2]);
+    if (intVal !== undefined && decVal !== undefined && decVal >= 1 && decVal <= 9) {
+      const precio = Number((intVal + decVal / 100).toFixed(2));
+      return {
+        precio,
+        moneda: monedaHint || (precio >= 40 ? 'Bs' : 'USD'),
+      };
+    }
+  }
+
+  // Caso 2: "un dólar con dos" / "uno con cinco" (un solo dígito 1-9 SIN "cero", SIN "gramos/litros/ml") -> AMBIGUO ($1.02 vs $1.20)
+  const ambigDecRe = new RegExp(
+    `\\b(${numWordsInt})\\s*(dolares?|dolar|usd|ref\\.?)?\\s*(?:con|coma|punto)\\s+(${decWordSingle})(?!\\s*(?:g\\b|gr\\b|gramos?\\b|kg\\b|kilos?\\b|ml\\b|mililitros?\\b|l\\b|lt\\b|litros?\\b|centimos?\\b|centavos?\\b|y\\s+))\\b`,
+    'i'
+  );
+  const ambigM = norm.match(ambigDecRe);
+  if (ambigM) {
+    // Evitar confundir "1 con 20" (ya de dos dígitos) o "1 con 02" (tiene cero inicial)
+    const rawDecToken = ambigM[3];
+    const hasLeadingZeroDigit = /^0\d$/.test(rawDecToken);
+    if (!hasLeadingZeroDigit) {
+      const intVal = parseSpanishSmallNumber(ambigM[1]);
+      const d = parseSpanishSmallNumber(rawDecToken);
+      if (intVal !== undefined && d !== undefined && d >= 1 && d <= 9) {
+        const optLow = Number((intVal + d / 100).toFixed(2));
+        const optHigh = Number((intVal + (d * 10) / 100).toFixed(2));
+        const finalMoneda: 'USD' | 'Bs' = monedaHint === 'Bs' ? 'Bs' : 'USD';
+        // Solo marcar ambiguo si hay palabra de moneda o estructura clara de precio en USD
+        if (ambigM[2] || finalMoneda === 'USD') {
+          return {
+            precio: optLow,
+            moneda: finalMoneda,
+            ambiguousOptions: [
+              { precio: optLow, moneda: finalMoneda, label: `$${formatVe(optLow)}` },
+              { precio: optHigh, moneda: finalMoneda, label: `$${formatVe(optHigh)}` },
+            ],
+          };
+        }
+      }
+    }
+  }
+
+  // Caso 3: "uno con veinte" / "un dólar con setenta y cinco" / "cero setenta" / "cero con setenta"
+  const fullDecRe = new RegExp(
+    `\\b(${numWordsInt})\\s*(?:dolares?|dolar|usd|ref\\.?|bolivares?|bs\\.?)?\\s*(?:con|punto|coma)\\s+((?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)(?:\\s+y\\s+(?:uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?|diez|once|doce|trece|catorce|quince|dieci\\w+|veinte|veinti\\w+|\\d{2})\\b`,
+    'i'
+  );
+  const fullDecM = norm.match(fullDecRe);
+  if (fullDecM) {
+    const intVal = parseSpanishSmallNumber(fullDecM[1]);
+    const decVal = parseSpanishSmallNumber(fullDecM[2]);
+    if (intVal !== undefined && decVal !== undefined && decVal >= 0 && decVal <= 99) {
+      const precio = Number((intVal + decVal / 100).toFixed(2));
+      return {
+        precio,
+        moneda: monedaHint || (precio >= 40 ? 'Bs' : 'USD'),
+      };
+    }
+  }
+
+  // Caso 4: "cero setenta" / "cero cincuenta"
+  const zeroOnlyM = norm.match(/\bcero\s+(?:con\s+|punto\s+|coma\s+)?((?:diez|once|doce|trece|catorce|quince|dieci\w+|veinte|veinti\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)(?:\s+y\s+(?:uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?|\d{2})\b/);
+  if (zeroOnlyM) {
+    const decVal = parseSpanishSmallNumber(zeroOnlyM[1]);
+    if (decVal !== undefined && decVal >= 1 && decVal <= 99) {
+      return { precio: Number((decVal / 100).toFixed(2)), moneda: monedaHint || 'USD' };
+    }
+  }
+
+  return {};
+}
+
+export function parseOfferFallbackFromText(
+  question: string,
+  options?: { allowBarePrice?: boolean }
+): {
   precioOferta?: number;
   monedaOferta?: 'USD' | 'Bs';
   cantidad?: number;
   unidad?: string;
+  ambiguousPriceOptions?: Array<{ precio: number; moneda: 'USD' | 'Bs'; label: string }>;
 } {
   const clean = normalizeVeNumericTokens(question || '');
   let precioOferta: number | undefined;
   let monedaOferta: 'USD' | 'Bs' | undefined;
+  let ambiguousPriceOptions: Array<{ precio: number; moneda: 'USD' | 'Bs'; label: string }> | undefined;
 
   const usdM =
     clean.match(/\$\s*(\d+(?:\.\d+)?)/) ||
     clean.match(/\b(?:ref\.?|usd|r\.)\s*:?\s*(\d+(?:\.\d+)?)/i) ||
     clean.match(/(\d+(?:\.\d+)?)\s*(?:\$|(?:ref\.?|usd|dolares?|dolar|divisas?)\b)/i);
   const bsM =
-    clean.match(/(?:a|en|por|vale|cuesta)?\s*(\d+(?:\.\d+)?)\s*(?:bs\.?[dfsv]?|bolivares|bsf|bsd|bss|ves|vef)\b/i) ||
+    clean.match(/(?:a|en|por|vale|cuesta|precio|es)?\s*(\d+(?:\.\d+)?)\s*(?:bs\.?[dfsv]?|bolivares|bsf|bsd|bss|ves|vef)\b/i) ||
     clean.match(/\b(?:bs\.?[dfsv]?|bolivares|bsf|bsd|bss|ves|vef)\s*:?\s*(\d+(?:\.\d+)?)/i);
-  const barePriceM = clean.match(/\b(?:esta\s+a|a)\s+(\d+(?:\.\d+)?)\b/i);
+  const labeledPriceM = clean.match(
+    /\b(?:esta\s+a|precio\s*(?:de|es|:)?|cuesta|vale|son|es|en|a)\s+(\d+(?:\.\d+)?)(?!\s*(?:g|gr|grs|gramos?|kg|kilos?|ml|cc|mililitros?|l|lt|lts|litros?|oz|lb|huevos?|unidades?|u|unid|paquetes?|bolsas?|latas?|frascos?|botellas?|sobres?|cajas?|potes?)\b)/i
+  );
 
+  // Primero revisar expresiones numéricas explícitas
   if (usdM?.[1]) {
     precioOferta = parseFloat(usdM[1]);
     monedaOferta = 'USD';
   } else if (bsM?.[1]) {
     precioOferta = parseFloat(bsM[1]);
     monedaOferta = 'Bs';
-  } else if (barePriceM?.[1]) {
-    const val = parseFloat(barePriceM[1]);
-    precioOferta = val;
-    monedaOferta = val >= 40 ? 'Bs' : 'USD';
+  } else {
+    // Revisar si vino dictado en palabras ("un dólar con dos", "uno con cero dos", "cero setenta")
+    const spoken = parseSpokenVeAmount(question);
+    if (spoken.precio && spoken.precio > 0) {
+      precioOferta = spoken.precio;
+      monedaOferta = spoken.moneda;
+      ambiguousPriceOptions = spoken.ambiguousOptions;
+    } else if (labeledPriceM?.[1]) {
+      const val = parseFloat(labeledPriceM[1]);
+      if (Number.isFinite(val) && val > 0) {
+        precioOferta = val;
+        monedaOferta = val >= 40 ? 'Bs' : 'USD';
+      }
+    } else if (options?.allowBarePrice) {
+      const strippedUnits = clean.replace(
+        /\b\d+(?:\.\d+)?\s*(?:kg|kilos?|g|gr|grs|gramos?|l|lt|lts|litros?|ml|cc|mililitros?|oz|lb|huevos?|unidades?|u)\b/gi,
+        ' '
+      );
+      const bareM = strippedUnits.match(/\b(\d+(?:\.\d+)?)\b/);
+      if (bareM?.[1]) {
+        const val = parseFloat(bareM[1]);
+        if (Number.isFinite(val) && val > 0) {
+          precioOferta = val;
+          monedaOferta = val >= 40 ? 'Bs' : 'USD';
+        }
+      }
+    }
   }
 
   let cantidad: number | undefined;
   let unidad: string | undefined;
-  const qtyM = clean.match(/(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|lt|litros?|ml|mililitros?|huevos?|unidades?|u)\b/i);
+  const qtyM = clean.match(/(\d+(?:\.\d+)?)\s*(kg|kilos?|g|gr|grs|gramos?|l|lt|lts|litros?|ml|cc|mililitros?|huevos?|unidades?|u)\b/i);
   if (qtyM?.[1]) {
     cantidad = parseFloat(qtyM[1]);
     unidad = qtyM[2].toLowerCase();
   } else if (/\bmedio\s+kilo\b/i.test(clean)) {
     cantidad = 0.5;
     unidad = 'kg';
+  } else if (/\bmedio\s+litro\b/i.test(clean)) {
+    cantidad = 0.5;
+    unidad = 'l';
   } else if (/\b(?:carton|bandeja)\s*(?:de\s*)?30\b|\bcarton\s+de\s+huevos\b/i.test(clean)) {
     cantidad = 30;
     unidad = 'unidad';
   }
 
-  return { precioOferta, monedaOferta, cantidad, unidad };
+  return { precioOferta, monedaOferta, cantidad, unidad, ambiguousPriceOptions };
 }
 
 function normalizeOfferToStandardUnit(params: {
@@ -2695,8 +2910,11 @@ Reglas de extracción (MUY IMPORTANTE):
    - "cantidad": Número de envases/unidades que cubre el precio mostrado (normalmente 1 si es precio unitario/por envase; o 6, 12, 24, 30 si es un bulto, pack, caja o cartón). NUNCA pongas aquí los gramos ni mililitros del peso neto.
    - "unidad": Tipo de envase o unidad ('lata', 'frasco', 'botella', 'paquete', 'bolsa', 'pote', 'sobre', 'caja', 'bandeja', 'carton30', 'kg', 'l', 'unidad').
    - "capacidad": Capacidad, peso neto o volumen POR UNIDAD leído en la etiqueta/envase/hablador CON su unidad (ej. "340 g", "395 g", "1 L", "500 ml", "900 g", "1 kg", "30 huevos"). Si la etiqueta del supermercado dice algo abreviado como "340GR", "1LT" o "500ML", ponlo en capacidad como "340 g", "1 L", "500 ml".
-   - "precio" y "moneda" (REGLA CRÍTICA DE HABLADORES EN VENEZUELA):
-     * En etiquetas y habladores de supermercados venezolanos, el precio en dólares casi siempre viene marcado SIN símbolo "$" usando palabras como **"Ref"**, **"REF"**, **"Ref."**, **"REF:"**, **"R."**, **"PVP Ref"**, **"Precio Ref"** o **"Divisa"** seguido de un número (ej. "Ref 1.98", "REF: 2,50", "Ref. 4,20"). ESO ES EL PRECIO EN DÓLARES ("moneda": "USD"), ¡NO es un código de referencia ni SKU!
+   - "precio" y "moneda" (REGLA CRÍTICA DE HABLADORES Y VERIFICADORES EN VENEZUELA):
+     * En etiquetas y habladores de supermercados venezolanos, el precio en dólares casi siempre viene marcado SIN símbolo "$" usando palabras como **"Ref"**, **"REF"**, **"Ref."**, **"REF:"**, **"R."**, **"PVP Ref"**, **"Precio Ref"** o **"Divisa"** seguido de un número (ej. "Ref 1.98", "Ref. 0.70", "Ref. 1.15", "REF: 2,50"). ESO ES EL PRECIO EN DÓLARES ("moneda": "USD"), ¡NO es un código de referencia ni SKU!
+     * También puede aparecer una **pantalla de verificador de precio** (ej. "PRECIO TOTAL (USD) $ 1,02" y "EQUIVALENTE EN BS. Bs 969,0"). Lee siempre el monto en USD de la pantalla.
+     * **CUIDADO CON ETIQUETAS AJENAS**: si la persona sostiene un producto en la mano y el hablador del estante de atrás dice claramente OTRO producto distinto (ej. sostiene melocotones pero el hablador dice "Rodajas de piña"), NO uses ese precio; deja "precio" omitido.
+     * Si el caption del usuario incluye explícitamente el precio (ej. "0.70", "1,15$", "1,02$", "$3.50", "969 Bs") y la foto muestra un solo producto, úsalo como respaldo si la etiqueta de la foto no coincide o no se ve bien.
      * Si el hablador muestra precio en "Ref" / "$" / "USD" Y también su equivalente en "Bs" / "Bs.D" / "Bs.S", prioriza el precio en "USD" ("Ref") porque es más exacto frente a cambios de tasa.
      * Si SOLO muestra "Bs" / "Bs." / "Bs.D" / "Bs.S" / "VES", usa ese número y "moneda": "Bs" (el sistema lo dividirá automáticamente entre la tasa BCV para obtener los USD).
      * Si SOLO muestra "Ref 2,50" (sin "$" y sin "Bs"), pon "precio": 2.5 y "moneda": "USD".
@@ -2754,7 +2972,7 @@ Reglas de extracción (MUY IMPORTANTE):
   };
 
   const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel; timeoutMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MEDIUM, timeoutMs: 20000 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 18000 },
     { model: 'gemini-3.5-flash-lite', timeoutMs: 10000 },
   ];
 
@@ -2846,13 +3064,14 @@ Reglas de extracción (MUY IMPORTANTE):
 
 export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: string): string {
   const stop = new Set([
-    'anota', 'anotar', 'anotame', 'anoteme', 'apunta', 'apuntar', 'apuntame',
+    'anota', 'anotar', 'anotame', 'anoteme', 'anotalo', 'anotala', 'apunta', 'apuntar', 'apuntame',
     'guarda', 'guardar', 'guardame', 'sube', 'subir', 'subeme', 'registra', 'registrar',
     'precio', 'precios', 'producto', 'productos', 'este', 'esta', 'ese', 'esa', 'un', 'una', 'el', 'la', 'los', 'las',
     'sin', 'comprar', 'comprarla', 'comprarlo', 'compre', 'estoy', 'comprando', 'es', 'compra',
     'gasto', 'gastar', 'solo', 'referencia', 'para', 'tener', 'no', 'en', 'de', 'del', 'a', 'por',
-    'vale', 'cuesta', 'bs', 'bolivares', 'usd', 'dolares', 'dolar', 'anotarprecio', 'anotarproducto',
-    'guardarprecio', 'subirprecio', 'precioprov', 'proveedor',
+    'vale', 'cuesta', 'bs', 'bolivares', 'bolivar', 'usd', 'dolares', 'dolar', 'anotarprecio', 'anotarproducto',
+    'guardarprecio', 'subirprecio', 'precioprov', 'proveedor', 'mililitro', 'mililitros', 'gramo', 'gramos',
+    'kilo', 'kilos', 'litro', 'litros', 'ml', 'gr', 'grs', 'kg', 'lt', 'lts', 'cc', 'oz', 'lb', 'unidad', 'unidades',
   ]);
   const supplierTokens = new Set(
     normalizeText(supplierToStrip || '')
@@ -2860,8 +3079,7 @@ export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip
       .filter((t) => t.length >= 2)
   );
 
-  // Conservar medidas pegadas tipo 300g o 500ml si acompañan al nombre del producto,
-  // pero quitar montos en Bs/USD/REF/$ sin importar si van al medio o al final.
+  // Quitar montos en Bs/USD/REF/$ y tamaños pegados (ej. 30g, 500ml, 70 g) del nombre del producto
   const stripped = normalizeVeNumericTokens(rawQuestion || '')
     .replace(
       /^\/(?:anotar_?producto|anotarprecio|anotar_precio|guardarprecio|subirprecio|precioprov|anotar)(?:@\w+)?\b/i,
@@ -2870,7 +3088,8 @@ export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip
     .replace(/\$\s*\d+(?:[.,]\d+)?/gi, ' ')
     .replace(/\b(?:ref\.?|usd|r\.)\s*:?\s*\d+(?:[.,]\d+)?/gi, ' ')
     .replace(/\b(?:bs\.?[dfsv]?|ves|vef|bolivares)\s*:?\s*\d+(?:[.,]\d+)?/gi, ' ')
-    .replace(/\b\d+(?:[.,]\d+)?\s*(?:bs\.?[dfsv]?|bolivares|usd|dolares?|dolar|\$|ref\.?|ves|vef)\b/gi, ' ');
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:bs\.?[dfsv]?|bolivares|usd|dolares?|dolar|\$|ref\.?|ves|vef)\b/gi, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|kilos?|g|gr|grs|gramos?|l|lt|lts|litros?|ml|cc|mililitros?|oz|lb)\b/gi, ' ');
 
   const tokens = normalizeText(stripped)
     .split(/\s+/)
@@ -2881,6 +3100,44 @@ export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip
     });
 
   return tokens.join(' ').trim();
+}
+
+export function cleanProductNameForStorage(rawName: string, supplierToStrip?: string): string {
+  if (!rawName) return '';
+  let name = rawName
+    .replace(/\s+/g, ' ')
+    .replace(/[.,;:]+$/g, '')
+    .trim();
+
+  // Quitar tamaños pegados al final del nombre (ej. "Polvo hornear mi gochita 70g" -> "Polvo hornear mi gochita")
+  name = name
+    .replace(/\s+\d+(?:[.,]\d+)?\s*(?:kg|kilos?|g|gr|grs|gramos?|l|lt|lts|litros?|ml|cc|mililitros?|oz|lb)\s*$/i, '')
+    .replace(/\(\s*\d+(?:[.,]\d+)?\s*(?:kg|kilos?|g|gr|grs|gramos?|l|lt|lts|litros?|ml|cc|mililitros?|oz|lb)\s*\)\s*$/i, '')
+    .trim();
+
+  // Quitar palabras sueltas de unidad al final (ej. "Miel vainilla esencial artificial mililitros")
+  name = name
+    .replace(/\s+\b(?:mililitros?|gramos?|kilos?|litros?|ml|gr|grs|kg|lt|lts|cc|usd|ref\.?|bs\.?|bolivares?|dolares?|dolar)\b\s*$/i, '')
+    .trim();
+
+  // Quitar el nombre del proveedor si se coló al final o al principio del producto
+  if (supplierToStrip && supplierToStrip.trim().length >= 2) {
+    const escapedSup = supplierToStrip
+      .trim()
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    name = name
+      .replace(new RegExp(`\\s+(?:en\\s+)?${escapedSup}\\s*$`, 'i'), '')
+      .replace(new RegExp(`^${escapedSup}\\s+`, 'i'), '')
+      .trim();
+  }
+
+  // Quitar conectores sueltos al borde
+  name = name
+    .replace(/\s+(?:en|de|del|a|por|con|y|los|las|el|la)\s*$/i, '')
+    .replace(/^(?:en|de|del|a|por|con|el|la|los|las)\s+/i, '')
+    .trim();
+
+  return capitalizeFirst(name);
 }
 
 const OBSERVED_SUPPLIER_TRAILING_PRODUCT_STOPS = new Set([
@@ -3007,6 +3264,9 @@ export async function evaluateAndBuildObservedPrice(params: {
   imageBase64?: string;
   mimeType?: string;
   preExtractedPhoto?: ExtractedObservedPhotoResult;
+  pendingCandidate?: PendingObservedDraftCandidate;
+  allowBarePrice?: boolean;
+  skipAmbiguityCheck?: boolean;
 }): Promise<ObservedPriceEvaluationResult> {
   const {
     question,
@@ -3018,9 +3278,12 @@ export async function evaluateAndBuildObservedPrice(params: {
     imageBase64,
     mimeType,
     preExtractedPhoto,
+    pendingCandidate,
+    allowBarePrice = false,
+    skipAmbiguityCheck = false,
   } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
-  const hasPhoto = Boolean((imageBase64 && mimeType) || preExtractedPhoto);
+  const hasPhoto = Boolean((imageBase64 && mimeType) || preExtractedPhoto || pendingCandidate?.fromPhoto);
 
   const knownSupplierNames = Array.from(
     new Set([
@@ -3040,18 +3303,19 @@ export async function evaluateAndBuildObservedPrice(params: {
         knownSuppliers: knownSupplierNames,
       })
     : { items: [] };
-  const textFallback = parseOfferFallbackFromText(question);
+  const textFallback = parseOfferFallbackFromText(question, { allowBarePrice: allowBarePrice || Boolean(pendingCandidate) });
 
-  // Resolver proveedor priorizando caption explícito -> intent -> detección de foto
+  // Resolver proveedor priorizando caption explícito -> intent -> detección de foto -> borrador pendiente
   const captionSupplierFallback = extractSupplierFallbackFromObservedText(
     question,
     knownSupplierNames,
-    hasPhoto
+    hasPhoto || Boolean(pendingCandidate && !pendingCandidate.proveedor)
   );
   const rawProveedor =
     captionSupplierFallback ||
     intent.proveedorOferta ||
     photoResult.comercio ||
+    pendingCandidate?.proveedor ||
     '';
 
   const matchedSupObj = suppliers.find(
@@ -3062,21 +3326,106 @@ export async function evaluateAndBuildObservedPrice(params: {
   );
   const proveedor = (matchedSupObj?.nombre || matchedKnownName || rawProveedor).trim();
 
-  // Construir lista de candidatos (desde foto o desde texto/voz)
+  const textPrice =
+    (textFallback.precioOferta && textFallback.precioOferta > 0 ? textFallback.precioOferta : undefined) ??
+    (intent.precioOferta && intent.precioOferta > 0 ? intent.precioOferta : undefined) ??
+    (pendingCandidate?.precio && pendingCandidate.precio > 0 ? pendingCandidate.precio : undefined);
+  const textCurrency: 'USD' | 'Bs' | undefined =
+    textFallback.monedaOferta ||
+    intent.monedaOferta ||
+    pendingCandidate?.moneda;
+  const textCapLabel = (() => {
+    const q = textFallback.cantidad ?? intent.cantidad;
+    const u = textFallback.unidad ?? intent.unidad;
+    if (q && q > 0 && u && /^(g|gr|grs|gramos?|kg|kilos?|ml|cc|mililitros?|l|lt|lts|litros?|oz|lb)$/i.test(u)) {
+      return normalizeCapacityLabel(`${q} ${u}`);
+    }
+    return pendingCandidate?.capacidad;
+  })();
+
+  // Construir lista de candidatos (desde foto fusionada con caption, pendiente, o texto/voz)
   const rawCandidates: ExtractedObservedPhotoItem[] =
     photoResult.items.length > 0
-      ? photoResult.items
+      ? photoResult.items.map((item, idx) => {
+          // FUSIÓN CRÍTICA: si la foto no trajo precio/capacidad pero el caption SÍ los trae (y es 1 producto), usarlos!
+          if (photoResult.items.length === 1 || idx === 0 && !item.precio && photoResult.items.every((x) => !x.precio)) {
+            const fusedPrice = item.precio && item.precio > 0 ? item.precio : textPrice;
+            const fusedMoneda = item.precio && item.precio > 0 ? item.moneda || textCurrency : textCurrency || item.moneda;
+            const fusedCap = item.capacidad || textCapLabel;
+            const fusedUnit = item.unidad || textFallback.unidad || intent.unidad;
+            return {
+              ...item,
+              precio: fusedPrice,
+              moneda: fusedMoneda,
+              capacidad: fusedCap,
+              unidad: fusedUnit,
+              info: item.info || intent.notas,
+            };
+          }
+          return item;
+        })
+      : pendingCandidate
+      ? [
+          {
+            nombreConMarca: pendingCandidate.nombreConMarca,
+            cantidad: pendingCandidate.cantidad ?? textFallback.cantidad ?? intent.cantidad,
+            unidad: pendingCandidate.unidad ?? textFallback.unidad ?? intent.unidad,
+            capacidad: pendingCandidate.capacidad || textCapLabel,
+            precio: textPrice,
+            moneda: textCurrency,
+            info: pendingCandidate.info || intent.notas,
+          },
+        ]
       : [
           {
             nombreConMarca:
-              intent.producto || cleanProductHintForObserved(question, proveedor) || '',
+              cleanProductNameForStorage(
+                intent.producto || cleanProductHintForObserved(question, proveedor) || '',
+                proveedor
+              ),
             cantidad: intent.cantidad ?? textFallback.cantidad,
             unidad: intent.unidad ?? textFallback.unidad,
-            precio: intent.precioOferta ?? textFallback.precioOferta ?? 0,
-            moneda: intent.monedaOferta || textFallback.monedaOferta,
+            capacidad: textCapLabel,
+            precio: textPrice ?? 0,
+            moneda: textCurrency,
             info: intent.notas,
           },
         ];
+
+  // Si el usuario dictó un precio ambiguo ("un dólar con dos" -> $1,02 vs $1,20) y la foto no trae precio propio, pedir 1 toque
+  const photoHasConfidentPrice = photoResult.items.length > 0 && Boolean(photoResult.items[0]?.precio && photoResult.items[0].precio > 0);
+  if (
+    !skipAmbiguityCheck &&
+    !photoHasConfidentPrice &&
+    textFallback.ambiguousPriceOptions &&
+    textFallback.ambiguousPriceOptions.length === 2
+  ) {
+    const firstCand = rawCandidates[0];
+    const cleanName = cleanProductNameForStorage(firstCand?.nombreConMarca || '', proveedor);
+    if (cleanName && proveedor) {
+      const capLabel = firstCand?.capacidad ? ` (${firstCand.capacidad})` : '';
+      const opts = textFallback.ambiguousPriceOptions;
+      return {
+        ok: false,
+        fromPhoto: hasPhoto,
+        missingField: 'ambiguous_price',
+        ambiguousPriceOptions: opts,
+        pendingCandidate: {
+          nombreConMarca: cleanName,
+          proveedor,
+          cantidad: firstCand?.cantidad,
+          unidad: firstCand?.unidad,
+          capacidad: firstCand?.capacidad,
+          moneda: opts[0].moneda,
+          info: firstCand?.info,
+          fromPhoto: hasPhoto,
+        },
+        preguntaAclaracion:
+          `🤔 Para <b>${escapeTelegramHtml(cleanName + capLabel)}</b> en <b>${escapeTelegramHtml(proveedor)}</b>, ¿el precio es <b>${opts[0].label}</b> o <b>${opts[1].label}</b>?\n` +
+          `<i>Toca el botón correcto y lo anoto de una vez:</i>`,
+      };
+    }
+  }
 
   const validCandidates = rawCandidates.filter(
     (c) => c.nombreConMarca.trim() && c.precio && c.precio > 0
@@ -3084,42 +3433,63 @@ export async function evaluateAndBuildObservedPrice(params: {
 
   if (!proveedor || validCandidates.length === 0) {
     const firstCand = rawCandidates[0];
-    const detectedName = firstCand?.nombreConMarca?.trim();
+    const detectedName = cleanProductNameForStorage(firstCand?.nombreConMarca?.trim() || '', proveedor);
     const detectedCap = firstCand?.capacidad ? ` (${firstCand.capacidad})` : '';
-    const detectedPrice =
-      firstCand?.precio && firstCand.precio > 0
-        ? ` · ${firstCand.moneda === 'Bs' ? `${firstCand.precio} Bs` : `$${firstCand.precio}`}`
-        : '';
+    const detectedPriceNum = firstCand?.precio && firstCand.precio > 0 ? firstCand.precio : undefined;
+    const detectedPrice = detectedPriceNum
+      ? ` · ${firstCand?.moneda === 'Bs' ? `${formatVe(detectedPriceNum)} Bs` : `$${formatVe(detectedPriceNum)}`}`
+      : '';
 
-    if (hasPhoto && detectedName && !proveedor && firstCand?.precio && firstCand.precio > 0) {
+    if (detectedName && !proveedor && detectedPriceNum) {
       return {
         ok: false,
-        fromPhoto: true,
+        fromPhoto: hasPhoto,
+        missingField: 'supplier',
+        pendingCandidate: {
+          nombreConMarca: detectedName,
+          cantidad: firstCand?.cantidad,
+          unidad: firstCand?.unidad,
+          capacidad: firstCand?.capacidad,
+          precio: detectedPriceNum,
+          moneda: firstCand?.moneda,
+          info: firstCand?.info,
+          fromPhoto: hasPhoto,
+        },
         preguntaAclaracion:
-          `📸 Leí de la foto: <b>${escapeTelegramHtml(detectedName + detectedCap)}</b>${escapeTelegramHtml(detectedPrice)}, pero no sé en qué proveedor estás.\n` +
-          `Reenvía la foto poniendo en el caption: <i>"anotar Saturno"</i> (cambiando al proveedor).`,
+          `${hasPhoto ? '📸 Leí' : '📝 Entendí'} <b>${escapeTelegramHtml(detectedName + detectedCap)}</b>${escapeTelegramHtml(detectedPrice)}, ¿en qué comercio/proveedor lo viste?\n` +
+          `<i>Respóndeme solo el nombre (ej. "Saturno").</i>`,
       };
     }
-    if (hasPhoto && detectedName && proveedor && (!firstCand?.precio || firstCand.precio <= 0)) {
+    if (detectedName && proveedor && !detectedPriceNum) {
       return {
         ok: false,
-        fromPhoto: true,
+        fromPhoto: hasPhoto,
+        missingField: 'price',
+        pendingCandidate: {
+          nombreConMarca: detectedName,
+          proveedor,
+          cantidad: firstCand?.cantidad,
+          unidad: firstCand?.unidad,
+          capacidad: firstCand?.capacidad,
+          info: firstCand?.info,
+          fromPhoto: hasPhoto,
+        },
         preguntaAclaracion:
-          `📸 Leí <b>${escapeTelegramHtml(detectedName + detectedCap)}</b> para <b>${escapeTelegramHtml(proveedor)}</b>, pero no logré distinguir el precio en la foto.\n` +
-          `Dime cuánto cuesta en texto (ej. <i>"Anota precio: ${escapeTelegramHtml(detectedName)} en ${escapeTelegramHtml(proveedor)} a $3.50"</i>).`,
+          `${hasPhoto ? '📸 Leí' : '📝 Entendí'} <b>${escapeTelegramHtml(detectedName + detectedCap)}</b> en <b>${escapeTelegramHtml(proveedor)}</b>, pero falta el precio.\n` +
+          `<i>Respóndeme solo el monto (ej. "6.74" o "950 Bs") y lo anoto enseguida.</i>`,
       };
     }
 
     const missing: string[] = [];
     if (!detectedName) missing.push('qué producto es');
     if (!proveedor) missing.push('en qué proveedor/comercio');
-    if (!firstCand?.precio || firstCand.precio <= 0) missing.push('cuál es el precio');
+    if (!detectedPriceNum) missing.push('cuál es el precio');
     return {
       ok: false,
       fromPhoto: hasPhoto,
       preguntaAclaracion:
         `📝 Para anotarte este precio (sin sumarlo a gastos), dime ${missing.join(' y ')}.\n` +
-        `<i>Ej: Foto con caption "anotar Saturno" o texto "Anota precio: lata de maíz 300g en Saturno a 280 Bs"</i>`,
+        `<i>Ej: Foto con caption "Saturno $1.02" o voz "Polvo de hornear en Saturno $1.02 los 70g"</i>`,
     };
   }
 
@@ -3133,14 +3503,13 @@ export async function evaluateAndBuildObservedPrice(params: {
 
   for (let idx = 0; idx < validCandidates.length; idx++) {
     const cand = validCandidates[idx];
-    const rawProducto = cand.nombreConMarca.replace(/\s+/g, ' ').trim();
+    const rawProducto = cleanProductNameForStorage(cand.nombreConMarca, proveedor) || cand.nombreConMarca.replace(/\s+/g, ' ').trim();
     const precioOferta = Number(cand.precio || 0);
     const monedaOferta: 'USD' | 'Bs' =
       normalizeObservedCurrencyTag(cand.moneda) ||
       normalizeObservedCurrencyTag(cand.info) ||
       normalizeObservedCurrencyTag(cand.nombreConMarca) ||
-      intent.monedaOferta ||
-      textFallback.monedaOferta ||
+      textCurrency ||
       (precioOferta >= 40 ? 'Bs' : 'USD');
 
     const normAll = normalizeText(`${rawProducto} ${cand.capacidad || ''} ${question}`);
