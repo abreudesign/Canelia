@@ -93,6 +93,18 @@ export async function fetchAssistantSession(previewRole?: AssistantRole): Promis
   return res.json();
 }
 
+export async function saveAssistantRates(
+  payload: { tasaEuro?: number; tasaBCV?: number },
+  previewRole?: AssistantRole
+): Promise<{ ok: boolean; tasaEuro?: number; tasaBCV?: number; error?: string }> {
+  const res = await fetch('/api/assistant/rates', {
+    method: 'POST',
+    headers: buildHeaders(previewRole),
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 export async function fetchAssistantThreads(previewRole?: AssistantRole): Promise<AssistantThread[]> {
   const res = await fetch('/api/assistant/threads', {
     headers: buildHeaders(previewRole),

@@ -67,6 +67,8 @@ export interface CostDistributionConfig {
   pagoMama: number; // 11.8% -> 0.118
   luzGas: number; // 0.3% -> 0.003
   gananciaLimpia: number; // 42.6% -> 0.426
+  tasaEuro?: number;
+  tasaBCV?: number;
 }
 
 export interface ProductCatalogItem {

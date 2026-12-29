@@ -19,6 +19,7 @@ export interface AssistantSessionUser {
   usdRate: number;
   eurRate: number;
   bcvSource?: string;
+  eurSource?: string;
 }
 
 export interface AssistantBudgetSectionRow {
@@ -63,6 +64,8 @@ export interface AssistantBudgetCardData {
   escalaDescripcion?: string;
   porciones?: number;
   tasaDolarBCV: number;
+  tasaEuroBCV?: number;
+  tasaEuroSource?: string;
   secciones: AssistantBudgetSection[];
   costoMateriaPrimaUSD: number;
   costoMateriaPrimaBs: number;
@@ -98,6 +101,11 @@ export interface AssistantPriceHistoryRow {
   precioTotalBs: number;
   precioUnitUSD?: number;
   precioUnitBs?: number;
+  precioEnvaseUSD?: number;
+  precioEnvaseBs?: number;
+  presentacionLabel?: string;
+  esEquivalencia1a1?: boolean;
+  sinTamano?: boolean;
   unitTag?: string;
   fuenteTipo: 'compra_real' | 'observado';
 }
@@ -136,6 +144,10 @@ export interface AssistantPriceHistoryCardData {
     proveedorNombre?: string;
     unitTag?: string;
     presentacionLabel?: string;
+    precioEnvaseUSD?: number;
+    precioEnvaseBs?: number;
+    cantidadEnvases?: number;
+    esEquivalencia1a1?: boolean;
     precioSecundarioLabel?: string;
     totalCompraLabel?: string;
     precioUnitUSD: number;
@@ -144,6 +156,7 @@ export interface AssistantPriceHistoryCardData {
     fuenteTipo: 'compra_real' | 'observado';
     diferenciaPct: number;
   }>;
+  sinTamano?: AssistantPriceHistoryRow[];
   historialCompleto: AssistantPriceHistoryRow[];
   sugerencias?: AssistantFollowUpSuggestion[];
 }

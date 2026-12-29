@@ -44,6 +44,7 @@ import {
   initTelegramWebAppShell,
   removeAssistantThread,
   resolveChecklistItem,
+  saveAssistantRates,
   streamAssistantChat,
   transcribeVoiceNote,
   triggerHaptic,
@@ -738,9 +739,32 @@ export const CaneliaMiniApp: React.FC = () => {
     }
   };
 
+  const handleSaveEurRate = async (newEurRate: number) => {
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            eurRate: newEurRate,
+            eurSource: 'Configuración (settings/costConfig)',
+          }
+        : prev
+    );
+    await saveAssistantRates({ tasaEuro: newEurRate }, previewRole);
+  };
+
   const renderCard = (card: AssistantCardData, key: string) => {
     if (card.kind === 'budget') {
-      return <BudgetCardView key={key} data={card} onQuickPrompt={(t) => handleSend(t)} />;
+      return (
+        <BudgetCardView
+          key={key}
+          data={card}
+          usdRate={session?.usdRate}
+          eurRate={session?.eurRate}
+          eurSource={session?.eurSource}
+          onSaveEurRate={handleSaveEurRate}
+          onQuickPrompt={(t) => handleSend(t)}
+        />
+      );
     }
     if (card.kind === 'price_history') {
       return (

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Pencil,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,15 +22,51 @@ import type {
 
 const fmtUSD = (n: number) => `$${Number(n || 0).toFixed(2).replace('.', ',')}`;
 const fmtBs = (n: number) => `${Math.round(Number(n || 0)).toLocaleString('es-VE')} Bs`;
+const fmtRate = (n: number) =>
+  Number(n || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const CUSTOM_EUR_STORAGE_KEY = 'canelia_custom_eur_rate';
+
+function readStoredEurRate(): number {
+  try {
+    const raw = localStorage.getItem(CUSTOM_EUR_STORAGE_KEY);
+    const val = raw ? parseFloat(raw) : NaN;
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function storeEurRate(val: number): void {
+  try {
+    if (Number.isFinite(val) && val > 0) {
+      localStorage.setItem(CUSTOM_EUR_STORAGE_KEY, String(val));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+type RateMode = 'bcv' | 'euro' | 'promedio';
 
 // ---------------------------------------------------------------------------
-// 1. Budget Card (collapsible sections, 45/50/55% margin toggle, WhatsApp copy)
+// 1. Budget Card (collapsible sections, 45/50/55% margin toggle, BCV/Euro/Promedio, WhatsApp copy)
 // ---------------------------------------------------------------------------
 export const BudgetCardView: React.FC<{
   data: AssistantBudgetCardData;
+  usdRate?: number;
+  eurRate?: number;
+  eurSource?: string;
+  onSaveEurRate?: (newEurRate: number) => Promise<void>;
   onQuickPrompt?: (text: string) => void;
-}> = ({ data, onQuickPrompt }) => {
+}> = ({ data, usdRate, eurRate, eurSource, onSaveEurRate, onQuickPrompt }) => {
   const [selectedMargin, setSelectedMargin] = useState<number>(50);
+  const [rateMode, setRateMode] = useState<RateMode>('bcv');
+  const [eurOverride, setEurOverride] = useState<number | null>(null);
+  const [editingEur, setEditingEur] = useState<boolean>(false);
+  const [eurInput, setEurInput] = useState<string>('');
+  const [savingEur, setSavingEur] = useState<boolean>(false);
+  const [eurSaveError, setEurSaveError] = useState<string>('');
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
 
@@ -69,7 +106,28 @@ export const BudgetCardView: React.FC<{
     );
   }
 
-  const tasa = data.tasaDolarBCV > 0 ? data.tasaDolarBCV : 1;
+  const tasa =
+    data.tasaDolarBCV > 0
+      ? data.tasaDolarBCV
+      : usdRate && usdRate > 0
+      ? usdRate
+      : 1;
+  const storedEur = readStoredEurRate();
+  const baseEurRate =
+    data.tasaEuroBCV && data.tasaEuroBCV > 0
+      ? data.tasaEuroBCV
+      : eurRate && eurRate > 0
+      ? eurRate
+      : storedEur > 0
+      ? storedEur
+      : 0;
+  const effectiveEurRate = eurOverride && eurOverride > 0 ? eurOverride : baseEurRate;
+  const hasEurRate = effectiveEurRate > 0;
+  const promRate = hasEurRate ? (tasa + effectiveEurRate) / 2 : tasa;
+  const effectiveEurSource =
+    eurOverride && eurOverride > 0
+      ? 'Editada manualmente'
+      : data.tasaEuroSource || eurSource || (storedEur > 0 ? 'Guardada local' : '');
   const serviceRatio =
     data.costoMateriaPrimaUSD > 0 && data.serviciosUSD > 0
       ? data.serviciosUSD / data.costoMateriaPrimaUSD
@@ -171,14 +229,76 @@ export const BudgetCardView: React.FC<{
     });
   };
 
+  const activeBasePriceUSD = activeOpt ? activeOpt.precioUSD : 0;
+  const activeRate =
+    rateMode === 'bcv' ? tasa : rateMode === 'euro' ? (hasEurRate ? effectiveEurRate : 0) : hasEurRate ? promRate : 0;
+  const needsEurRate = rateMode !== 'bcv' && !hasEurRate;
+
+  const displayPrecioBs = !needsEurRate ? Math.round(activeBasePriceUSD * activeRate) : 0;
+  const displayPrecioUSD = needsEurRate
+    ? 0
+    : rateMode === 'bcv'
+    ? activeBasePriceUSD
+    : Number((displayPrecioBs / tasa).toFixed(2));
+  const displayGananciaBs = !needsEurRate ? displayPrecioBs - liveTotalOpBs : 0;
+  const displayGananciaUSD = !needsEurRate ? Number((displayPrecioUSD - liveTotalOpUSD).toFixed(2)) : 0;
+  const displayPorPorcionUSD =
+    !needsEurRate && activeOpt?.porPorcionUSD && activeBasePriceUSD > 0
+      ? Number((displayPrecioUSD * (activeOpt.porPorcionUSD / activeBasePriceUSD)).toFixed(2))
+      : undefined;
+  const displayPorPorcionBs =
+    !needsEurRate && activeOpt?.porPorcionUSD && activeBasePriceUSD > 0
+      ? Math.round(displayPrecioBs * (activeOpt.porPorcionUSD / activeBasePriceUSD))
+      : undefined;
+
+  const handleSelectRateMode = (mode: RateMode) => {
+    setRateMode(mode);
+    setEurSaveError('');
+    if (mode !== 'bcv' && !hasEurRate) {
+      setEurInput('');
+      setEditingEur(true);
+    }
+  };
+
+  const handleSaveEur = async () => {
+    const cleaned = eurInput.replace(/\s+/g, '').replace(',', '.').replace(/[^0-9.]/g, '');
+    const parsed = parseFloat(cleaned);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setEurSaveError('Ingresa una tasa válida mayor a 0.');
+      return;
+    }
+    setEurSaveError('');
+    setSavingEur(true);
+    try {
+      const normalized = Number(parsed.toFixed(2));
+      setEurOverride(normalized);
+      storeEurRate(normalized);
+      if (onSaveEurRate) {
+        await onSaveEurRate(normalized);
+      }
+      setEditingEur(false);
+    } catch {
+      // Still kept locally so calculation works immediately
+      setEditingEur(false);
+    } finally {
+      setSavingEur(false);
+    }
+  };
+
   const handleCopyQuote = async () => {
-    if (!activeOpt) return;
+    if (!activeOpt || needsEurRate) return;
+    const rateLabel =
+      rateMode === 'bcv'
+        ? `a tasa BCV ${fmtRate(tasa)}`
+        : rateMode === 'euro'
+        ? `a tasa Euro ${fmtRate(effectiveEurRate)}`
+        : `a tasa promedio ${fmtRate(promRate)}`;
     const lines = [
       `Hola! Con gusto te comparto el presupuesto de:`,
       `• ${data.whatsappQuoteBase.producto}${data.whatsappQuoteBase.tamano ? ` (${data.whatsappQuoteBase.tamano})` : ''}`,
       ...(data.whatsappQuoteBase.notas || []).map((n) => `• ${n}`),
       ``,
-      `Precio: ${fmtUSD(activeOpt.precioUSD)} (${fmtBs(activeOpt.precioBs)} a tasa BCV)`,
+      `Precio: ${fmtUSD(displayPrecioUSD)} (${fmtBs(displayPrecioBs)} ${rateLabel})`,
       `¡Avísame si deseas apartar fecha!`,
     ];
     try {
@@ -199,7 +319,8 @@ export const BudgetCardView: React.FC<{
       {/* Header */}
       <div className="space-y-1">
         <div className="text-xs text-[#734A2D]">
-          Presupuesto en vivo · BCV {data.tasaDolarBCV.toFixed(2).replace('.', ',')} Bs/$
+          Presupuesto en vivo · BCV {fmtRate(tasa)} Bs/$
+          {hasEurRate ? ` · Euro ${fmtRate(effectiveEurRate)} Bs/€` : ''}
           {data.factorEscala !== 1 ? ` · Escala ×${data.factorEscala}` : ''}
         </div>
         <h3 className="text-base font-semibold text-[#41230F]">{data.titulo}</h3>
@@ -406,7 +527,7 @@ export const BudgetCardView: React.FC<{
         </div>
       </div>
 
-      {/* Margin Segmented Selector */}
+      {/* Margin & Rate Segmented Selectors */}
       {liveOpcionesMargen.length > 0 && activeOpt && (
         <div className="space-y-2.5 pt-1">
           <div className="text-xs text-[#734A2D]">Precio sugerido según margen</div>
@@ -426,19 +547,135 @@ export const BudgetCardView: React.FC<{
               </button>
             ))}
           </div>
-          <div className="rounded-xl bg-[#FBF1EB] border border-[#EAD2B5] p-3 flex items-center justify-between gap-3 tabular-nums">
-            <div>
-              <div className="text-xs text-[#734A2D]">{activeOpt.etiqueta}</div>
-              <div className="text-xl font-bold text-[#41230F]">{fmtUSD(activeOpt.precioUSD)}</div>
-              <div className="text-xs text-[#734A2D]">{fmtBs(activeOpt.precioBs)}</div>
+
+          {/* 3-button rate selector: BCV / Euro / Promedio */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#734A2D]">Tasa de referencia</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEurInput(hasEurRate ? String(effectiveEurRate) : '');
+                  setEurSaveError('');
+                  setEditingEur((v) => !v);
+                }}
+                className="text-[11px] font-semibold text-[#B84D04] hover:text-[#41230F] flex items-center gap-1 cursor-pointer"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>{hasEurRate ? 'Editar tasa Euro' : 'Configurar tasa Euro'}</span>
+              </button>
             </div>
-            <div className="text-right">
-              <div className="text-xs text-[#734A2D]">Ganancia</div>
-              <div className="text-sm font-bold text-[#178A3E]">{fmtUSD(activeOpt.gananciaUSD)}</div>
-              {activeOpt.porPorcionUSD && (
-                <div className="text-[11px] text-[#734A2D]">{fmtUSD(activeOpt.porPorcionUSD)} / porción</div>
-              )}
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EAD2B5]/60" role="group" aria-label="Selector de tasa">
+              {([
+                { id: 'bcv', label: 'BCV', sub: `${fmtRate(tasa)}` },
+                { id: 'euro', label: 'Euro', sub: hasEurRate ? `${fmtRate(effectiveEurRate)}` : 'Sin tasa' },
+                { id: 'promedio', label: 'Promedio', sub: hasEurRate ? `${fmtRate(promRate)}` : 'Sin tasa' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSelectRateMode(opt.id)}
+                  className={`min-h-[44px] px-1.5 py-1 rounded-lg transition-colors cursor-pointer tabular-nums flex flex-col items-center justify-center leading-tight ${
+                    rateMode === opt.id
+                      ? 'bg-[#F8801D] text-[#41230F] shadow-xs'
+                      : 'text-[#5E3A20] hover:bg-[#FFFBF7]/70'
+                  }`}
+                >
+                  <span className="text-xs font-bold">{opt.label}</span>
+                  <span className={`text-[10px] ${rateMode === opt.id ? 'text-[#41230F]/85' : 'text-[#734A2D]'}`}>
+                    {opt.sub}
+                  </span>
+                </button>
+              ))}
             </div>
+          </div>
+
+          {/* Inline editable fallback for Euro rate */}
+          {editingEur && (
+            <div className="rounded-xl border border-[#F0CFA0] bg-[#FFF4E5] p-2.5 space-y-2">
+              <div className="text-[11px] font-medium text-[#5E3A20]">
+                Tasa Euro (Bs/€) · Se guarda en la configuración de tasas
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={eurInput}
+                  onChange={(e) => setEurInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveEur();
+                    } else if (e.key === 'Escape') {
+                      setEditingEur(false);
+                    }
+                  }}
+                  placeholder={`Ej: ${fmtRate(tasa * 1.07)}`}
+                  className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-lg border border-[#D5BFA5] bg-[#FFFFFF] text-xs text-[#41230F] placeholder-[#734A2D]/70 tabular-nums focus:outline-hidden focus:border-[#B84D04]"
+                />
+                <button
+                  type="button"
+                  disabled={savingEur}
+                  onClick={handleSaveEur}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F8801D] hover:bg-[#E87114] disabled:opacity-60 text-[#41230F] text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  {savingEur ? 'Guardando...' : 'Guardar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingEur(false)}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[#EAD2B5]/70 text-[#41230F] text-xs font-medium cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+              {eurSaveError && <div className="text-[11px] text-[#B42318]">{eurSaveError}</div>}
+            </div>
+          )}
+
+          <div className="rounded-xl bg-[#FBF1EB] border border-[#EAD2B5] p-3 space-y-1.5 tabular-nums">
+            {needsEurRate ? (
+              <div className="text-xs text-[#9A5200] font-medium py-1">
+                Ingresa la tasa Euro arriba para calcular el monto en USD y Bs con{' '}
+                {rateMode === 'euro' ? 'tasa Euro' : 'tasa Promedio'}.
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-[#734A2D]">
+                      {activeOpt.etiqueta} ·{' '}
+                      <span className="font-semibold text-[#5E3A20]">
+                        {rateMode === 'bcv' ? 'BCV' : rateMode === 'euro' ? 'Euro' : 'Promedio'}
+                      </span>
+                    </div>
+                    <div className="text-xl font-bold text-[#41230F]">{fmtUSD(displayPrecioUSD)}</div>
+                    <div className="text-xs text-[#734A2D]">{fmtBs(displayPrecioBs)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs text-[#734A2D]">Ganancia</div>
+                    <div className={`text-sm font-bold ${displayGananciaUSD >= 0 ? 'text-[#178A3E]' : 'text-[#B42318]'}`}>
+                      {fmtUSD(displayGananciaUSD)}
+                    </div>
+                    <div className="text-[11px] text-[#734A2D]">{fmtBs(displayGananciaBs)}</div>
+                    {displayPorPorcionUSD !== undefined && (
+                      <div className="text-[11px] text-[#734A2D]">
+                        {fmtUSD(displayPorPorcionUSD)} / porción
+                        {displayPorPorcionBs !== undefined ? ` · ${fmtBs(displayPorPorcionBs)}` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {rateMode !== 'bcv' && (
+                  <div className="pt-1.5 border-t border-[#EAD2B5]/80 text-[11px] text-[#734A2D] leading-snug">
+                    Base {fmtUSD(activeBasePriceUSD)} × tasa{' '}
+                    {rateMode === 'euro' ? `Euro (${fmtRate(effectiveEurRate)} Bs/€)` : `promedio (${fmtRate(promRate)} Bs)`}
+                    {' '}→ equiv. a {fmtUSD(displayPrecioUSD)} a tasa BCV ({fmtRate(tasa)})
+                    {effectiveEurSource ? ` · ${effectiveEurSource}` : ''}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
@@ -463,8 +700,9 @@ export const BudgetCardView: React.FC<{
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
+          disabled={needsEurRate}
           onClick={handleCopyQuote}
-          className="min-h-[44px] px-3 rounded-xl border border-[#D5BFA5] bg-[#FFFBF7] hover:bg-[#F3E9DD] text-[#41230F] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+          className="min-h-[44px] px-3 rounded-xl border border-[#D5BFA5] bg-[#FFFBF7] hover:bg-[#F3E9DD] disabled:opacity-45 disabled:cursor-not-allowed text-[#41230F] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
         >
           {copied ? <Check className="w-4 h-4 text-[#178A3E]" /> : <Copy className="w-4 h-4" />}
           <span>{copied ? 'Copiado' : 'Copiar cotización'}</span>
@@ -477,7 +715,7 @@ export const BudgetCardView: React.FC<{
                 ? ` (incluye ajustes manuales: materia prima total ${fmtUSD(liveMPUSD)}, costo operativo ${fmtUSD(liveTotalOpUSD)})`
                 : '';
               onQuickPrompt(
-                `Guarda "${data.whatsappQuoteBase.producto}" como receta nueva en el Recetario con precio sugerido ${activeOpt ? fmtUSD(activeOpt.precioUSD) : ''}${manualNote}`
+                `Guarda "${data.whatsappQuoteBase.producto}" como receta nueva en el Recetario con precio sugerido ${activeOpt ? fmtUSD(needsEurRate ? activeBasePriceUSD : displayPrecioUSD) : ''}${manualNote}`
               );
             }}
             className="min-h-[44px] px-3 rounded-xl bg-[#F8801D] hover:bg-[#E87114] text-[#41230F] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
@@ -492,14 +730,98 @@ export const BudgetCardView: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
-// 2. Price History Card (all months chronological)
+// 2. Price History Card (normalized Top 3 + separate unsized + chronological)
 // ---------------------------------------------------------------------------
+const SIZE_MENTION_RE =
+  /\b\d+(?:[.,]\d+)?\s*(?:ml|cc|l|lt|lts|litro|litros|g|gr|grs|gramo|gramos|kg|kilo|kilos|cart[oó]n|docena|media\s+docena|unid(?:ad|ades)?)\b/i;
+
+function isLegacyUnsizedEntry(entry: {
+  sinTamano?: boolean;
+  unitTag?: string;
+  presentacionLabel?: string;
+  presentacion?: string;
+  nombre?: string;
+}): boolean {
+  if (entry.sinTamano === true) return true;
+  if (entry.sinTamano === false) return false;
+  if (entry.unitTag !== 'c/u') return false;
+  const text = `${entry.presentacionLabel || ''} ${entry.presentacion || ''} ${entry.nombre || ''}`;
+  return !SIZE_MENTION_RE.test(text);
+}
+
 export const PriceHistoryCardView: React.FC<{
   data: AssistantPriceHistoryCardData;
   onQuickPrompt?: (text: string) => void;
   disabled?: boolean;
 }> = ({ data, onQuickPrompt, disabled }) => {
   const [showAll, setShowAll] = useState(false);
+
+  const hasSizedProvider = data.proveedores.some((p) => !isLegacyUnsizedEntry({
+    unitTag: p.unitTag,
+    presentacionLabel: p.presentacionLabel,
+    nombre: p.productoNombre || p.proveedor,
+  }));
+
+  const comparableProviders = hasSizedProvider
+    ? data.proveedores.filter(
+        (p) =>
+          !isLegacyUnsizedEntry({
+            unitTag: p.unitTag,
+            presentacionLabel: p.presentacionLabel,
+            nombre: p.productoNombre || p.proveedor,
+          })
+      )
+    : data.proveedores;
+
+  const sinTamanoRows = (() => {
+    const out: Array<{
+      key: string;
+      nombre: string;
+      proveedor: string;
+      fechaDDMMYYYY: string;
+      precioTotalUSD: number;
+      fuenteTipo: 'compra_real' | 'observado';
+    }> = [];
+    const seen = new Set<string>();
+    const pushItem = (item: {
+      nombre: string;
+      proveedor: string;
+      fechaDDMMYYYY: string;
+      precioTotalUSD: number;
+      fuenteTipo: 'compra_real' | 'observado';
+    }) => {
+      const k = `${item.nombre.toLowerCase().trim()}|${item.proveedor.toLowerCase().trim()}|${item.fechaDDMMYYYY}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({ key: k, ...item });
+    };
+    if (Array.isArray(data.sinTamano)) {
+      data.sinTamano.forEach((r) =>
+        pushItem({
+          nombre: r.nombre,
+          proveedor: r.proveedor,
+          fechaDDMMYYYY: r.fechaDDMMYYYY,
+          precioTotalUSD: r.precioEnvaseUSD ?? r.precioTotalUSD,
+          fuenteTipo: r.fuenteTipo,
+        })
+      );
+    }
+    if (hasSizedProvider) {
+      data.historialCompleto.forEach((r) => {
+        if (isLegacyUnsizedEntry(r)) {
+          pushItem({
+            nombre: r.nombre,
+            proveedor: r.proveedor,
+            fechaDDMMYYYY: r.fechaDDMMYYYY,
+            precioTotalUSD: r.precioEnvaseUSD ?? r.precioTotalUSD,
+            fuenteTipo: r.fuenteTipo,
+          });
+        }
+      });
+    }
+    return out;
+  })();
+
   const rows = showAll ? data.historialCompleto : data.historialCompleto.slice(0, 6);
 
   return (
@@ -511,24 +833,33 @@ export const PriceHistoryCardView: React.FC<{
         <h3 className="text-base font-semibold text-[#41230F]">{data.productoConsultado}</h3>
       </div>
 
-      {data.proveedores.length > 0 && (
-        <div className="rounded-xl border border-[#B8DFC5] bg-[#EAF6EE] p-3 space-y-2">
+      {comparableProviders.length > 0 && (
+        <div className="rounded-xl border border-[#B8DFC5] bg-[#EAF6EE] p-3 space-y-2.5">
           <div className="text-xs font-bold text-[#178A3E]">
-            Top {Math.min(3, data.proveedores.length)} mejores precios
+            Top {Math.min(3, comparableProviders.length)} mejores precios
+            {data.unidad && data.unidad !== 'c/u' ? ` (normalizado por ${data.unidad})` : ''}
           </div>
           <div className="divide-y divide-[#B8DFC5]/70">
-            {data.proveedores.slice(0, 3).map((p, idx) => {
+            {comparableProviders.slice(0, 3).map((p, idx) => {
               const splitFallback = p.proveedor.split(' · ');
               const prodLine = p.productoNombre || splitFallback[0] || p.proveedor;
               const storeLine =
                 p.proveedorNombre || (splitFallback.length > 1 ? splitFallback.slice(1).join(' · ') : '');
               const rowUnit = p.unitTag || data.unidad || 'kg';
-              const priceSuffix = rowUnit === 'c/u' ? ' c/u' : `/${rowUnit}`;
+              const priceSuffix = rowUnit === 'c/u' ? ' c/u' : ` / ${rowUnit}`;
+              const secondaryText =
+                p.precioSecundarioLabel ||
+                (p.precioEnvaseUSD && p.presentacionLabel
+                  ? `${fmtUSD(p.precioEnvaseUSD)} · ${p.presentacionLabel}${p.esEquivalencia1a1 ? ' (equiv. 1:1)' : ''}`
+                  : p.presentacionLabel || '');
+              const showTotalCompra =
+                Boolean(p.cantidadEnvases && p.cantidadEnvases > 1 && p.totalCompraLabel) &&
+                p.totalCompraLabel !== p.presentacionLabel;
 
               return (
                 <div
                   key={`${p.proveedor}-${idx}`}
-                  className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs tabular-nums"
+                  className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs tabular-nums"
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
                     <span
@@ -543,9 +874,6 @@ export const PriceHistoryCardView: React.FC<{
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-[#41230F] font-semibold leading-snug break-words">
                         {prodLine}
-                        {p.presentacionLabel && !prodLine.toLowerCase().includes(p.presentacionLabel.toLowerCase()) ? (
-                          <span className="text-[#5E3A20] font-normal"> · {p.presentacionLabel}</span>
-                        ) : null}
                       </div>
                       {storeLine && (
                         <div className="text-[11px] font-semibold text-[#B84D04] leading-snug break-words">
@@ -554,22 +882,28 @@ export const PriceHistoryCardView: React.FC<{
                       )}
                       <div className="text-[11px] text-[#5E3A20] leading-snug">
                         {p.ultimaFecha} · {p.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
-                        {p.totalCompraLabel && p.totalCompraLabel !== p.presentacionLabel
-                          ? ` · ${p.totalCompraLabel}`
-                          : ''}
+                        {showTotalCompra ? ` · ${p.totalCompraLabel}` : ''}
                       </div>
                     </div>
                   </div>
                   <div className="text-right shrink-0 space-y-0.5">
-                    <div className={idx === 0 ? 'text-[#178A3E] font-bold text-[13px]' : 'text-[#41230F] font-bold'}>
+                    <div
+                      className={
+                        idx === 0
+                          ? 'text-[#178A3E] font-bold text-[15px] leading-tight'
+                          : 'text-[#41230F] font-bold text-[14px] leading-tight'
+                      }
+                    >
                       {fmtUSD(p.precioUnitUSD)}
-                      <span className="text-[11px] font-medium">{priceSuffix}</span>
+                      <span className="text-[11px] font-semibold">{priceSuffix}</span>
                     </div>
-                    {p.precioSecundarioLabel && (
-                      <div className="text-[10px] text-[#5E3A20]">{p.precioSecundarioLabel}</div>
+                    {secondaryText && (
+                      <div className="text-[11px] text-[#5E3A20] leading-tight">{secondaryText}</div>
                     )}
                     {idx > 0 && p.diferenciaPct > 0 ? (
-                      <div className="text-[10px] text-[#5E3A20]">+{Math.round(p.diferenciaPct)}% vs mejor</div>
+                      <div className="text-[10px] font-medium text-[#5E3A20]">
+                        +{Math.round(p.diferenciaPct)}% vs mejor
+                      </div>
                     ) : idx === 0 ? (
                       <div className="text-[10px] font-semibold text-[#178A3E]">Mejor opción</div>
                     ) : null}
@@ -581,25 +915,61 @@ export const PriceHistoryCardView: React.FC<{
         </div>
       )}
 
+      {sinTamanoRows.length > 0 && (
+        <div className="rounded-xl border border-[#E2C7A6] bg-[#FBF1EB] p-3 space-y-2">
+          <div className="text-[11px] font-bold text-[#9A5200]">
+            Sin tamaño registrado — no comparable
+          </div>
+          <div className="divide-y divide-[#EAD2B5]">
+            {sinTamanoRows.slice(0, 5).map((r) => (
+              <div
+                key={r.key}
+                className="py-1.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs tabular-nums"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[#41230F] font-medium leading-snug break-words">{r.nombre}</div>
+                  <div className="text-[11px] text-[#734A2D] leading-snug">
+                    {r.fechaDDMMYYYY} · <span className="text-[#5E3A20] font-medium">{r.proveedor}</span> ·{' '}
+                    {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[#41230F] font-semibold">{fmtUSD(r.precioTotalUSD)} c/u</div>
+                  <div className="text-[10px] text-[#9A5200]">Sin peso/vol.</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="space-y-1">
         <div className="text-[11px] text-[#734A2D] font-semibold">
           Historial por fecha (más reciente primero)
         </div>
         <div className="divide-y divide-[#EAD2B5]">
           {rows.map((r, i) => {
+            const unsized = isLegacyUnsizedEntry(r);
             const rowUnit = r.unitTag || 'u';
-            const rowUnitSuffix = rowUnit === 'c/u' ? ' c/u' : `/${rowUnit}`;
+            const rowUnitSuffix = rowUnit === 'c/u' ? ' c/u' : ` / ${rowUnit}`;
             return (
               <div key={`${r.fecha}-${r.nombre}-${i}`} className="py-2 flex items-start justify-between gap-3 text-xs">
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-[#41230F] font-medium leading-snug break-words">{r.nombre}</div>
                   <div className="text-[11px] text-[#734A2D] leading-snug break-words">
-                    {r.fechaDDMMYYYY} · <span className="text-[#5E3A20] font-medium">{r.proveedor}</span> · {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                    {r.fechaDDMMYYYY} · <span className="text-[#5E3A20] font-medium">{r.proveedor}</span> ·{' '}
+                    {r.fuenteTipo === 'compra_real' ? 'Compra' : 'Anotado'}
+                    {r.presentacionLabel && !r.nombre.toLowerCase().includes(r.presentacionLabel.toLowerCase())
+                      ? ` · ${r.presentacionLabel}`
+                      : ''}
+                    {r.esEquivalencia1a1 ? ' (equiv. 1:1)' : ''}
                   </div>
                 </div>
                 <div className="text-right shrink-0 tabular-nums">
                   <div className="text-[#41230F] font-bold">{fmtUSD(r.precioTotalUSD)}</div>
-                  {r.precioUnitUSD ? (
+                  {unsized ? (
+                    <div className="text-[10px] text-[#9A5200]">Sin tamaño</div>
+                  ) : r.precioUnitUSD ? (
                     <div className="text-[11px] text-[#734A2D]">
                       {fmtUSD(r.precioUnitUSD)}{rowUnitSuffix}
                     </div>

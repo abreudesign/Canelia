@@ -70,7 +70,28 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/flac',
 ]);
 
-async function fetchLiveBcvRates(): Promise<{ usd: number; eur: number; source: string }> {
+async function fetchLiveBcvRates(): Promise<{
+  usd: number;
+  eur: number;
+  source: string;
+  eurSource: string;
+}> {
+  let cfgUsd = 0;
+  let cfgEur = 0;
+  try {
+    const db = getAssistantFirestore();
+    if (db) {
+      const cfgSnap = await getDoc(doc(db, 'settings', 'costConfig'));
+      if (cfgSnap.exists()) {
+        const cfg = cfgSnap.data() || {};
+        cfgUsd = Number(cfg.tasaBCV || 0);
+        cfgEur = Number(cfg.tasaEuro || 0);
+      }
+    }
+  } catch {
+    // Ignore config read errors, rely on live API / fallback
+  }
+
   try {
     const res = await fetch('https://rates.dolarvzla.com/bcv/current.json', {
       signal: AbortSignal.timeout(4000),
@@ -80,21 +101,26 @@ async function fetchLiveBcvRates(): Promise<{ usd: number; eur: number; source: 
       const usd = Number(data?.current?.usd || data?.usd || 0);
       const eur = Number(data?.current?.eur || data?.eur || 0);
       if (usd > 0) {
+        const resolvedEur = eur > 0 ? Number(eur.toFixed(2)) : cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0;
         return {
           usd: Number(usd.toFixed(2)),
-          eur: eur > 0 ? Number(eur.toFixed(2)) : Number((usd * 1.07).toFixed(2)),
+          eur: resolvedEur,
           source: 'BCV Oficial',
+          eurSource: eur > 0 ? 'BCV Oficial' : cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
         };
       }
     }
   } catch {
     // Fallback below
   }
-  const info = await fetchBcvUsdRateForDateServer(getCaracasTodayDate(), 949.22);
+
+  const info = await fetchBcvUsdRateForDateServer(getCaracasTodayDate(), cfgUsd > 0 ? cfgUsd : 949.22);
+  const resolvedUsd = Number((info.rate || cfgUsd || 949.22).toFixed(2));
   return {
-    usd: Number((info.rate || 949.22).toFixed(2)),
-    eur: Number(((info.rate || 949.22) * 1.067).toFixed(2)),
-    source: info.source || 'BCV referencia',
+    usd: resolvedUsd,
+    eur: cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0,
+    source: info.source || (cfgUsd > 0 ? 'Configuración (costConfig)' : 'BCV referencia'),
+    eurSource: cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
   };
 }
 
@@ -156,8 +182,33 @@ export function mountAssistantRoutes(app: Express): void {
         usdRate: rates.usd,
         eurRate: rates.eur,
         bcvSource: rates.source,
+        eurSource: rates.eurSource,
       },
     });
+  });
+
+  // 1b) Persist custom BCV / Euro reference rates in settings/costConfig
+  app.post('/api/assistant/rates', async (req: Request, res: Response) => {
+    const auth = await authenticateAssistant(req);
+    if (!auth.ok || !auth.role || !auth.telegramUserId) {
+      return res.status(auth.statusCode).json({ ok: false, error: auth.error });
+    }
+    const rawEur = Number(String(req.body?.tasaEuro ?? '').replace(',', '.'));
+    const rawUsd = Number(String(req.body?.tasaBCV ?? '').replace(',', '.'));
+    const patch: Record<string, number> = {};
+    if (Number.isFinite(rawEur) && rawEur > 0) patch.tasaEuro = Number(rawEur.toFixed(2));
+    if (Number.isFinite(rawUsd) && rawUsd > 0) patch.tasaBCV = Number(rawUsd.toFixed(2));
+    if (Object.keys(patch).length === 0) {
+      return res.status(400).json({ ok: false, error: 'Ingresa una tasa válida mayor a 0.' });
+    }
+    const db = getAssistantFirestore();
+    if (!db) {
+      return res.status(503).json({ ok: false, error: 'Base de datos no disponible.' });
+    }
+    await setDoc(doc(db, 'settings', 'costConfig'), stripUndefinedForFirestore(patch), {
+      merge: true,
+    });
+    return res.json({ ok: true, ...patch });
   });
 
   // 2) List threads
