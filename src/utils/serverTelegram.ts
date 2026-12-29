@@ -9,6 +9,7 @@ import {
   getDoc,
   setDoc,
   deleteDoc,
+  deleteField,
   getDocs,
   collection,
   runTransaction,
@@ -1708,6 +1709,7 @@ async function processQueryAndReplyOnTelegram(params: {
 
     // Precio observado por proveedor (SIN comprar / SIN sumar a gastos, recetas ni Sheets)
     if (detectedIntent.intencion === 'anotar_precio_proveedor') {
+      const activeStore = await getActiveStoreSession(chatKey);
       const built = await evaluateAndBuildObservedPrice({
         question,
         intent: detectedIntent,
@@ -1717,9 +1719,16 @@ async function processQueryAndReplyOnTelegram(params: {
         usdRate: rates.usd,
         imageBase64,
         mimeType,
+        defaultProveedor: activeStore?.proveedor,
       });
 
-      const answerHtml = formatObservedPriceSavedHtml(built);
+      const baseAnswerHtml = formatObservedPriceSavedHtml(built);
+      const modeFooterHtml =
+        activeStore && built.ok
+          ? `\n🛒 <i>Modo ${escapeTelegramHtml(activeStore.proveedor)} activo · se apaga tras 25 min sin actividad</i>`
+          : '';
+      const answerHtml = `${baseAnswerHtml}${modeFooterHtml}`;
+
       if (!built.ok || !built.entry) {
         if (built.pendingCandidate && built.missingField) {
           pendingObservedDrafts.set(chatKey, {
@@ -1742,6 +1751,12 @@ async function processQueryAndReplyOnTelegram(params: {
                   [{ text: 'Cancelar', callback_data: `opc:${chatKey}` }],
                 ],
               }
+            : activeStore
+            ? {
+                inline_keyboard: [
+                  [{ text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` }],
+                ],
+              }
             : undefined;
         await deliverReply(answerHtml, replyKb);
         pushChatHistory(chatKey, question, answerHtml);
@@ -1751,6 +1766,9 @@ async function processQueryAndReplyOnTelegram(params: {
       }
 
       pendingObservedDrafts.delete(chatKey);
+      if (activeStore) {
+        await setActiveStoreSession(chatKey, activeStore.proveedor, true);
+      }
 
       const entriesToSave: SupplierObservedPrice[] =
         built.entries && built.entries.length > 0
@@ -1789,6 +1807,11 @@ async function processQueryAndReplyOnTelegram(params: {
             },
           ]);
         }
+      }
+      if (activeStore) {
+        deleteButtons.push([
+          { text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` },
+        ]);
       }
       await deliverReply(answerHtml, {
         inline_keyboard: deleteButtons,
@@ -2459,6 +2482,35 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
     return null;
   }
 
+  // Exit supermarket burst mode: stend:<chatId>
+  if (action === 'stend') {
+    const targetChatId = parts[1];
+    const effectiveChatKey = String(chatId ?? targetChatId);
+    const prev = await getActiveStoreSession(effectiveChatKey);
+    await clearActiveStoreSession(effectiveChatKey);
+    const storeLabel = prev?.proveedor || 'supermercado';
+    await answerTelegramCallbackQuery(token, callbackId, `Listo, saliste de ${storeLabel}`);
+    if (chatId && messageId && cb.message?.text) {
+      const cleanedMsg = String(cb.message.text)
+        .replace(/\n🛒\s*Modo\s+[^\n]+/i, '')
+        .trim();
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        `${escapeTelegramHtml(cleanedMsg)}\n\n✅ <i>Modo ${escapeTelegramHtml(storeLabel)} cerrado.</i>`,
+        { inline_keyboard: [] }
+      );
+    } else if (chatId) {
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        `✅ Listo, cerré el modo <b>${escapeTelegramHtml(storeLabel)}</b>.`
+      );
+    }
+    return null;
+  }
+
   // Handle draft recipe deletion from Telegram (B3)
   if (action === 'rd') {
     const deleted = await deleteDraftRecipeFromFirestore(draftId);
@@ -3091,12 +3143,23 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         /\b(gaste|gasto|compre|compra|pague|factura|recibo|boleta|ticket|venta|ventas|pedido|pedidos|encargo|vendi|vendio|vendimos)\b/.test(
           captionNorm
         );
+      const activeStoreForPhoto = await getActiveStoreSession(String(chatId));
+      const captionLooksLikeBuyQuestion = Boolean(
+        captionText &&
+          /\?|¿|\b(la\s+compro|lo\s+compro|me\s+conviene|conviene|barat[oa]|car[oa]|compara|comparar|vale\s+la\s+pena|a\s+cuanto)\b/i.test(
+            captionText
+          )
+      );
       const looksLikePriceWatchPhoto =
         Boolean(captionText && isPriceWatchTelegramMessage(captionText, { isPhotoCaption: true })) ||
-        (hasPendingAnnotate && !captionLooksLikeSpendOrSale);
+        (hasPendingAnnotate && !captionLooksLikeSpendOrSale) ||
+        (Boolean(activeStoreForPhoto) && !captionLooksLikeSpendOrSale && !captionLooksLikeBuyQuestion);
 
       if (looksLikePriceWatchPhoto) {
         pendingAnnotatePhotoChats.delete(String(chatId));
+        if (activeStoreForPhoto) {
+          await setActiveStoreSession(String(chatId), activeStoreForPhoto.proveedor, true);
+        }
         isReadOnlyQuery = true;
         const fileId = hasPhoto
           ? msg.photo[msg.photo.length - 1].file_id
@@ -3450,7 +3513,91 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       }
     }
 
-    if (incomingText.trim().length <= 3) {
+    // 3.7. Modo Ráfaga de supermercado ("Estoy en Saturno" / "Terminé" / audios sueltos con precio)
+    const activeStoreNow = await getActiveStoreSession(String(chatId));
+    const trimmedIncoming = incomingText.trim();
+    if (trimmedIncoming.length > 0) {
+      // Detectar salida explícita del modo ráfaga
+      if (activeStoreNow && isStoreSessionExitPhrase(trimmedIncoming)) {
+        await clearActiveStoreSession(String(chatId));
+        pendingObservedDrafts.delete(String(chatId));
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          `✅ Listo, cerré el modo <b>${escapeTelegramHtml(activeStoreNow.proveedor)}</b>. Ya no se guardarán precios automáticamente ahí.`
+        );
+        return null;
+      }
+
+      // Detectar inicio o cambio de tienda ("Estoy en Saturno", "Ahora estoy en Fasto", "Llegué a Farmatodo")
+      const storeStartName = parseStoreSessionStart(trimmedIncoming);
+      if (storeStartName) {
+        const [{ expenses, suppliers }, observedPrices] = await Promise.all([
+          loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
+          loadObservedPricesFromFirestore(),
+        ]);
+        const allKnownNames = Array.from(
+          new Set([
+            ...suppliers.map((s) => s.nombre || ''),
+            ...expenses.map((e) => e.proveedor || ''),
+            ...observedPrices.map((o) => o.proveedor || ''),
+          ])
+        ).filter((s) => s.trim().length >= 2);
+        const matchedName =
+          allKnownNames.find((n) => normalizeText(n) === normalizeText(storeStartName)) ||
+          storeStartName.trim();
+        await setActiveStoreSession(String(chatId), matchedName, false);
+        pendingObservedDrafts.delete(String(chatId));
+        const switchedNote =
+          activeStoreNow && normalizeText(activeStoreNow.proveedor) !== normalizeText(matchedName)
+            ? ` (cambié desde ${escapeTelegramHtml(activeStoreNow.proveedor)})`
+            : '';
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          `🛒 <b>Modo ${escapeTelegramHtml(matchedName)} activo</b>${switchedNote}\n` +
+            `Mándame fotos o notas de voz sueltas y las anoto directo en <b>${escapeTelegramHtml(matchedName)}</b> (sin sumar a gastos).\n` +
+            `<i>Se apaga solo tras 25 min sin actividad o cuando toques el botón abajo.</i>`,
+          {
+            inline_keyboard: [
+              [{ text: `✅ Terminé en ${matchedName}`, callback_data: `stend:${String(chatId)}` }],
+            ],
+          }
+        );
+        return null;
+      }
+
+      // Si hay sesión activa y manda un audio/texto suelto con precio (sin ser comando, presupuesto, venta, factura ni pregunta), anotarlo directo
+      if (activeStoreNow) {
+        const normActiveMsg = normalizeText(trimmedIncoming);
+        const isOtherFlow =
+          /^\/\w+/.test(trimmedIncoming) ||
+          trimmedIncoming.includes('?') ||
+          trimmedIncoming.includes('¿') ||
+          /\b(?:presupuesto|cotizar|cotizacion|receta|torta|quesillo|ponque|galleta|comparar|compara|cuanto|ventas?|gaste|compre|pague|factura|recibo|pedido|encargo|vendi|deuda|resumen|finanzas|la\s+compro|lo\s+compro|conviene)\b/.test(
+            normActiveMsg
+          );
+        if (!isOtherFlow) {
+          const quickPriceProbe = parseOfferFallbackFromText(trimmedIncoming, { allowBarePrice: true });
+          if (quickPriceProbe.precioOferta && quickPriceProbe.precioOferta > 0) {
+            isReadOnlyQuery = true;
+            await processQueryAndReplyOnTelegram({
+              token,
+              chatId,
+              question: trimmedIncoming,
+              fromUser,
+              preDetectedIntent: {
+                intencion: 'anotar_precio_proveedor',
+                confianza: 'alta',
+              },
+            });
+            return null;
+          }
+        }
+      }
+    }
+
+    if (trimmedIncoming.length <= 3) {
       return null;
     }
 
@@ -3763,6 +3910,125 @@ function getPendingObservedDraft(chatKey: string): PendingObservedDraftEntry | n
     return null;
   }
   return entry;
+}
+
+// ---------------------------------------------------------------------------
+// Supermarket Burst Mode ("Modo Ráfaga"): 25-min Firestore-persisted session
+// ---------------------------------------------------------------------------
+const ACTIVE_STORE_TTL_MS = 25 * 60 * 1000;
+
+interface ActiveStoreSession {
+  proveedor: string;
+  startedAt: number;
+  updatedAt: number;
+}
+
+const activeStoreSessionsCache = new Map<string, ActiveStoreSession>();
+
+async function getActiveStoreSession(chatKey: string): Promise<ActiveStoreSession | null> {
+  const cached = activeStoreSessionsCache.get(chatKey);
+  const now = Date.now();
+  if (cached && now - cached.updatedAt <= ACTIVE_STORE_TTL_MS) {
+    return cached;
+  }
+  if (cached && now - cached.updatedAt > ACTIVE_STORE_TTL_MS) {
+    activeStoreSessionsCache.delete(chatKey);
+  }
+  const db = getServerDb();
+  if (!db) return null;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'telegramActiveStores'));
+    const data = snap.exists() ? (snap.data()?.sessions?.[chatKey] as ActiveStoreSession | undefined) : undefined;
+    if (!data || !data.proveedor || typeof data.updatedAt !== 'number') {
+      return null;
+    }
+    if (now - data.updatedAt > ACTIVE_STORE_TTL_MS) {
+      await clearActiveStoreSession(chatKey);
+      return null;
+    }
+    activeStoreSessionsCache.set(chatKey, data);
+    return data;
+  } catch (err: any) {
+    console.warn('[ServerTelegram] getActiveStoreSession error:', err?.message || err);
+    return null;
+  }
+}
+
+async function setActiveStoreSession(
+  chatKey: string,
+  proveedor: string,
+  isRefresh: boolean
+): Promise<void> {
+  const now = Date.now();
+  const prev = activeStoreSessionsCache.get(chatKey);
+  const next: ActiveStoreSession = {
+    proveedor: proveedor.trim(),
+    startedAt: isRefresh && prev?.startedAt ? prev.startedAt : now,
+    updatedAt: now,
+  };
+  activeStoreSessionsCache.set(chatKey, next);
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, 'settings', 'telegramActiveStores'),
+      { sessions: { [chatKey]: next } },
+      { merge: true }
+    );
+  } catch (err: any) {
+    console.warn('[ServerTelegram] setActiveStoreSession error:', err?.message || err);
+  }
+}
+
+async function clearActiveStoreSession(chatKey: string): Promise<void> {
+  activeStoreSessionsCache.delete(chatKey);
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, 'settings', 'telegramActiveStores'),
+      { sessions: { [chatKey]: deleteField() } },
+      { merge: true }
+    );
+  } catch (err: any) {
+    console.warn('[ServerTelegram] clearActiveStoreSession error:', err?.message || err);
+  }
+}
+
+function isStoreSessionExitPhrase(rawText: string): boolean {
+  const norm = normalizeText(rawText || '').replace(/[.!,;:]+$/g, '').trim();
+  if (!norm) return false;
+  return /^(?:ya\s+)?(?:termine|terminamos|listo|listas?|ya\s+sali|sali|salimos|ya\s+me\s+fui|me\s+fui|cerrar|cierra|apagar|apaga|salir|dejar\s+de\s+anotar|fin|eso\s+es\s+todo|no\s+mas|nada\s+mas)(?:\s+(?:en|de|del|con)\s+[a-z0-9\s.&'-]{1,35})?$/.test(
+    norm
+  );
+}
+
+function parseStoreSessionStart(rawText: string): string | null {
+  const cleaned = (rawText || '').trim().replace(/[.!,;:]+$/g, '').trim();
+  if (!cleaned || cleaned.length > 65 || cleaned.includes('?') || cleaned.includes('¿')) return null;
+  const norm = normalizeText(cleaned);
+
+  // Si ya trae un precio, moneda o medida, NO es solo un mensaje de "estoy en Saturno"
+  if (
+    /\d/.test(norm) ||
+    /\b(?:dolar(?:es)?|usd|bs\.?|bolivar(?:es)?|ref\.?|gramos?|kilos?|litros?|mililitros?|precio|cuesta|vale|compre|gaste|pague|factura|venta|pedido|presupuesto)\b/.test(
+      norm
+    )
+  ) {
+    return null;
+  }
+
+  const m = norm.match(
+    /^(?:hola\s+)?(?:ya\s+)?(?:estoy|ando|llegue|estamos|me\s+encuentro|voy\s+a\s+anotar|anotar\s+precios|modo\s+(?:super|rafaga|tienda)?|cambiar\s+a|cambie\s+a|ahora\s+estoy|me\s+fui\s+a|vine\s+a)\s+(?:en\s+|a\s+|al\s+|para\s+|el\s+|la\s+)?([a-z][a-z\s.&'-]{1,35})$/
+  );
+  if (!m?.[1]) return null;
+  const rawName = m[1].replace(/\s+(?:ahorita|ahora|hoy|un\s+rato|de\s+compras|comprando)$/i, '').trim();
+  if (!rawName || rawName.length < 2) return null;
+  if (/^(?:casa|mi\s+casa|aqui|aca|la\s+calle|eso|esta|este)$/.test(rawName)) return null;
+
+  // Preservar capitalización original si el usuario la escribió
+  const originalMatch = cleaned.match(new RegExp(rawName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  return (originalMatch?.[0] || rawName).trim();
 }
 
 async function syncTelegramBotCommands(token: string): Promise<void> {

@@ -3265,6 +3265,7 @@ export async function evaluateAndBuildObservedPrice(params: {
   mimeType?: string;
   preExtractedPhoto?: ExtractedObservedPhotoResult;
   pendingCandidate?: PendingObservedDraftCandidate;
+  defaultProveedor?: string;
   allowBarePrice?: boolean;
   skipAmbiguityCheck?: boolean;
 }): Promise<ObservedPriceEvaluationResult> {
@@ -3279,6 +3280,7 @@ export async function evaluateAndBuildObservedPrice(params: {
     mimeType,
     preExtractedPhoto,
     pendingCandidate,
+    defaultProveedor,
     allowBarePrice = false,
     skipAmbiguityCheck = false,
   } = params;
@@ -3305,7 +3307,7 @@ export async function evaluateAndBuildObservedPrice(params: {
     : { items: [] };
   const textFallback = parseOfferFallbackFromText(question, { allowBarePrice: allowBarePrice || Boolean(pendingCandidate) });
 
-  // Resolver proveedor priorizando caption explícito -> intent -> detección de foto -> borrador pendiente
+  // Resolver proveedor priorizando caption explícito -> intent -> detección de foto -> borrador pendiente -> modo ráfaga activo
   const captionSupplierFallback = extractSupplierFallbackFromObservedText(
     question,
     knownSupplierNames,
@@ -3316,6 +3318,7 @@ export async function evaluateAndBuildObservedPrice(params: {
     intent.proveedorOferta ||
     photoResult.comercio ||
     pendingCandidate?.proveedor ||
+    defaultProveedor ||
     '';
 
   const matchedSupObj = suppliers.find(
