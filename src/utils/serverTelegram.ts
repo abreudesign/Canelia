@@ -121,14 +121,17 @@ import {
 import {
   analyzeIngredientQuery,
   analyzeSupplierPriceComparison,
+  applyObservedDraftCorrectionWithGemini,
   evaluateAndBuildObservedPrice,
   evaluateSupermarketOffer,
   ExtractedObservedPhotoResult,
   extractObservedPricesFromMultimodal,
   formatIngredientQueryHtml,
+  formatObservedPricePreviewHtml,
   formatObservedPriceSavedHtml,
   formatSupplierComparisonHtml,
   formatSupermarketVerdictHtml,
+  parseNewSupplierWithGemini,
   parseOfferFallbackFromText,
   PendingObservedDraftCandidate,
 } from './serverTelegramPurchasesAdvisor.js';
@@ -1810,51 +1813,47 @@ async function processQueryAndReplyOnTelegram(params: {
         await setActiveStoreSession(chatKey, activeStore.proveedor, true);
       }
 
-      const entriesToSave: SupplierObservedPrice[] =
+      const entriesToPreview: SupplierObservedPrice[] =
         built.entries && built.entries.length > 0
           ? built.entries.map((x) => x.entry)
           : [built.entry];
 
-      const saved = await addObservedPricesBatchToFirestore(entriesToSave);
-      if (!saved) {
-        await deliverReply('⏳ No pude guardar el precio anotado en la base de datos en este momento. Intenta de nuevo.');
-        return;
-      }
-
-      pushChatHistory(chatKey, question, answerHtml);
+      const previewDraftId = generateObservedPreviewId();
+      const previewHtml =
+        formatObservedPricePreviewHtml({
+          entries: entriesToPreview,
+          fromPhoto: built.fromPhoto,
+          tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+          monedaDetectada: built.monedaDetectada,
+          mejorAlternativa: built.mejorAlternativa,
+        }) + (justActivatedStore && activeStore
+          ? `\n\n🛒 <i>Activé Modo <b>${escapeTelegramHtml(activeStore.proveedor)}</b> (25 min sin actividad).</i>`
+          : '');
+      const previewKb = buildObservedPreviewKeyboard(
+        previewDraftId,
+        entriesToPreview.length,
+        activeStore?.proveedor,
+        chatKey
+      );
+      const sentMsgId = await deliverReply(previewHtml, previewKb);
+      await saveObservedPreviewDraft({
+        id: previewDraftId,
+        draftType: 'observed_price_preview',
+        chatId: chatKey,
+        entries: entriesToPreview,
+        fromPhoto: Boolean(built.fromPhoto),
+        monedaDetectada: built.monedaDetectada,
+        tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+        batchIdPrefix: built.batchIdPrefix,
+        awaitingCorrection: false,
+        statusMessageId: sentMsgId,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      pushChatHistory(chatKey, question, previewHtml);
       setChatFollowUpState(chatKey, {
         lastIntent: 'anotar_precio_proveedor',
         lastProducto: built.entry.nombre,
-      });
-      const deleteButtons: TelegramInlineKeyboardMarkup['inline_keyboard'] = [];
-      if (entriesToSave.length === 1) {
-        deleteButtons.push([{ text: '🗑️ Borrar nota', callback_data: `op:${entriesToSave[0].id}` }]);
-      } else {
-        if (entriesToSave.length <= 8) {
-          for (let i = 0; i < entriesToSave.length; i += 2) {
-            const pair = entriesToSave.slice(i, i + 2).map((it) => ({
-              text: `🗑️ ${it.nombre.slice(0, 20)}`,
-              callback_data: `op:${it.id}`,
-            }));
-            deleteButtons.push(pair);
-          }
-        }
-        if (built.batchIdPrefix) {
-          deleteButtons.push([
-            {
-              text: `🗑️ Borrar todos (${entriesToSave.length})`,
-              callback_data: `opa:${built.batchIdPrefix}`,
-            },
-          ]);
-        }
-      }
-      if (activeStore) {
-        deleteButtons.push([
-          { text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` },
-        ]);
-      }
-      await deliverReply(answerHtml, {
-        inline_keyboard: deleteButtons,
       });
       state.lastProcessedAt = Date.now();
       state.lastError = null;
@@ -2484,22 +2483,51 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
       allowBarePrice: true,
       skipAmbiguityCheck: true,
     });
-    const html = formatObservedPriceSavedHtml(built);
     if (built.ok && built.entry) {
-      const okSave = await addObservedPricesBatchToFirestore([built.entry]);
-      if (okSave) {
-        const kb = {
-          inline_keyboard: [[{ text: '🗑️ Borrar nota', callback_data: `op:${built.entry.id}` }]],
-        };
-        if (chatId && messageId) {
-          await editServerTelegramMessage(token, chatId, messageId, html, kb);
-        } else if (chatId) {
-          await sendServerTelegramMessage(token, chatId, html, kb);
+      const previewDraftId = generateObservedPreviewId();
+      const activeStoreNow = await getActiveStoreSession(effectiveChatKey);
+      const previewHtml = formatObservedPricePreviewHtml({
+        entries: [built.entry],
+        fromPhoto: built.fromPhoto,
+        tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+        monedaDetectada: built.monedaDetectada,
+        mejorAlternativa: built.mejorAlternativa,
+      });
+      const kb = buildObservedPreviewKeyboard(
+        previewDraftId,
+        1,
+        activeStoreNow?.proveedor,
+        effectiveChatKey
+      );
+      let sentMsgId = messageId;
+      if (chatId && messageId) {
+        const okEdit = await editServerTelegramMessage(token, chatId, messageId, previewHtml, kb);
+        if (!okEdit) {
+          const sent = await sendServerTelegramMessage(token, chatId, previewHtml, kb);
+          sentMsgId = sent.messageId;
         }
-        pushChatHistory(effectiveChatKey, chosen.label, html);
-        return null;
+      } else if (chatId) {
+        const sent = await sendServerTelegramMessage(token, chatId, previewHtml, kb);
+        sentMsgId = sent.messageId;
       }
+      await saveObservedPreviewDraft({
+        id: previewDraftId,
+        draftType: 'observed_price_preview',
+        chatId: effectiveChatKey,
+        entries: [built.entry],
+        fromPhoto: Boolean(built.fromPhoto),
+        monedaDetectada: built.monedaDetectada,
+        tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+        batchIdPrefix: built.batchIdPrefix,
+        awaitingCorrection: false,
+        statusMessageId: sentMsgId,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      pushChatHistory(effectiveChatKey, chosen.label, previewHtml);
+      return null;
     }
+    const html = formatObservedPriceSavedHtml(built);
     if (chatId && messageId) {
       await editServerTelegramMessage(token, chatId, messageId, html, { inline_keyboard: [] });
     }
@@ -2516,6 +2544,159 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
         chatId,
         messageId,
         '<i>Nota cancelada.</i>',
+        { inline_keyboard: [] }
+      );
+    }
+    return null;
+  }
+
+  // Confirmar y guardar borrador de precio observado: opok:<draftId>
+  if (action === 'opok') {
+    const preview = await getObservedPreviewById(draftId);
+    if (!preview || !preview.entries || preview.entries.length === 0) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Este borrador ya fue procesado o expiró.');
+      if (chatId && messageId) {
+        await editServerTelegramMessage(
+          token,
+          chatId,
+          messageId,
+          '<i>Este borrador ya fue procesado o expiró.</i>',
+          { inline_keyboard: [] }
+        );
+      }
+      return null;
+    }
+
+    await answerTelegramCallbackQuery(token, callbackId, 'Guardando...');
+    const savedOk = await addObservedPricesBatchToFirestore(preview.entries);
+    if (!savedOk) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Error guardando. Intenta de nuevo.');
+      return null;
+    }
+
+    const effectiveChatKey = String(chatId ?? preview.chatId);
+    await deleteObservedPreviewDraft(preview.id, effectiveChatKey);
+    const activeStore = await getActiveStoreSession(effectiveChatKey);
+    if (activeStore) {
+      await setActiveStoreSession(effectiveChatKey, activeStore.proveedor, true);
+    }
+
+    const observedPrices = await loadObservedPricesFromFirestore();
+    const supName = preview.entries[0].proveedor;
+    const totalEnProveedor = observedPrices.filter((o) =>
+      normalizeText(o.proveedor || '') === normalizeText(supName)
+    ).length;
+
+    const savedHtml =
+      formatObservedPriceSavedHtml({
+        ok: true,
+        entry: preview.entries[0],
+        entries: preview.entries.map((entry) => ({ entry })),
+        batchIdPrefix: preview.batchIdPrefix,
+        fromPhoto: preview.fromPhoto,
+        totalEnProveedor,
+        tasaDolarBCV: preview.tasaDolarBCV,
+        monedaDetectada: preview.monedaDetectada,
+      }) +
+      (activeStore
+        ? `\n🛒 <i>Modo ${escapeTelegramHtml(activeStore.proveedor)} activo · se apaga tras 25 min sin actividad</i>`
+        : '');
+
+    const deleteButtons: TelegramInlineKeyboardMarkup['inline_keyboard'] = [];
+    if (preview.entries.length === 1) {
+      deleteButtons.push([{ text: '🗑️ Borrar nota', callback_data: `op:${preview.entries[0].id}` }]);
+    } else {
+      if (preview.entries.length <= 8) {
+        for (let i = 0; i < preview.entries.length; i += 2) {
+          const pair = preview.entries.slice(i, i + 2).map((it) => ({
+            text: `🗑️ ${it.nombre.slice(0, 20)}`,
+            callback_data: `op:${it.id}`,
+          }));
+          deleteButtons.push(pair);
+        }
+      }
+      if (preview.batchIdPrefix) {
+        deleteButtons.push([
+          {
+            text: `🗑️ Borrar todos (${preview.entries.length})`,
+            callback_data: `opa:${preview.batchIdPrefix}`,
+          },
+        ]);
+      }
+    }
+    if (activeStore) {
+      deleteButtons.push([
+        { text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${effectiveChatKey}` },
+      ]);
+    }
+    if (chatId && messageId) {
+      await editServerTelegramMessage(token, chatId, messageId, savedHtml, { inline_keyboard: deleteButtons });
+    } else if (chatId) {
+      await sendServerTelegramMessage(token, chatId, savedHtml, { inline_keyboard: deleteButtons });
+    }
+    return null;
+  }
+
+  // Pedir corrección sobre un borrador de precio observado: opfx:<draftId>
+  if (action === 'opfx') {
+    const preview = await getObservedPreviewById(draftId);
+    if (!preview || !preview.entries || preview.entries.length === 0) {
+      await answerTelegramCallbackQuery(token, callbackId, 'Este borrador ya expiró.');
+      return null;
+    }
+    await saveObservedPreviewDraft({
+      ...preview,
+      awaitingCorrection: true,
+      updatedAt: Date.now(),
+    });
+    await answerTelegramCallbackQuery(token, callbackId, 'Dime qué quieres corregir');
+    if (chatId) {
+      await sendServerTelegramMessage(
+        token,
+        chatId,
+        '✏️ <b>¿Qué quieres corregir de este borrador?</b>\n' +
+          '<i>Escríbeme o mándame una nota de voz diciendo solo lo que cambia.\n' +
+          'Ej: «el precio es 1,02», «son 500 ml», «es en Fasto», «quita miel» o «elimina el 2».</i>'
+      );
+    }
+    return null;
+  }
+
+  // Descartar borrador de precio observado: opno:<draftId>
+  if (action === 'opno') {
+    const preview = await getObservedPreviewById(draftId);
+    const effectiveChatKey = String(chatId ?? preview?.chatId ?? '');
+    await deleteObservedPreviewDraft(draftId, effectiveChatKey);
+    await answerTelegramCallbackQuery(token, callbackId, 'Borrador descartado');
+    if (chatId && messageId) {
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        '🗑️ <i>Borrador descartado (no se guardó nada).</i>',
+        { inline_keyboard: [] }
+      );
+    }
+    return null;
+  }
+
+  // Eliminar proveedor recién creado desde /proveedor: spdel:<supplierId>
+  if (action === 'spdel') {
+    const deleted = await deleteSupplierInFirestore(draftId);
+    await answerTelegramCallbackQuery(
+      token,
+      callbackId,
+      deleted ? '🗑️ Proveedor eliminado' : 'Este proveedor ya no existe'
+    );
+    if (chatId && messageId) {
+      const prevText = cb.message?.text
+        ? escapeTelegramHtml(cb.message.text)
+        : '🏪 <b>Proveedor registrado</b>';
+      await editServerTelegramMessage(
+        token,
+        chatId,
+        messageId,
+        `${prevText}\n\n${deleted ? '🗑️ <i>Proveedor eliminado de la app.</i>' : '<i>Ya había sido eliminado.</i>'}`,
         { inline_keyboard: [] }
       );
     }
@@ -3166,6 +3347,36 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       }
     }
 
+    // Comando /proveedor -> Registrar un proveedor nuevo en la app (1 línea o guiado)
+    const supplierCmdMatch = trimmedCmdText.match(
+      /^\/(?:nuevo_?proveedor|registrar_?proveedor|crear_?proveedor|proveedor)(?:@\w+)?(?:\s+([\s\S]*))?$/i
+    );
+    if (supplierCmdMatch) {
+      const supBody = (supplierCmdMatch[1] || '').trim();
+      clearPendingClarification(String(chatId));
+      pendingAnnotatePhotoChats.delete(String(chatId));
+      if (!supBody || /^(?:ayuda|help|\?)$/i.test(supBody)) {
+        await setPendingSupplierPrompt(String(chatId));
+        await sendServerTelegramMessage(
+          token,
+          chatId,
+          '🏪 <b>Registrar proveedor nuevo</b>\n\n' +
+            'Escríbeme o mándame una nota de voz con el nombre (y si quieres teléfono, productos o dirección).\n\n' +
+            '<i>Ejemplos:</i>\n' +
+            '• <code>/proveedor Saturno</code>\n' +
+            '• <code>/proveedor Distribuidora Andes | 0414-1234567 | Harina y azúcar</code>\n' +
+            '• O simplemente responde ahora: <i>"Panadería El Sol, tel 0412-5551234, venden levadura"</i>'
+        );
+        return null;
+      }
+      await handleCreateSupplierFromInput({
+        token,
+        chatId,
+        text: supBody,
+      });
+      return null;
+    }
+
     // Show immediate typing feedback on any incoming message
     sendServerTelegramChatAction(token, chatId, 'typing').catch(() => {});
 
@@ -3402,6 +3613,34 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         voiceAudioBase64 = downloaded.base64;
         voiceAudioMimeType = downloaded.mimeType;
 
+        // 3a. Si está respondiendo a /proveedor con nota de voz
+        const pendingSupVoice = await getPendingSupplierPrompt(String(chatId));
+        if (pendingSupVoice) {
+          await clearPendingSupplierPrompt(String(chatId));
+          await handleCreateSupplierFromInput({
+            token,
+            chatId,
+            audioBase64: voiceAudioBase64,
+            audioMimeType: voiceAudioMimeType,
+            statusMessageId: statusVoiceSent.messageId,
+          });
+          return null;
+        }
+
+        // 3b. Si tocó "✏️ Corregir" en un borrador de precio observado y mandó nota de voz
+        const activePreviewVoice = await getActiveObservedPreviewForChat(String(chatId));
+        if (activePreviewVoice && activePreviewVoice.awaitingCorrection) {
+          const handled = await handleObservedDraftCorrectionTurn({
+            token,
+            chatId,
+            preview: activePreviewVoice,
+            audioBase64: voiceAudioBase64,
+            audioMimeType: voiceAudioMimeType,
+            statusMessageId: statusVoiceSent.messageId,
+          });
+          if (handled) return null;
+        }
+
         const activeStorePreVoice = await getActiveStoreSession(String(chatId));
         const pendingObsPreVoice = getPendingObservedDraft(String(chatId));
 
@@ -3611,22 +3850,40 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
           const answerHtml = formatObservedPriceSavedHtml(built);
           if (built.ok && built.entry) {
             pendingObservedDrafts.delete(String(chatId));
-            const saved = await addObservedPricesBatchToFirestore([built.entry]);
-            if (!saved) {
-              await sendServerTelegramMessage(
-                token,
-                chatId,
-                '⏳ No pude guardar el precio en este momento. Intenta de nuevo.'
-              );
-              return null;
-            }
-            pushChatHistory(String(chatId), trimmedReply, answerHtml);
+            const activeStorePreview = await getActiveStoreSession(String(chatId));
+            const previewDraftId = generateObservedPreviewId();
+            const previewHtml = formatObservedPricePreviewHtml({
+              entries: [built.entry],
+              fromPhoto: built.fromPhoto,
+              tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+              monedaDetectada: built.monedaDetectada,
+              mejorAlternativa: built.mejorAlternativa,
+            });
+            const kb = buildObservedPreviewKeyboard(
+              previewDraftId,
+              1,
+              activeStorePreview?.proveedor,
+              String(chatId)
+            );
+            const sent = await sendServerTelegramMessage(token, chatId, previewHtml, kb);
+            await saveObservedPreviewDraft({
+              id: previewDraftId,
+              draftType: 'observed_price_preview',
+              chatId: String(chatId),
+              entries: [built.entry],
+              fromPhoto: Boolean(built.fromPhoto),
+              monedaDetectada: built.monedaDetectada,
+              tasaDolarBCV: built.tasaDolarBCV || rates.usd,
+              batchIdPrefix: built.batchIdPrefix,
+              awaitingCorrection: false,
+              statusMessageId: sent.messageId,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            });
+            pushChatHistory(String(chatId), trimmedReply, previewHtml);
             setChatFollowUpState(String(chatId), {
               lastIntent: 'anotar_precio_proveedor',
               lastProducto: built.entry.nombre,
-            });
-            await sendServerTelegramMessage(token, chatId, answerHtml, {
-              inline_keyboard: [[{ text: '🗑️ Borrar nota', callback_data: `op:${built.entry.id}` }]],
             });
             return null;
           }
@@ -3653,6 +3910,58 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         }
       } else {
         pendingObservedDrafts.delete(String(chatId));
+      }
+    }
+
+    // 3.6b. Respuesta a /proveedor pendiente (texto)
+    const pendingSupText = await getPendingSupplierPrompt(String(chatId));
+    if (pendingSupText && incomingText.trim().length > 0) {
+      const trimmedSup = incomingText.trim();
+      if (/^(?:cancelar|cancela|no|salir|\/cancelar)$/i.test(normalizeText(trimmedSup))) {
+        await clearPendingSupplierPrompt(String(chatId));
+        await sendServerTelegramMessage(token, chatId, '✅ Listo, cancelé el registro de proveedor.');
+        return null;
+      }
+      if (!/^\/\w+/.test(trimmedSup)) {
+        await clearPendingSupplierPrompt(String(chatId));
+        await handleCreateSupplierFromInput({
+          token,
+          chatId,
+          text: trimmedSup,
+        });
+        return null;
+      }
+      await clearPendingSupplierPrompt(String(chatId));
+    }
+
+    // 3.6c. Corrección / confirmación / descarte de una vista previa de precio observado pendiente
+    if (incomingText.trim().length > 0 && !/^\/\w+/.test(incomingText.trim())) {
+      const activePreview = await getActiveObservedPreviewForChat(String(chatId));
+      if (activePreview) {
+        const normPrevMsg = normalizeText(incomingText.trim());
+        const isReplyToPreview =
+          Boolean(msg.reply_to_message?.message_id && activePreview.statusMessageId && msg.reply_to_message.message_id === activePreview.statusMessageId);
+        const looksLikeCorrection =
+          activePreview.awaitingCorrection ||
+          isReplyToPreview ||
+          /\b(?:precio|cuesta|vale|son|es|quita|quitar|borra|borrar|elimina|eliminar|cambia|cambiar|corrige|corregir|agrega|ponle|mejor|en\s+[a-z]{2,}|bs|bolivar|dolar|usd|ml|gr|gramo|kilo|kg|litro|guardar|guardalo|guardala|confirmar|confirma|descarta|descartalo|cancela|cancelar|ok|dale|perfecto)\b/.test(
+            normPrevMsg
+          );
+        const looksLikeNewOtherFlow =
+          /\b(?:presupuesto|cotizar|cotizacion|factura|recibo|ticket|gaste|compre|pague|venta|ventas|pedido|pedidos|vendi|receta)\b/.test(
+            normPrevMsg
+          );
+        if (looksLikeCorrection && !looksLikeNewOtherFlow) {
+          const handled = await handleObservedDraftCorrectionTurn({
+            token,
+            chatId,
+            preview: activePreview,
+            correctionText: incomingText.trim(),
+            audioBase64: voiceAudioBase64,
+            audioMimeType: voiceAudioMimeType,
+          });
+          if (handled) return null;
+        }
       }
     }
 
@@ -4140,6 +4449,374 @@ async function clearActiveStoreSession(chatKey: string): Promise<void> {
   }
 }
 
+// ==========================================
+// VISTAS PREVIAS DE PRECIOS OBSERVADOS (Confirmar / Corregir / Descartar)
+// Persistidas en Firestore para sobrevivir reinicios en serverless (Vercel)
+// ==========================================
+interface StoredObservedPreviewDraft {
+  id: string;
+  draftType: 'observed_price_preview';
+  chatId: string;
+  entries: SupplierObservedPrice[];
+  fromPhoto: boolean;
+  monedaDetectada?: 'USD' | 'Bs';
+  tasaDolarBCV: number;
+  batchIdPrefix?: string;
+  awaitingCorrection: boolean;
+  statusMessageId?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const OBSERVED_PREVIEW_TTL_MS = 30 * 60 * 1000;
+const PENDING_SUPPLIER_TTL_MS = 10 * 60 * 1000;
+
+function generateObservedPreviewId(): string {
+  return `opd${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function stripUndefinedFields<T>(val: T): T {
+  if (Array.isArray(val)) return val.map(stripUndefinedFields) as any;
+  if (val && typeof val === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val as Record<string, any>)) {
+      if (v !== undefined) out[k] = stripUndefinedFields(v);
+    }
+    return out as T;
+  }
+  return val;
+}
+
+function buildObservedPreviewKeyboard(
+  draftId: string,
+  count: number,
+  activeStoreName?: string,
+  chatKey?: string
+): TelegramInlineKeyboardMarkup {
+  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
+    [
+      { text: count > 1 ? `✅ Guardar todos (${count})` : '✅ Guardar', callback_data: `opok:${draftId}` },
+      { text: '✏️ Corregir', callback_data: `opfx:${draftId}` },
+    ],
+    [{ text: '🗑️ Descartar', callback_data: `opno:${draftId}` }],
+  ];
+  if (activeStoreName && chatKey) {
+    rows.push([{ text: `✅ Terminé en ${activeStoreName}`, callback_data: `stend:${chatKey}` }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+async function saveObservedPreviewDraft(draft: StoredObservedPreviewDraft): Promise<void> {
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    const cleanDraft = stripUndefinedFields(draft);
+    await setDoc(doc(db, 'telegramExpenseDrafts', draft.id), cleanDraft);
+    await setDoc(
+      doc(db, 'settings', 'telegramObservedPreviews'),
+      { activeByChat: { [draft.chatId]: { draftId: draft.id, updatedAt: Date.now() } } },
+      { merge: true }
+    );
+  } catch (err: any) {
+    console.warn('[ServerTelegram] saveObservedPreviewDraft error:', err?.message || err);
+  }
+}
+
+async function getObservedPreviewById(draftId: string): Promise<StoredObservedPreviewDraft | null> {
+  const db = getServerDb();
+  if (!db || !draftId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'telegramExpenseDrafts', draftId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as StoredObservedPreviewDraft;
+    if (data.draftType !== 'observed_price_preview') return null;
+    if (Date.now() - (data.updatedAt || data.createdAt || 0) > OBSERVED_PREVIEW_TTL_MS) return null;
+    return data;
+  } catch (err: any) {
+    console.warn('[ServerTelegram] getObservedPreviewById error:', err?.message || err);
+    return null;
+  }
+}
+
+async function getActiveObservedPreviewForChat(chatKey: string): Promise<StoredObservedPreviewDraft | null> {
+  const db = getServerDb();
+  if (!db || !chatKey) return null;
+  try {
+    const ptrSnap = await getDoc(doc(db, 'settings', 'telegramObservedPreviews'));
+    const entry = ptrSnap.exists() ? ptrSnap.data()?.activeByChat?.[chatKey] : null;
+    if (!entry?.draftId) return null;
+    if (Date.now() - (entry.updatedAt || 0) > OBSERVED_PREVIEW_TTL_MS) return null;
+    return getObservedPreviewById(String(entry.draftId));
+  } catch (err: any) {
+    console.warn('[ServerTelegram] getActiveObservedPreviewForChat error:', err?.message || err);
+    return null;
+  }
+}
+
+async function deleteObservedPreviewDraft(draftId: string, chatKey?: string): Promise<void> {
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    if (draftId) await deleteDoc(doc(db, 'telegramExpenseDrafts', draftId));
+    if (chatKey) {
+      await setDoc(
+        doc(db, 'settings', 'telegramObservedPreviews'),
+        { activeByChat: { [chatKey]: deleteField() } },
+        { merge: true }
+      );
+    }
+  } catch (err: any) {
+    console.warn('[ServerTelegram] deleteObservedPreviewDraft error:', err?.message || err);
+  }
+}
+
+async function handleObservedDraftCorrectionTurn(params: {
+  token: string;
+  chatId: number | string;
+  preview: StoredObservedPreviewDraft;
+  correctionText?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  statusMessageId?: number;
+}): Promise<boolean> {
+  const { token, chatId, preview, correctionText, audioBase64, audioMimeType, statusMessageId } = params;
+  const chatKey = String(chatId);
+  const [{ expenses, suppliers }, observedPrices, rates] = await Promise.all([
+    loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
+    loadObservedPricesFromFirestore(),
+    fetchBcvRatesTodayServer(),
+  ]);
+  const knownSupplierNames = Array.from(
+    new Set([
+      ...suppliers.map((s) => s.nombre || ''),
+      ...expenses.map((e) => e.proveedor || ''),
+      ...observedPrices.map((o) => o.proveedor || ''),
+    ])
+  ).filter((s) => s.trim().length >= 2);
+
+  const corrected = await applyObservedDraftCorrectionWithGemini({
+    currentEntries: preview.entries,
+    correctionText,
+    audioBase64,
+    audioMimeType,
+    knownSuppliers: knownSupplierNames,
+    usdRate: rates.usd || preview.tasaDolarBCV,
+  });
+
+  if (corrected.accion === 'otro') {
+    return false;
+  }
+
+  const sendOrEdit = async (html: string, kb?: TelegramInlineKeyboardMarkup) => {
+    if (statusMessageId) {
+      const ok = await editServerTelegramMessage(token, chatId, statusMessageId, html, kb ?? { inline_keyboard: [] });
+      if (ok) return statusMessageId;
+    }
+    const sent = await sendServerTelegramMessage(token, chatId, html, kb);
+    return sent.messageId;
+  };
+
+  if (corrected.accion === 'descartar') {
+    await deleteObservedPreviewDraft(preview.id, chatKey);
+    await sendOrEdit('🗑️ <i>Borrador descartado (no se guardó nada).</i>', { inline_keyboard: [] });
+    return true;
+  }
+
+  if (corrected.accion === 'guardar') {
+    const savedOk = await addObservedPricesBatchToFirestore(preview.entries);
+    if (!savedOk) {
+      await sendOrEdit('⏳ No pude guardar el precio en este momento. Intenta de nuevo.');
+      return true;
+    }
+    await deleteObservedPreviewDraft(preview.id, chatKey);
+    const activeStore = await getActiveStoreSession(chatKey);
+    const savedHtml = formatObservedPriceSavedHtml({
+      ok: true,
+      entry: preview.entries[0],
+      entries: preview.entries.map((entry) => ({ entry })),
+      batchIdPrefix: preview.batchIdPrefix,
+      fromPhoto: preview.fromPhoto,
+      tasaDolarBCV: preview.tasaDolarBCV,
+      monedaDetectada: preview.monedaDetectada,
+    });
+    const kbRows: TelegramInlineKeyboardMarkup['inline_keyboard'] =
+      preview.entries.length === 1
+        ? [[{ text: '🗑️ Borrar nota', callback_data: `op:${preview.entries[0].id}` }]]
+        : preview.batchIdPrefix
+        ? [[{ text: `🗑️ Borrar todos (${preview.entries.length})`, callback_data: `opa:${preview.batchIdPrefix}` }]]
+        : [];
+    if (activeStore) {
+      kbRows.push([{ text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` }]);
+    }
+    await sendOrEdit(savedHtml, { inline_keyboard: kbRows });
+    return true;
+  }
+
+  // accion === 'corregir'
+  const activeStore = await getActiveStoreSession(chatKey);
+  const updatedHtml = formatObservedPricePreviewHtml({
+    entries: corrected.entries,
+    fromPhoto: preview.fromPhoto,
+    tasaDolarBCV: rates.usd || preview.tasaDolarBCV,
+    monedaDetectada: corrected.monedaDetectada || preview.monedaDetectada,
+    updatedByCorrection: true,
+  });
+  const kb = buildObservedPreviewKeyboard(preview.id, corrected.entries.length, activeStore?.proveedor, chatKey);
+  const newMsgId = await sendOrEdit(updatedHtml, kb);
+  await saveObservedPreviewDraft({
+    ...preview,
+    entries: corrected.entries,
+    monedaDetectada: corrected.monedaDetectada || preview.monedaDetectada,
+    tasaDolarBCV: rates.usd || preview.tasaDolarBCV,
+    awaitingCorrection: false,
+    statusMessageId: newMsgId,
+    updatedAt: Date.now(),
+  });
+  return true;
+}
+
+// ==========================================
+// COMANDO /proveedor -> CREAR PROVEEDOR NUEVO EN FIRESTORE
+// ==========================================
+async function setPendingSupplierPrompt(chatKey: string): Promise<void> {
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, 'settings', 'telegramPendingSuppliers'),
+      { awaitingByChat: { [chatKey]: Date.now() } },
+      { merge: true }
+    );
+  } catch (err: any) {
+    console.warn('[ServerTelegram] setPendingSupplierPrompt error:', err?.message || err);
+  }
+}
+
+async function getPendingSupplierPrompt(chatKey: string): Promise<boolean> {
+  const db = getServerDb();
+  if (!db) return false;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'telegramPendingSuppliers'));
+    const ts = snap.exists() ? Number(snap.data()?.awaitingByChat?.[chatKey] || 0) : 0;
+    return ts > 0 && Date.now() - ts <= PENDING_SUPPLIER_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+async function clearPendingSupplierPrompt(chatKey: string): Promise<void> {
+  const db = getServerDb();
+  if (!db) return;
+  try {
+    await setDoc(
+      doc(db, 'settings', 'telegramPendingSuppliers'),
+      { awaitingByChat: { [chatKey]: deleteField() } },
+      { merge: true }
+    );
+  } catch {
+    // Non-critical
+  }
+}
+
+async function deleteSupplierInFirestore(supplierId: string): Promise<boolean> {
+  const db = getServerDb();
+  if (!db || !supplierId) return false;
+  try {
+    const ref = doc(db, 'suppliers', supplierId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return false;
+    await deleteDoc(ref);
+    return true;
+  } catch (err: any) {
+    console.warn('[ServerTelegram] deleteSupplierInFirestore error:', err?.message || err);
+    return false;
+  }
+}
+
+async function handleCreateSupplierFromInput(params: {
+  token: string;
+  chatId: number | string;
+  text?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  statusMessageId?: number;
+}): Promise<void> {
+  const { token, chatId, text, audioBase64, audioMimeType, statusMessageId } = params;
+  const reply = async (html: string, kb?: TelegramInlineKeyboardMarkup) => {
+    if (statusMessageId) {
+      const ok = await editServerTelegramMessage(token, chatId, statusMessageId, html, kb ?? { inline_keyboard: [] });
+      if (ok) return;
+    }
+    await sendServerTelegramMessage(token, chatId, html, kb);
+  };
+
+  const parsed = await parseNewSupplierWithGemini({ text, audioBase64, audioMimeType });
+  if (!parsed || !parsed.nombre || parsed.nombre.trim().length < 2) {
+    await reply('⚠️ No logré identificar el nombre del proveedor. Intenta así: <code>/proveedor Saturno</code>');
+    return;
+  }
+
+  const db = getServerDb();
+  if (!db) {
+    await reply('⏳ No hay conexión con la base de datos en este momento. Intenta de nuevo.');
+    return;
+  }
+
+  const { suppliers } = await loadExpensesRecipesSuppliersFromFirestore({
+    includeSuppliers: true,
+    includeExpenses: false,
+  });
+  const duplicate = suppliers.find(
+    (s) => normalizeText(s.nombre || '') === normalizeText(parsed.nombre)
+  );
+  if (duplicate) {
+    const dupLines = [
+      `ℹ️ El proveedor <b>${escapeTelegramHtml(duplicate.nombre)}</b> ya existe en tu app.`,
+      duplicate.telefono ? `• Teléfono: <code>${escapeTelegramHtml(duplicate.telefono)}</code>` : '',
+      duplicate.productosPrincipales ? `• Productos: ${escapeTelegramHtml(duplicate.productosPrincipales)}` : '',
+      duplicate.direccion ? `• Dirección: ${escapeTelegramHtml(duplicate.direccion)}` : '',
+    ].filter(Boolean);
+    await reply(dupLines.join('\n'));
+    return;
+  }
+
+  const supplierId = `sup-tg-${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`;
+  const newSupplier: Supplier = stripUndefinedFields({
+    id: supplierId,
+    nombre: parsed.nombre.trim(),
+    ...(parsed.telefono ? { telefono: parsed.telefono } : {}),
+    ...(parsed.contacto ? { contacto: parsed.contacto } : {}),
+    ...(parsed.direccion ? { direccion: parsed.direccion } : {}),
+    ...(parsed.productosPrincipales ? { productosPrincipales: parsed.productosPrincipales } : {}),
+    ...(parsed.notas ? { notas: parsed.notas } : {}),
+    createdAt: Date.now(),
+  });
+
+  try {
+    await setDoc(doc(db, 'suppliers', supplierId), newSupplier);
+  } catch (err: any) {
+    console.warn('[ServerTelegram] Create supplier failed:', err?.message || err);
+    await reply('⏳ No pude guardar el proveedor en la base de datos. Intenta de nuevo.');
+    return;
+  }
+
+  const okLines = [
+    `✅ <b>Proveedor registrado en Canelia</b>`,
+    `• Nombre: <b>${escapeTelegramHtml(newSupplier.nombre)}</b>`,
+    newSupplier.telefono ? `• Teléfono: <code>${escapeTelegramHtml(newSupplier.telefono)}</code>` : '',
+    newSupplier.contacto ? `• Contacto: ${escapeTelegramHtml(newSupplier.contacto)}` : '',
+    newSupplier.productosPrincipales ? `• Productos: ${escapeTelegramHtml(newSupplier.productosPrincipales)}` : '',
+    newSupplier.direccion ? `• Dirección: ${escapeTelegramHtml(newSupplier.direccion)}` : '',
+    newSupplier.notas ? `• Notas: <i>${escapeTelegramHtml(newSupplier.notas)}</i>` : '',
+    '',
+    `<i>Ya aparece en tu lista de proveedores y puedes usarlo diciendo "anota esto en ${escapeTelegramHtml(newSupplier.nombre)}".</i>`,
+  ].filter((l) => l !== '');
+
+  await reply(okLines.join('\n'), {
+    inline_keyboard: [[{ text: '🗑️ Eliminar proveedor', callback_data: `spdel:${supplierId}` }]],
+  });
+}
+
 function isStoreSessionExitPhrase(rawText: string): boolean {
   const norm = normalizeText(rawText || '').replace(/[.!,;:]+$/g, '').trim();
   if (!norm) return false;
@@ -4186,7 +4863,8 @@ async function syncTelegramBotCommands(token: string): Promise<void> {
         commands: [
           { command: 'asistente', description: 'Abrir Asistente Inteligente (Mini App)' },
           { command: 'presupuesto', description: 'Sacar presupuesto por receta o ingredientes' },
-          { command: 'anotar', description: 'Anotar producto en proveedor (sin compra)' },
+          { command: 'anotar', description: 'Anotar producto en proveedor (con vista previa)' },
+          { command: 'proveedor', description: 'Registrar un proveedor nuevo en la app' },
           { command: 'comparar', description: 'Comparar precios de un insumo' },
           { command: 'ayuda', description: 'Ver guía y ejemplos del asesor Canelia' },
           { command: 'cancelar', description: 'Reiniciar la consulta actual' },

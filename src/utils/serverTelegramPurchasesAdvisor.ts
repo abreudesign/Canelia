@@ -4020,3 +4020,449 @@ export function formatObservedPriceSavedHtml(res: ObservedPriceEvaluationResult)
   return lines.join('\n').trim();
 }
 
+/**
+ * Formatea una vista previa editable (aún NO guardada en Firestore) para confirmar, corregir o descartar.
+ */
+export function formatObservedPricePreviewHtml(params: {
+  entries: SupplierObservedPrice[];
+  fromPhoto?: boolean;
+  tasaDolarBCV?: number;
+  monedaDetectada?: 'USD' | 'Bs';
+  mejorAlternativa?: ObservedPriceEvaluationResult['mejorAlternativa'];
+  updatedByCorrection?: boolean;
+}): string {
+  const { entries, fromPhoto, tasaDolarBCV, monedaDetectada, mejorAlternativa, updatedByCorrection } = params;
+  if (!entries || entries.length === 0) {
+    return '⚠️ No quedaron productos en el borrador.';
+  }
+
+  const bcvRate = tasaDolarBCV || entries[0].tasaDolar;
+  const bcvLabel = bcvRate > 0 ? formatVe(bcvRate) : '';
+  const tagPrefix = updatedByCorrection ? '✏️ <b>Borrador actualizado</b>' : fromPhoto ? '📝 <b>Vista previa desde foto</b>' : '📝 <b>Vista previa</b>';
+
+  if (entries.length > 1) {
+    const supName = entries[0].proveedor;
+    const header = [
+      `${tagPrefix} · <b>${entries.length} precios (aún NO guardados)</b>`,
+      `• Proveedor: <b>${escapeTelegramHtml(supName)}</b>${bcvLabel ? ` · BCV: <code>${bcvLabel} Bs/$</code>` : ''}`,
+      '',
+    ];
+    const footer = [
+      '',
+      `<i>Revisa antes de guardar. Si algo está mal, toca "✏️ Corregir" y dime solo qué cambiar (ej: "el 2 cuesta $1,50" o "quita el 3").</i>`,
+    ];
+
+    const buildRows = (compact: boolean): string[] =>
+      entries.map((e, i) => {
+        const pres = e.pesoOContenido ? `${e.cantidad} ${e.unidad} · ${e.pesoOContenido}` : `${e.cantidad} ${e.unidad}`;
+        const unitTag = e.unitLabel === 'litro' ? 'L' : e.unitLabel === 'unidad' ? 'u' : 'kg';
+        const unitRef = e.unitPriceUSD && e.unitLabel ? ` (<b>$${formatVe(e.unitPriceUSD)}/${unitTag}</b>)` : '';
+        if (compact) {
+          return `${i + 1}. <b>${escapeTelegramHtml(e.nombre)}</b> (<i>${escapeTelegramHtml(pres)}</i>) — <b>$${formatVe(e.precioUSD)}</b> / <code>${formatVe(e.precioBs, 0)} Bs</code>${unitRef}`;
+        }
+        const noteLine = e.notas ? `\n   <i>ℹ️ ${escapeTelegramHtml(e.notas)}</i>` : '';
+        return `${i + 1}. <b>${escapeTelegramHtml(e.nombre)}</b> · <i>${escapeTelegramHtml(pres)}</i>\n   💵 <b>$${formatVe(e.precioUSD)}</b> / <code>${formatVe(e.precioBs, 0)} Bs</code>${unitRef}${noteLine}`;
+      });
+
+    let fullText = [...header, ...buildRows(false), ...footer].join('\n').trim();
+    if (fullText.length > 3850) {
+      fullText = [...header, ...buildRows(true), ...footer].join('\n').trim();
+    }
+    return fullText;
+  }
+
+  const e = entries[0];
+  const pres = e.pesoOContenido ? `${e.cantidad} ${e.unidad} · ${e.pesoOContenido}` : `${e.cantidad} ${e.unidad}`;
+  const unitTag = e.unitLabel === 'litro' ? 'L' : e.unitLabel === 'unidad' ? 'u' : 'kg';
+  const unitPriceChunk = e.unitPriceUSD && e.unitLabel ? ` (<b>$${formatVe(e.unitPriceUSD)}/${unitTag}</b>)` : '';
+  const priceLine =
+    monedaDetectada === 'Bs' && bcvLabel
+      ? `• Precio: <code>${formatVe(e.precioBs)} Bs</code> ÷ BCV <code>${bcvLabel}</code> = <b>$${formatVe(e.precioUSD)} USD</b>${unitPriceChunk}`
+      : `• Precio: <b>$${formatVe(e.precioUSD)} USD</b> / <code>${formatVe(e.precioBs, 0)} Bs</code>${bcvLabel ? ` <i>(BCV ${bcvLabel})</i>` : ''}${unitPriceChunk}`;
+
+  const lines: string[] = [
+    `${tagPrefix} <i>(aún NO guardado)</i>`,
+    `• Producto: <b>${escapeTelegramHtml(e.nombre)}</b>`,
+    `• Cantidad y capacidad: <i>${escapeTelegramHtml(pres)}</i>`,
+    `• Proveedor: <b>${escapeTelegramHtml(e.proveedor)}</b>`,
+    priceLine,
+  ];
+  if (e.notas) {
+    lines.push(`• Info: <i>${escapeTelegramHtml(e.notas)}</i>`);
+  }
+  if (mejorAlternativa) {
+    const alt = mejorAlternativa;
+    const altTag = alt.fuenteTipo === 'observado' ? 'anotado' : 'compra real';
+    if (alt.diferenciaPct > 2) {
+      lines.push(
+        `💡 Ojo: en <b>${escapeTelegramHtml(alt.proveedor)}</b> lo tienes a <b>$${formatVe(alt.precioUnitUSD)}/${unitTag}</b> (${alt.diferenciaPct}% más barato, ${altTag}).`
+      );
+    } else if (alt.diferenciaPct < -2) {
+      lines.push(
+        `🏆 Sería el mejor precio hasta ahora (en <b>${escapeTelegramHtml(alt.proveedor)}</b>: <b>$${formatVe(alt.precioUnitUSD)}/${unitTag}</b>, ${altTag}).`
+      );
+    }
+  }
+  lines.push('');
+  lines.push(`<i>Si algún dato está mal, toca "✏️ Corregir" o respóndeme solo qué cambiar (ej: "el precio es 1,02", "son 500 ml", "en Fasto").</i>`);
+  return lines.join('\n').trim();
+}
+
+export interface ObservedDraftCorrectionResult {
+  accion: 'corregir' | 'guardar' | 'descartar' | 'otro';
+  entries: SupplierObservedPrice[];
+  monedaDetectada?: 'USD' | 'Bs';
+  transcripcion?: string;
+}
+
+/**
+ * Aplica una corrección en lenguaje natural (texto o nota de voz) sobre un borrador existente
+ * de precios observados usando Gemini Interactions API (`ai.interactions.create`).
+ * Cambia únicamente lo que pidió el usuario y recalcula Bs/USD y precio unitario normalizado.
+ */
+export async function applyObservedDraftCorrectionWithGemini(params: {
+  currentEntries: SupplierObservedPrice[];
+  correctionText?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  knownSuppliers: string[];
+  usdRate: number;
+}): Promise<ObservedDraftCorrectionResult> {
+  const { currentEntries, correctionText, audioBase64, audioMimeType, knownSuppliers, usdRate } = params;
+  const safeUsd = usdRate > 0 ? usdRate : 928.55;
+  if (!process.env.GEMINI_API_KEY || currentEntries.length === 0) {
+    return { accion: 'otro', entries: currentEntries };
+  }
+
+  const ai = getAI();
+  const compactDraft = currentEntries.map((e, i) => ({
+    index: i + 1,
+    nombre: e.nombre,
+    cantidad: e.cantidad,
+    unidad: e.unidad,
+    pesoOContenido: e.pesoOContenido || null,
+    proveedor: e.proveedor,
+    precioUSD: e.precioUSD,
+    precioBs: e.precioBs,
+    notas: e.notas || null,
+  }));
+
+  const systemInstruction = `Eres un asistente para un taller de repostería en Venezuela. El usuario tiene un BORRADOR de precios de referencia (aún no guardado) y está respondiendo para corregirlo, confirmarlo o descartarlo.
+
+Proveedores conocidos: ${knownSuppliers.slice(0, 40).join(', ') || 'ninguno'}.
+Borrador actual:
+${JSON.stringify(compactDraft, null, 2)}
+
+REGLAS:
+1. "accion":
+   - "guardar": si el usuario aprueba sin cambios ("sí", "ok", "dale", "guárdalo", "perfecto", "correcto").
+   - "descartar": si cancela o no quiere guardar ("no", "cancela", "descártalo", "déjalo", "olvídalo").
+   - "corregir": si pide cambiar uno o más campos (nombre, precio, moneda, tamaño/peso, cantidad, proveedor, notas) o eliminar un ítem del borrador.
+   - "otro": si claramente cambió de tema por completo (ej. pide un presupuesto o pregunta por una receta).
+2. Al corregir:
+   - MANTIENE intactos todos los ítems y campos que el usuario NO pidió cambiar.
+   - Aplica con precisión SOLO la corrección pedida (ej. "el precio es 1,02" -> precio: 1.02, moneda: "USD"; "son 500 ml" -> pesoOContenido: "500 ml"; "es en Fasto" -> proveedor: "Fasto" en todos los ítems si no dice índice; "quita miel del nombre" -> limpia "miel"; "elimina el 2" -> marca eliminar: true en el índice 2).
+   - Para montos hablados en Venezuela: "un dólar con cero dos" = 1.02 USD; "uno con veinte" = 1.20 USD; si dice "bs" o "bolívares" -> moneda: "Bs".
+   - Cuando el usuario NO cambie el precio de un ítem, conserva su "precioUSD" con "moneda": "USD".
+   - Si hay audio, escribe lo que escuchaste en "transcripcion".`;
+
+  const inputBlocks: Array<
+    | { type: 'audio'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+  if (audioBase64 && audioMimeType) {
+    inputBlocks.push({ type: 'audio', mime_type: audioMimeType, data: audioBase64 });
+  }
+  inputBlocks.push({
+    type: 'text',
+    text: correctionText?.trim()
+      ? `Corrección / respuesta del usuario: "${correctionText.trim()}"`
+      : 'Escucha la corrección en la nota de voz y actualiza el borrador.',
+  });
+
+  const schema = {
+    type: 'object',
+    properties: {
+      accion: { type: 'string', description: 'corregir, guardar, descartar, u otro' },
+      transcripcion: { type: 'string' },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            nombre: { type: 'string' },
+            cantidad: { type: 'number' },
+            unidad: { type: 'string' },
+            pesoOContenido: { type: 'string' },
+            proveedor: { type: 'string' },
+            precio: { type: 'number' },
+            moneda: { type: 'string', description: 'USD o Bs' },
+            notas: { type: 'string' },
+            eliminar: { type: 'boolean' },
+          },
+          required: ['nombre', 'proveedor', 'precio', 'moneda'],
+        },
+      },
+    },
+    required: ['accion', 'items'],
+  };
+
+  const modelsToTry: Array<{ model: string; thinkingLevel?: 'low'; timeoutMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 18000 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 10000 },
+  ];
+
+  for (const attempt of modelsToTry) {
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: attempt.model,
+          input: inputBlocks,
+          system_instruction: systemInstruction,
+          store: false,
+          ...(attempt.thinkingLevel ? { generation_config: { thinking_level: attempt.thinkingLevel } } : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
+        }),
+        attempt.timeoutMs,
+        `obs-correction-${attempt.model}`
+      );
+      const raw = interaction.output_text || '';
+      if (!raw.trim()) continue;
+      const parsed = parseJsonSafely(raw);
+      const rawAction = String(parsed?.accion || '').trim().toLowerCase();
+      const accion: ObservedDraftCorrectionResult['accion'] =
+        rawAction === 'guardar' || rawAction === 'descartar' || rawAction === 'corregir' || rawAction === 'otro'
+          ? rawAction
+          : 'corregir';
+      const transcripcion =
+        typeof parsed?.transcripcion === 'string' && parsed.transcripcion.trim()
+          ? parsed.transcripcion.trim()
+          : undefined;
+
+      if (accion !== 'corregir') {
+        return { accion, entries: currentEntries, transcripcion };
+      }
+
+      const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+      const kept = rawItems.filter((x: any) => !x?.eliminar && typeof x?.nombre === 'string' && x.nombre.trim());
+      if (kept.length === 0) {
+        return { accion: 'descartar', entries: [], transcripcion };
+      }
+
+      const nowBase = Date.now();
+      const updatedEntries: SupplierObservedPrice[] = [];
+      let mainCurrency: 'USD' | 'Bs' = 'USD';
+
+      for (let idx = 0; idx < kept.length; idx++) {
+        const item = kept[idx];
+        const prev = currentEntries[idx] || currentEntries[0];
+        const proveedorRaw = String(item.proveedor || prev?.proveedor || '').trim();
+        const matchedKnown = knownSuppliers.find(
+          (k) => normalizeText(k) === normalizeText(proveedorRaw)
+        );
+        const proveedor = (matchedKnown || proveedorRaw).trim();
+        const nombre = capitalizeFirst(
+          cleanProductNameForStorage(String(item.nombre || '').trim(), proveedor) || String(item.nombre).trim()
+        );
+        const moneda: 'USD' | 'Bs' = normalizeObservedCurrencyTag(item.moneda) === 'Bs' ? 'Bs' : 'USD';
+        if (idx === 0) mainCurrency = moneda;
+        const rawPrecio = Number(item.precio);
+        const safePrecio = Number.isFinite(rawPrecio) && rawPrecio > 0 ? rawPrecio : prev?.precioUSD || 0;
+        if (safePrecio <= 0) continue;
+
+        const precioBs =
+          moneda === 'Bs'
+            ? Math.round(safePrecio * 100) / 100
+            : Math.round(safePrecio * safeUsd * 100) / 100;
+        const precioUSD =
+          moneda === 'USD'
+            ? Number(safePrecio.toFixed(2))
+            : Number((safePrecio / safeUsd).toFixed(2));
+        const cantidadRaw = Number(item.cantidad);
+        const cantidad = Number.isFinite(cantidadRaw) && cantidadRaw > 0 ? cantidadRaw : prev?.cantidad || 1;
+        const unidad = normalizeObservedUnitToken(item.unidad) || prev?.unidad || 'unidad';
+        const pesoOContenido = normalizeCapacityLabel(
+          typeof item.pesoOContenido === 'string' && item.pesoOContenido.trim()
+            ? item.pesoOContenido.trim()
+            : undefined
+        );
+        const notas =
+          typeof item.notas === 'string' && item.notas.trim() && item.notas.trim().toLowerCase() !== 'null'
+            ? item.notas.trim()
+            : undefined;
+
+        const unitRes = calcularPrecioUnitarioObservado({
+          nombre,
+          cantidad,
+          unidad,
+          pesoOContenido,
+          precioBs,
+          precioUSD,
+          tasaDolar: safeUsd,
+        });
+
+        updatedEntries.push({
+          id: prev?.id || `obs-tg-${nowBase.toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          nombre,
+          productoNormalizado: normalizarProducto(nombre) || normalizeText(nombre),
+          proveedor,
+          ...(prev?.proveedorId && normalizeText(prev.proveedor) === normalizeText(proveedor)
+            ? { proveedorId: prev.proveedorId }
+            : {}),
+          cantidad,
+          unidad,
+          ...(pesoOContenido ? { pesoOContenido } : {}),
+          precioBs,
+          precioUSD,
+          tasaDolar: safeUsd,
+          ...(unitRes
+            ? {
+                unitPriceBs: Number(unitRes.precioBs.toFixed(2)),
+                unitPriceUSD: Number(
+                  (unitRes.precioUSD > 0 ? unitRes.precioUSD : unitRes.precioBs / safeUsd).toFixed(2)
+                ),
+                unitLabel: unitRes.unidad,
+              }
+            : {}),
+          fecha: prev?.fecha || getCaracasTodayDate(),
+          ...(notas ? { notas } : {}),
+          fuente: 'telegram',
+          esCompraReal: false,
+          createdAt: prev?.createdAt || nowBase + idx,
+        });
+      }
+
+      if (updatedEntries.length === 0) {
+        return { accion: 'otro', entries: currentEntries, transcripcion };
+      }
+      return {
+        accion: 'corregir',
+        entries: updatedEntries,
+        monedaDetectada: mainCurrency,
+        transcripcion,
+      };
+    } catch (err: any) {
+      console.warn(`[ObservedCorrection] Failed with ${attempt.model}:`, err?.message || err);
+    }
+  }
+
+  return { accion: 'otro', entries: currentEntries };
+}
+
+export interface ParsedNewSupplierResult {
+  nombre: string;
+  telefono?: string;
+  contacto?: string;
+  direccion?: string;
+  productosPrincipales?: string;
+  notas?: string;
+}
+
+/**
+ * Extrae datos de un proveedor nuevo desde texto libre (ej. "Saturno | 0414-1234567 | Harina")
+ * o nota de voz usando Gemini Interactions API.
+ */
+export async function parseNewSupplierWithGemini(params: {
+  text?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+}): Promise<ParsedNewSupplierResult | null> {
+  const cleanText = (params.text || '').trim();
+  const hasAudio = Boolean(params.audioBase64 && params.audioMimeType);
+  if (!cleanText && !hasAudio) return null;
+
+  // Atajo instantáneo si es solo el nombre simple o formato separado por "|"
+  if (cleanText && !hasAudio) {
+    if (cleanText.includes('|')) {
+      const cols = cleanText.split('|').map((c) => c.trim());
+      const nombre = cols[0];
+      if (nombre && nombre.length >= 2) {
+        const phoneCand = cols.find((c, i) => i > 0 && /[\d\-+\s]{7,}/.test(c) && !/[a-zA-Z]{3,}/.test(c));
+        const rest = cols.slice(1).filter((c) => c && c !== phoneCand);
+        return {
+          nombre,
+          ...(phoneCand ? { telefono: phoneCand } : {}),
+          ...(rest[0] ? { productosPrincipales: rest[0] } : {}),
+          ...(rest[1] ? { direccion: rest[1] } : {}),
+          ...(rest.length > 2 ? { notas: rest.slice(2).join(' · ') } : {}),
+        };
+      }
+    }
+    if (cleanText.split(/\s+/).length <= 3 && !/\d{6,}/.test(cleanText) && !/[,:;]/.test(cleanText)) {
+      return { nombre: cleanText };
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return cleanText ? { nombre: cleanText.split(/[,\n|]/)[0].trim() } : null;
+  }
+
+  const ai = getAI();
+  const inputBlocks: Array<
+    | { type: 'audio'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+  if (hasAudio && params.audioBase64 && params.audioMimeType) {
+    inputBlocks.push({ type: 'audio', mime_type: params.audioMimeType, data: params.audioBase64 });
+  }
+  inputBlocks.push({
+    type: 'text',
+    text: cleanText || 'Escucha el audio y extrae los datos del proveedor nuevo.',
+  });
+
+  const schema = {
+    type: 'object',
+    properties: {
+      nombre: { type: 'string', description: 'Nombre del comercio o proveedor.' },
+      telefono: { type: 'string', description: 'Teléfono o WhatsApp si fue mencionado.' },
+      contacto: { type: 'string', description: 'Nombre de la persona de contacto si fue mencionado.' },
+      direccion: { type: 'string', description: 'Dirección o ubicación si fue mencionada.' },
+      productosPrincipales: { type: 'string', description: 'Productos principales que vende.' },
+      notas: { type: 'string', description: 'Otras notas útiles (horarios, métodos de pago, delivery, etc.).' },
+    },
+    required: ['nombre'],
+  };
+
+  try {
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: inputBlocks,
+        system_instruction:
+          'Extrae los datos de un proveedor nuevo para un negocio de repostería en Venezuela. Respeta el nombre propio exactamente y omite campos no mencionados.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      }),
+      12000,
+      'parse-new-supplier'
+    );
+    const raw = interaction.output_text || '';
+    if (!raw.trim()) return cleanText ? { nombre: cleanText.split(/[,\n|]/)[0].trim() } : null;
+    const parsed = parseJsonSafely(raw);
+    const nombre = typeof parsed?.nombre === 'string' ? parsed.nombre.trim() : '';
+    if (!nombre || nombre.length < 2) return null;
+    const cleanOpt = (v: any) =>
+      typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'null' ? v.trim() : undefined;
+    return {
+      nombre,
+      telefono: cleanOpt(parsed?.telefono),
+      contacto: cleanOpt(parsed?.contacto),
+      direccion: cleanOpt(parsed?.direccion),
+      productosPrincipales: cleanOpt(parsed?.productosPrincipales),
+      notas: cleanOpt(parsed?.notas),
+    };
+  } catch (err: any) {
+    console.warn('[ParseNewSupplier] Gemini failed:', err?.message || err);
+    return cleanText ? { nombre: cleanText.split(/[,\n|]/)[0].trim() } : null;
+  }
+}
+
+
