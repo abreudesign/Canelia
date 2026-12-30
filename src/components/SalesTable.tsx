@@ -297,31 +297,35 @@ export const SalesTable: React.FC<SalesTableProps> = ({
   };
 
   const totals = useMemo(() => {
-    const totalVentaBs = filteredSales.reduce((a, c) => a + c.totalVenta, 0);
+    const totalVentaBs = filteredSales.reduce((a, c) => a + (c.totalVenta || 0), 0);
     const totalVentaUSD = filteredSales.reduce((a, c) => a + (c.totalVentaUSD || 0), 0);
 
-    const totalReabBs = filteredSales.reduce((a, c) => a + c.reabastecimientoBs, 0);
+    const totalReabBs = filteredSales.reduce((a, c) => a + (c.reabastecimientoBs || 0), 0);
     const totalReabUSD = filteredSales.reduce((a, c) => {
-      const r = c.tasaCambio > 0 ? c.tasaCambio : tasaDolarActual;
-      return a + (r > 0 ? c.reabastecimientoBs / r : 0);
+      const saleUSD = c.totalVentaUSD || 0;
+      const pct = c.reabastecimientoPorcentaje !== undefined ? c.reabastecimientoPorcentaje : 0.453;
+      return a + saleUSD * pct;
     }, 0);
 
-    const totalMamaBs = filteredSales.reduce((a, c) => a + c.pagoMamaBs, 0);
+    const totalMamaBs = filteredSales.reduce((a, c) => a + (c.pagoMamaBs || 0), 0);
     const totalMamaUSD = filteredSales.reduce((a, c) => {
-      const r = c.tasaCambio > 0 ? c.tasaCambio : tasaDolarActual;
-      return a + (r > 0 ? c.pagoMamaBs / r : 0);
+      const saleUSD = c.totalVentaUSD || 0;
+      const pct = c.pagoMamaPorcentaje !== undefined ? c.pagoMamaPorcentaje : 0.118;
+      return a + saleUSD * pct;
     }, 0);
 
-    const totalLuzGasBs = filteredSales.reduce((a, c) => a + c.luzGasBs, 0);
+    const totalLuzGasBs = filteredSales.reduce((a, c) => a + (c.luzGasBs || 0), 0);
     const totalLuzGasUSD = filteredSales.reduce((a, c) => {
-      const r = c.tasaCambio > 0 ? c.tasaCambio : tasaDolarActual;
-      return a + (r > 0 ? c.luzGasBs / r : 0);
+      const saleUSD = c.totalVentaUSD || 0;
+      const pct = c.luzGasPorcentaje !== undefined ? c.luzGasPorcentaje : 0.003;
+      return a + saleUSD * pct;
     }, 0);
 
-    const totalGananciaBs = filteredSales.reduce((a, c) => a + c.gananciaLimpiaBs, 0);
+    const totalGananciaBs = filteredSales.reduce((a, c) => a + (c.gananciaLimpiaBs || 0), 0);
     const totalGananciaUSD = filteredSales.reduce((a, c) => {
-      const r = c.tasaCambio > 0 ? c.tasaCambio : tasaDolarActual;
-      return a + (r > 0 ? c.gananciaLimpiaBs / r : 0);
+      const saleUSD = c.totalVentaUSD || 0;
+      const pct = c.gananciaLimpiaPorcentaje !== undefined ? c.gananciaLimpiaPorcentaje : 0.426;
+      return a + saleUSD * pct;
     }, 0);
 
     return {
@@ -335,9 +339,9 @@ export const SalesTable: React.FC<SalesTableProps> = ({
       totalLuzGasUSD,
       totalGananciaBs,
       totalGananciaUSD,
-      totalCantidad: filteredSales.reduce((a, c) => a + c.cantidad, 0),
+      totalCantidad: filteredSales.reduce((a, c) => a + (c.cantidad || 0), 0),
     };
-  }, [filteredSales, tasaDolarActual]);
+  }, [filteredSales]);
 
   return (
     <div className="space-y-4">

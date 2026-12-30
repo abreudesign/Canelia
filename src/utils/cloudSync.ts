@@ -5,6 +5,7 @@ import {
   deleteDoc, 
   onSnapshot, 
   writeBatch,
+  getDoc,
   getDocs
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -737,15 +738,48 @@ export async function bulkUploadAddOnsToCloud(addons: AddOn[], userId?: string):
   }
 }
 
-export async function saveDebtsToCloud(debts: CustomerDebt[]): Promise<void> {
+export async function saveDebtsToCloud(
+  debts: CustomerDebt[],
+  options?: { deletedIds?: string[] }
+): Promise<void> {
   if (_cloudQuotaExhausted) return;
   try {
     const ref = doc(db, SETTINGS_COLLECTION, 'customerDebts');
+    const deletedSet = new Set(options?.deletedIds || []);
+    const mergedMap = new Map<string, CustomerDebt>();
+
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const data = snap.data() as { items?: CustomerDebt[] };
+        if (Array.isArray(data?.items)) {
+          for (const item of data.items) {
+            if (item && item.id && !deletedSet.has(item.id)) {
+              mergedMap.set(item.id, item);
+            }
+          }
+        }
+      }
+    } catch {
+      // If read fails offline, fall back to writing local items directly
+    }
+
+    for (const localItem of debts || []) {
+      if (!localItem || !localItem.id || deletedSet.has(localItem.id)) continue;
+      const existing = mergedMap.get(localItem.id);
+      if (!existing || (localItem.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        mergedMap.set(localItem.id, localItem);
+      }
+    }
+
+    const mergedList = Array.from(mergedMap.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
     const cleanPayload = sanitizeForFirestore({
-      items: debts,
+      items: mergedList,
       updatedAt: Date.now(),
     });
-    await setDoc(ref, cleanPayload);
+    await setDoc(ref, cleanPayload, { merge: true });
   } catch (err) {
     if (isQuotaExhaustedError(err)) {
       setCloudQuotaExhausted(true);
@@ -774,15 +808,45 @@ export function subscribeToCloudDebts(
   }
 }
 
-export async function saveObservedPricesToCloud(items: SupplierObservedPrice[]): Promise<void> {
+export async function saveObservedPricesToCloud(
+  items: SupplierObservedPrice[],
+  options?: { deletedIds?: string[] }
+): Promise<void> {
   if (_cloudQuotaExhausted) return;
   try {
     const ref = doc(db, SETTINGS_COLLECTION, 'supplierPriceWatch');
+    const deletedSet = new Set(options?.deletedIds || []);
+    const mergedMap = new Map<string, SupplierObservedPrice>();
+
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const data = snap.data() as { items?: SupplierObservedPrice[] };
+        if (Array.isArray(data?.items)) {
+          for (const item of data.items) {
+            if (item && item.id && !deletedSet.has(item.id)) {
+              mergedMap.set(item.id, { ...item, esCompraReal: false as const });
+            }
+          }
+        }
+      }
+    } catch {
+      // If read fails offline, fall back to writing local items directly
+    }
+
+    for (const localItem of items || []) {
+      if (!localItem || !localItem.id || deletedSet.has(localItem.id)) continue;
+      mergedMap.set(localItem.id, { ...localItem, esCompraReal: false as const });
+    }
+
+    const mergedList = Array.from(mergedMap.values()).sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
     const cleanPayload = sanitizeForFirestore({
-      items: (items || []).map((it) => ({ ...it, esCompraReal: false as const })),
+      items: mergedList,
       updatedAt: Date.now(),
     });
-    await setDoc(ref, cleanPayload);
+    await setDoc(ref, cleanPayload, { merge: true });
   } catch (err) {
     if (isQuotaExhaustedError(err)) {
       setCloudQuotaExhausted(true);

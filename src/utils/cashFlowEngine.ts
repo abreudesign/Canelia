@@ -103,10 +103,8 @@ export function getPreviousMonth(year: number, month: number): { year: number; m
 
 export function getExpensesForMonth(expenses: ExpenseItem[], year: number, month: number): ExpenseItem[] {
   return expenses.filter((e) => {
-    const parts = (e.fecha || '').split('-');
-    const expYear = parseInt(parts[0], 10);
-    const expMonth = parseInt(parts[1], 10);
-    return expYear === year && expMonth === month;
+    const parsed = parseYearMonth(e.fecha);
+    return parsed.year === year && parsed.month === month;
   });
 }
 

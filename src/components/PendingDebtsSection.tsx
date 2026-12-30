@@ -91,8 +91,8 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
   }, [debts]);
 
   // Sync debts bidirectionally with Firestore settings/customerDebts so Telegram matches web exactly
-  const persistDebtsToCloud = (nextList: CustomerDebt[]) => {
-    saveDebtsToCloud(nextList).catch((err) => {
+  const persistDebtsToCloud = (nextList: CustomerDebt[], deletedIds?: string[]) => {
+    saveDebtsToCloud(nextList, deletedIds ? { deletedIds } : undefined).catch((err) => {
       console.warn('[DebtsSync] Could not sync debts to cloud:', err);
     });
   };
@@ -251,7 +251,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     setFormFecha(debt.fecha);
     setFormNotas(debt.notas || '');
     setFormAbonoInicialUSD(debt.montoAbonadoUSD ? debt.montoAbonadoUSD.toString() : '');
-    setFormTasaEuro(debt.tasaCambio && debt.tasaCambio > 820 ? debt.tasaCambio : (tasaEuroActual || 865));
+    setFormTasaEuro(debt.tasaCambio && debt.tasaCambio > 0 ? debt.tasaCambio : (tasaEuroActual || 1));
     setFormItems(
       debt.items && debt.items.length > 0
         ? debt.items
@@ -265,19 +265,25 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     if (!formCliente.trim()) return;
     if (formItems.length === 0) return;
 
-    const tasa = formTasaEuro > 0 ? formTasaEuro : (tasaEuroActual || 865);
+    const tasa = formTasaEuro > 0 ? formTasaEuro : (tasaEuroActual || 1);
     const totalUSD = formTotalUSD;
     const totalBs = Number((totalUSD * tasa).toFixed(2));
 
     const abonoInicial = parseFloat(formAbonoInicialUSD) || 0;
-    const initialPayments: DebtPayment[] = editingDebt ? editingDebt.pagos : [];
+    const initialPayments: DebtPayment[] = editingDebt
+      ? [...(Array.isArray(editingDebt.pagos) ? editingDebt.pagos : [])]
+      : [];
 
     let totalAbonadoUSD = 0;
     let totalAbonadoBs = 0;
 
     if (editingDebt) {
-      totalAbonadoUSD = editingDebt.montoAbonadoUSD;
-      totalAbonadoBs = Number((editingDebt.montoAbonadoUSD * tasa).toFixed(2));
+      totalAbonadoUSD = editingDebt.montoAbonadoUSD || 0;
+      const historicalPaidBs = initialPayments.reduce((sum, p) => sum + (Number(p?.montoBs) || 0), 0);
+      totalAbonadoBs =
+        historicalPaidBs > 0
+          ? Number(historicalPaidBs.toFixed(2))
+          : Number((editingDebt.montoAbonadoBs ?? totalAbonadoUSD * tasa).toFixed(2));
     } else if (abonoInicial > 0) {
       totalAbonadoUSD = abonoInicial;
       totalAbonadoBs = Number((abonoInicial * tasa).toFixed(2));
@@ -353,7 +359,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     const amountUSD = parseFloat(paymentAmountUSD);
     if (!amountUSD || amountUSD <= 0) return;
 
-    const tasa = (debtToPay.tasaCambio && debtToPay.tasaCambio > 820) ? debtToPay.tasaCambio : (tasaEuroActual || 865);
+    const tasa = debtToPay.tasaCambio && debtToPay.tasaCambio > 0 ? debtToPay.tasaCambio : (tasaEuroActual || 1);
     const amountBs = Number((amountUSD * tasa).toFixed(2));
 
     const newPayment: DebtPayment = {
@@ -366,9 +372,14 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       createdAt: Date.now(),
     };
 
-    const updatedPagos = [...debtToPay.pagos, newPayment];
-    const newTotalAbonadoUSD = Number((debtToPay.montoAbonadoUSD + amountUSD).toFixed(2));
-    const newTotalAbonadoBs = Number((newTotalAbonadoUSD * tasa).toFixed(2));
+    const existingPagos = Array.isArray(debtToPay.pagos) ? debtToPay.pagos : [];
+    const updatedPagos = [...existingPagos, newPayment];
+    const newTotalAbonadoUSD = Number(((debtToPay.montoAbonadoUSD || 0) + amountUSD).toFixed(2));
+    const prevPaidBs =
+      typeof debtToPay.montoAbonadoBs === 'number' && debtToPay.montoAbonadoBs >= 0
+        ? debtToPay.montoAbonadoBs
+        : existingPagos.reduce((sum, p) => sum + (Number(p?.montoBs) || 0), 0);
+    const newTotalAbonadoBs = Number((prevPaidBs + amountBs).toFixed(2));
     const newSaldoUSD = Math.max(0, Number((debtToPay.totalUSD - newTotalAbonadoUSD).toFixed(2)));
     const newSaldoBs = Math.max(0, Number((newSaldoUSD * tasa).toFixed(2)));
 
@@ -399,7 +410,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
     markDebtAsDeleted(id);
     setDebts((prev) => {
       const next = prev.filter((d) => d.id !== id);
-      persistDebtsToCloud(next);
+      persistDebtsToCloud(next, [id]);
       return next;
     });
     setDebtToDelete(null);
@@ -407,7 +418,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
 
   const handleMarkAsFullyPaid = (debt: CustomerDebt) => {
     if (debt.saldoPendienteUSD <= 0.01) return;
-    const tasa = (debt.tasaCambio && debt.tasaCambio > 820) ? debt.tasaCambio : (tasaEuroActual || 865);
+    const tasa = debt.tasaCambio && debt.tasaCambio > 0 ? debt.tasaCambio : (tasaEuroActual || 1);
     const remainingUSD = debt.saldoPendienteUSD;
     const remainingBs = Number((remainingUSD * tasa).toFixed(2));
 
@@ -421,11 +432,17 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
       createdAt: Date.now(),
     };
 
+    const existingPagos = Array.isArray(debt.pagos) ? debt.pagos : [];
+    const prevPaidBs =
+      typeof debt.montoAbonadoBs === 'number' && debt.montoAbonadoBs >= 0
+        ? debt.montoAbonadoBs
+        : existingPagos.reduce((sum, p) => sum + (Number(p?.montoBs) || 0), 0);
+
     const updated: CustomerDebt = {
       ...debt,
-      pagos: [...debt.pagos, quickPayment],
+      pagos: [...existingPagos, quickPayment],
       montoAbonadoUSD: debt.totalUSD,
-      montoAbonadoBs: Number((debt.totalUSD * tasa).toFixed(2)),
+      montoAbonadoBs: Number((prevPaidBs + remainingBs).toFixed(2)),
       saldoPendienteUSD: 0,
       saldoPendienteBs: 0,
       estado: 'pagado',

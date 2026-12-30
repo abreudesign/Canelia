@@ -75,9 +75,8 @@ import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { SummaryCards } from './components/SummaryCards';
 import { SalesTable } from './components/SalesTable';
-import { recalculateAllRecipes, recalculateRecipeCosts, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
+import { recalculateAllRecipes, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
 import { buildCatalogItemFromRecipe, findLinkedCatalogProduct, getSuggestedRecipePriceUSD } from './utils/recipeToCatalog';
-import { INITIAL_RECIPES, BATCH_20261126_EXPENSES, BATCH_20261126_RELINK_MAP } from './data/initialData';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
 import type { RecipeToCatalogEntry } from './components/RecipeToCatalogModal';
 import { MotionConfig } from 'motion/react';
@@ -225,6 +224,8 @@ export default function App() {
 
   const currentUserUidRef = useRef<string | undefined>(undefined);
   currentUserUidRef.current = currentUser?.uid;
+  const recipesRef = useRef<Recipe[]>(recipes);
+  recipesRef.current = recipes;
   const lastTelegramSyncFingerprintRef = useRef<string>('');
   const recentToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -422,27 +423,6 @@ export default function App() {
       }
       localStorage.setItem('ventas_initial_expenses_synced', 'true');
 
-      const batchCloudExpSeeded = localStorage.getItem('canelia_batch_20261126_cloud_expenses_v1') === 'true';
-      if (!batchCloudExpSeeded) {
-        const existingExpIds = new Set(activeExpenses.map((e) => e.id));
-        const missingBatchExpenses = BATCH_20261126_EXPENSES.filter(
-          (exp) => !existingExpIds.has(exp.id) && !deletedExpenseIds.has(exp.id)
-        );
-        if (missingBatchExpenses.length > 0) {
-          activeExpenses.unshift(...missingBatchExpenses);
-          missingBatchExpenses.forEach((exp) => {
-            saveExpenseToCloud(exp, activeUid).catch((err) => {
-              if (isQuotaExhaustedError(err)) {
-                setCloudSyncStatus('quota-exhausted');
-              } else {
-                console.error(`Error seeding ${exp.nombre} expense to cloud:`, err);
-              }
-            });
-          });
-        }
-        localStorage.setItem('canelia_batch_20261126_cloud_expenses_v1', 'true');
-      }
-
       activeExpenses.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setExpenses(activeExpenses);
       saveExpensesToStorage(activeExpenses);
@@ -527,293 +507,6 @@ export default function App() {
         }
       }
       localStorage.setItem('canelia_initial_recipes_synced', 'true');
-
-      const cloudSeedConfigs = [
-        { id: 'rec-roles-canela-16', key: 'canelia_roles_canela_cloud_seeded_v1' },
-        { id: 'rec-galletas-craqueladas-22', key: 'canelia_galletas_craqueladas_cloud_seeded_v1' },
-        { id: 'rec-borek-empanada-turca', key: 'canelia_borek_cloud_seeded_v1' },
-        { id: 'rec-torta-fria-fresa', key: 'canelia_torta_fria_fresa_cloud_seeded_v1' },
-        { id: 'rec-torta-tres-leches', key: 'canelia_torta_tres_leches_cloud_seeded_v1' },
-        { id: 'prep-crema-pastelera-fresas', key: 'canelia_prep_crema_pastelera_cloud_seeded_v1' },
-        { id: 'prep-nevado', key: 'canelia_prep_nevado_cloud_seeded_v1' },
-        { id: 'prep-almibar', key: 'canelia_prep_almibar_cloud_seeded_v1' },
-        { id: 'prep-bizcocho', key: 'canelia_prep_bizcocho_cloud_seeded_v1' },
-      ];
-
-      const currentExp = loadExpensesFromStorage();
-      for (const { id, key } of cloudSeedConfigs) {
-        const seedRecipe = INITIAL_RECIPES.find((r) => r.id === id);
-        const alreadyCloudSeeded = localStorage.getItem(key) === 'true';
-        if (
-          seedRecipe &&
-          !alreadyCloudSeeded &&
-          !deletedIds.has(seedRecipe.id) &&
-          !activeRecipes.some((r) => r.id === seedRecipe.id)
-        ) {
-          const calculatedSeed = recalculateRecipeCosts(seedRecipe, currentExp, defaultTasa || tasaDolarActual);
-          activeRecipes.unshift(calculatedSeed);
-          localStorage.setItem(key, 'true');
-          saveRecipeToCloud(calculatedSeed, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error(`Error seeding ${seedRecipe.nombre} recipe to cloud:`, err);
-            }
-          });
-        }
-      }
-
-      const galletasSeed = INITIAL_RECIPES.find((r) => r.id === 'rec-galletas-craqueladas-22');
-      const galletasCloudProjSeeded = localStorage.getItem('canelia_galletas_cloud_proj_v2') === 'true';
-      if (galletasSeed?.proyeccionPrecios && !galletasCloudProjSeeded) {
-        const existingIdx = activeRecipes.findIndex((r) => r.id === galletasSeed.id);
-        if (existingIdx !== -1 && (!activeRecipes[existingIdx].proyeccionPrecios || activeRecipes[existingIdx].proyeccionPrecios!.length === 0)) {
-          const upgraded: Recipe = {
-            ...activeRecipes[existingIdx],
-            proyeccionPrecios: galletasSeed.proyeccionPrecios,
-            updatedAt: Date.now(),
-          };
-          activeRecipes[existingIdx] = upgraded;
-          saveRecipeToCloud(upgraded, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error updating Galletas Craqueladas price projection to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_galletas_cloud_proj_v2', 'true');
-      }
-
-      const batchCloudRelinked = localStorage.getItem('canelia_batch_20261126_cloud_relink_v1') === 'true';
-      if (!batchCloudRelinked) {
-        const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
-        const combinedExp = [
-          ...BATCH_20261126_EXPENSES,
-          ...currentExp.filter((e) => !batchIds.has(e.id)),
-        ];
-        const relinkedToSync: Recipe[] = [];
-
-        for (let i = 0; i < activeRecipes.length; i++) {
-          const rec = activeRecipes[i];
-          let touched = false;
-          const nextIngs = (rec.ingredientes || []).map((ing) => {
-            const nextId = ing.matchedExpenseId ? BATCH_20261126_RELINK_MAP[ing.matchedExpenseId] : undefined;
-            if (nextId && nextId !== ing.matchedExpenseId) {
-              touched = true;
-              return { ...ing, matchedExpenseId: nextId };
-            }
-            return ing;
-          });
-          if (touched) {
-            const recalculated = recalculateRecipeCosts(
-              { ...rec, ingredientes: nextIngs },
-              combinedExp,
-              defaultTasa || tasaDolarActual
-            );
-            activeRecipes[i] = recalculated;
-            relinkedToSync.push(recalculated);
-          }
-        }
-
-        if (relinkedToSync.length > 0) {
-          bulkUploadRecipesToCloud(relinkedToSync, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error syncing relinked batch recipe prices to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_batch_20261126_cloud_relink_v1', 'true');
-      }
-
-      const zanahoriaCloudUpdated = localStorage.getItem('canelia_zanahoria_nueces_45g_cloud_v1') === 'true';
-      if (!zanahoriaCloudUpdated) {
-        const zIdx = activeRecipes.findIndex(
-          (r) =>
-            r.id === 'recipe-1794637240198-lnts4' ||
-            (r.nombre || '').toLowerCase().includes('zanahoria')
-        );
-        if (zIdx !== -1) {
-          const zRecipe = activeRecipes[zIdx];
-          let zTouched = false;
-          const nextZIngs = (zRecipe.ingredientes || []).map((ing) => {
-            if (
-              (ing.id === 'ing-1794637521074-tmoxa' || /nueces|nuez/i.test(ing.nombreInsumo || '')) &&
-              ing.cantidadConsumo !== 45
-            ) {
-              zTouched = true;
-              return { ...ing, cantidadConsumo: 45 };
-            }
-            return ing;
-          });
-          if (zTouched) {
-            const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
-            const combinedExp = [
-              ...BATCH_20261126_EXPENSES,
-              ...currentExp.filter((e) => !batchIds.has(e.id)),
-            ];
-            const recalculatedZ = recalculateRecipeCosts(
-              { ...zRecipe, ingredientes: nextZIngs },
-              combinedExp,
-              defaultTasa || tasaDolarActual
-            );
-            activeRecipes[zIdx] = recalculatedZ;
-            saveRecipeToCloud(recalculatedZ, activeUid).catch((err) => {
-              if (isQuotaExhaustedError(err)) {
-                setCloudSyncStatus('quota-exhausted');
-              } else {
-                console.error('Error syncing Torta de Zanahoria 45g nueces to cloud:', err);
-              }
-            });
-          }
-          localStorage.setItem('canelia_zanahoria_nueces_45g_cloud_v1', 'true');
-        }
-      }
-
-      const decimalCloudRecalc = localStorage.getItem('canelia_decimal_recalc_cloud_v1') === 'true';
-      if (!decimalCloudRecalc) {
-        const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
-        const combinedExp = [
-          ...BATCH_20261126_EXPENSES,
-          ...currentExp.filter((e) => !batchIds.has(e.id)),
-        ];
-        const recalcToSync: Recipe[] = [];
-
-        for (let i = 0; i < activeRecipes.length; i++) {
-          const rec = activeRecipes[i];
-          if (rec.id === 'recipe-1794637240198-lnts4' || (rec.nombre || '').toLowerCase().includes('zanahoria')) {
-            const recalculated = recalculateRecipeCosts(rec, combinedExp, defaultTasa || tasaDolarActual);
-            if (Math.abs((recalculated.costoTotalProduccionUSD || 0) - (rec.costoTotalProduccionUSD || 0)) > 0.005) {
-              activeRecipes[i] = recalculated;
-              recalcToSync.push(recalculated);
-            }
-          } else if (rec.id === 'rec-galletas-craqueladas-22') {
-            let glassTouched = false;
-            const nextIngs = (rec.ingredientes || []).map((ing) => {
-              if (/glass/i.test(ing.nombreInsumo || '') && ing.matchedExpenseId === 'exp-tg-d_ta2bbq4om-8') {
-                glassTouched = true;
-                return { ...ing, matchedExpenseId: 'exp-1793819928949-urfio' };
-              }
-              return ing;
-            });
-            if (glassTouched) {
-              const recalculated = recalculateRecipeCosts(
-                { ...rec, ingredientes: nextIngs },
-                combinedExp,
-                defaultTasa || tasaDolarActual
-              );
-              activeRecipes[i] = recalculated;
-              recalcToSync.push(recalculated);
-            }
-          }
-        }
-
-        if (recalcToSync.length > 0) {
-          bulkUploadRecipesToCloud(recalcToSync, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error syncing decimal/glass recipe recalculations to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_decimal_recalc_cloud_v1', 'true');
-      }
-
-      const borekCloudPricesV3 = localStorage.getItem('canelia_borek_prices_cloud_v3') === 'true';
-      const borekSeedV3 = INITIAL_RECIPES.find((r) => r.id === 'rec-borek-empanada-turca');
-      if (borekSeedV3 && !borekCloudPricesV3 && !deletedIds.has(borekSeedV3.id)) {
-        const bIdx = activeRecipes.findIndex((r) => r.id === borekSeedV3.id);
-        if (bIdx === -1 || (activeRecipes[bIdx].ingredientes?.length || 0) < 17) {
-          const batchIds = new Set(BATCH_20261126_EXPENSES.map((e) => e.id));
-          const combinedExp = [
-            ...BATCH_20261126_EXPENSES,
-            ...currentExp.filter((e) => !batchIds.has(e.id)),
-          ];
-          const recalcBorek = recalculateRecipeCosts(
-            {
-              ...borekSeedV3,
-              createdAt: bIdx !== -1 ? (activeRecipes[bIdx].createdAt || borekSeedV3.createdAt) : borekSeedV3.createdAt,
-            },
-            combinedExp,
-            defaultTasa || tasaDolarActual
-          );
-          if (bIdx === -1) {
-            activeRecipes.unshift(recalcBorek);
-          } else {
-            activeRecipes[bIdx] = recalcBorek;
-          }
-          saveRecipeToCloud(recalcBorek, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error syncing Börek v3 sheet to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_borek_prices_cloud_v3', 'true');
-      }
-
-      const borekCloudProjSeeded = localStorage.getItem('canelia_borek_cloud_proj_v1') === 'true';
-      if (borekSeedV3?.proyeccionPrecios && !borekCloudProjSeeded) {
-        const existingBorekIdx = activeRecipes.findIndex((r) => r.id === borekSeedV3.id);
-        if (
-          existingBorekIdx !== -1 &&
-          (!activeRecipes[existingBorekIdx].proyeccionPrecios || activeRecipes[existingBorekIdx].proyeccionPrecios!.length === 0)
-        ) {
-          const porc = activeRecipes[existingBorekIdx].rendimientoPorciones || 8;
-          const upgradedBorek: Recipe = {
-            ...activeRecipes[existingBorekIdx],
-            proyeccionPrecios: borekSeedV3.proyeccionPrecios.map((sc) => ({
-              ...sc,
-              unidadesVenta: porc,
-              sublabel: `${porc} porciones ($${(porc * sc.precioUnitarioUSD).toFixed(2)} bandeja)`,
-            })),
-            updatedAt: Date.now(),
-          };
-          activeRecipes[existingBorekIdx] = upgradedBorek;
-          saveRecipeToCloud(upgradedBorek, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error updating Börek price projection to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_borek_cloud_proj_v1', 'true');
-      }
-
-      const rolesSeedForProj = INITIAL_RECIPES.find((r) => r.id === 'rec-roles-canela-16');
-      const rolesCloudProjSeeded = localStorage.getItem('canelia_roles_cloud_proj_v1') === 'true';
-      if (rolesSeedForProj?.proyeccionPrecios && !rolesCloudProjSeeded) {
-        const existingRolesIdx = activeRecipes.findIndex((r) => r.id === rolesSeedForProj.id);
-        if (
-          existingRolesIdx !== -1 &&
-          (!activeRecipes[existingRolesIdx].proyeccionPrecios || activeRecipes[existingRolesIdx].proyeccionPrecios!.length === 0)
-        ) {
-          const porc = activeRecipes[existingRolesIdx].rendimientoPorciones || 16;
-          const upgradedRoles: Recipe = {
-            ...activeRecipes[existingRolesIdx],
-            proyeccionPrecios: rolesSeedForProj.proyeccionPrecios.map((sc) => ({
-              ...sc,
-              unidadesVenta: porc,
-              sublabel: `${porc} roles ($${(porc * sc.precioUnitarioUSD).toFixed(2)} bandeja)`,
-            })),
-            updatedAt: Date.now(),
-          };
-          activeRecipes[existingRolesIdx] = upgradedRoles;
-          saveRecipeToCloud(upgradedRoles, activeUid).catch((err) => {
-            if (isQuotaExhaustedError(err)) {
-              setCloudSyncStatus('quota-exhausted');
-            } else {
-              console.error('Error updating Roles de Canela price projection to cloud:', err);
-            }
-          });
-        }
-        localStorage.setItem('canelia_roles_cloud_proj_v1', 'true');
-      }
 
       activeRecipes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setRecipes(activeRecipes);
@@ -1005,7 +698,7 @@ export default function App() {
         },
         config,
         addOns,
-        recipes
+        recipesRef.current
       );
     };
 
@@ -1026,7 +719,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onWake);
       window.removeEventListener('focus', onWake);
     };
-  }, [telegramConfig, catalog, addOns, recipes, defaultTasa, config, sheetsConfig, showRecentSaleToast]);
+  }, [telegramConfig, catalog, addOns, defaultTasa, config, sheetsConfig, showRecentSaleToast]);
 
   // Save to storage whenever sales change
   const updateSales = (newSales: Sale[]) => {
@@ -1350,7 +1043,7 @@ export default function App() {
     setObservedPrices(updated);
     saveObservedPricesToStorage(updated);
 
-    saveObservedPricesToCloud(updated).catch((err) => {
+    saveObservedPricesToCloud(updated, { deletedIds: [id] }).catch((err) => {
       if (isQuotaExhaustedError(err)) {
         setCloudSyncStatus('quota-exhausted');
       } else {

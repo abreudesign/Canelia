@@ -490,13 +490,29 @@ export function getMonthName(monthNumber: number): string {
   return MONTH_NAMES_ES[monthNumber - 1] || `Mes ${monthNumber}`;
 }
 
-export function parseYearMonth(dateStr: string): { year: number; month: number; day: number } {
-  const parts = dateStr.split('-');
-  return {
-    year: parseInt(parts[0] || '2026', 10),
-    month: parseInt(parts[1] || '1', 10),
-    day: parseInt(parts[2] || '1', 10),
-  };
+export function parseYearMonth(dateStr?: string): { year: number; month: number; day: number } {
+  const clean = (dateStr || '').trim();
+  if (!clean) return { year: 0, month: 0, day: 0 };
+
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return {
+      year: parseInt(isoMatch[1], 10),
+      month: parseInt(isoMatch[2], 10),
+      day: parseInt(isoMatch[3], 10),
+    };
+  }
+
+  const latamMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (latamMatch) {
+    return {
+      year: parseInt(latamMatch[3], 10),
+      month: parseInt(latamMatch[2], 10),
+      day: parseInt(latamMatch[1], 10),
+    };
+  }
+
+  return { year: 0, month: 0, day: 0 };
 }
 
 export function generateCSV(sales: Sale[], config: CostDistributionConfig, producerName?: string): string {

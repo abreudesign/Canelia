@@ -55,7 +55,7 @@ import {
   Supplier,
   SupplierObservedPrice
 } from '../types';
-import { formatBs, formatPercent, formatUSD, getCaracasTodayDate, MONTH_NAMES_ES } from '../utils/calculations';
+import { formatBs, formatPercent, formatUSD, getCaracasTodayDate, MONTH_NAMES_ES, parseYearMonth } from '../utils/calculations';
 import { fetchCurrentDolarVzlaRate } from '../utils/dolarVzlaApi';
 import { 
   detectRecipeIngredientForExpense, 
@@ -174,9 +174,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const filteredExpenses = useMemo(() => {
     return expenses.filter((item) => {
       // Date filter
-      const [yStr, mStr] = item.fecha.split('-');
-      const itemYear = parseInt(yStr, 10);
-      const itemMonth = parseInt(mStr, 10);
+      const { year: itemYear, month: itemMonth } = parseYearMonth(item.fecha);
 
       if (itemYear !== selectedYear) return false;
       if (selectedMonth !== 'all' && itemMonth !== selectedMonth) return false;
@@ -213,9 +211,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   // Expenses filtered strictly by selected period (month & year)
   const periodExpenses = useMemo(() => {
     return expenses.filter((item) => {
-      const [yStr, mStr] = item.fecha.split('-');
-      const itemYear = parseInt(yStr, 10);
-      const itemMonth = parseInt(mStr, 10);
+      const { year: itemYear, month: itemMonth } = parseYearMonth(item.fecha);
       if (itemYear !== selectedYear) return false;
       if (selectedMonth !== 'all' && itemMonth !== selectedMonth) return false;
       return true;
@@ -241,20 +237,23 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   // Aggregated totals for filtered expenses
   const metrics = useMemo(() => {
-    const totalGastosBs = periodExpenses.reduce((acc, curr) => acc + curr.costoBs, 0);
-    const totalGastosUSD = periodExpenses.reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const getSafeUSD = (curr: ExpenseItem) =>
+      curr.costoUSD > 0 ? curr.costoUSD : curr.tasaDolar > 0 ? curr.costoBs / curr.tasaDolar : 0;
+
+    const totalGastosBs = periodExpenses.reduce((acc, curr) => acc + (curr.costoBs || 0), 0);
+    const totalGastosUSD = periodExpenses.reduce((acc, curr) => acc + getSafeUSD(curr), 0);
 
     const reabItems = periodExpenses.filter((e) => e.tipo === 'reabastecimiento');
-    const reabastecimientoBs = reabItems.reduce((acc, curr) => acc + curr.costoBs, 0);
-    const reabastecimientoUSD = reabItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const reabastecimientoBs = reabItems.reduce((acc, curr) => acc + (curr.costoBs || 0), 0);
+    const reabastecimientoUSD = reabItems.reduce((acc, curr) => acc + getSafeUSD(curr), 0);
 
     const invItems = periodExpenses.filter((e) => e.tipo === 'inversion');
-    const inversionBs = invItems.reduce((acc, curr) => acc + curr.costoBs, 0);
-    const inversionUSD = invItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const inversionBs = invItems.reduce((acc, curr) => acc + (curr.costoBs || 0), 0);
+    const inversionUSD = invItems.reduce((acc, curr) => acc + getSafeUSD(curr), 0);
 
     const opItems = periodExpenses.filter((e) => e.tipo === 'operativo');
-    const operativoBs = opItems.reduce((acc, curr) => acc + curr.costoBs, 0);
-    const operativoUSD = opItems.reduce((acc, curr) => acc + curr.costoUSD, 0);
+    const operativoBs = opItems.reduce((acc, curr) => acc + (curr.costoBs || 0), 0);
+    const operativoUSD = opItems.reduce((acc, curr) => acc + getSafeUSD(curr), 0);
 
     return {
       totalGastosBs,
@@ -972,13 +971,9 @@ interface ExpensesTableProps {
 }
 
 const formatExpenseDateBanner = (fecha: string): string => {
-  const parts = fecha.split('-');
-  if (parts.length !== 3) return fecha;
-  const year = parts[0];
-  const monthIdx = parseInt(parts[1], 10) - 1;
-  const day = parseInt(parts[2], 10);
-  const monthName = MONTH_NAMES_ES[monthIdx];
-  if (!monthName || Number.isNaN(day)) return fecha;
+  const { year, month, day } = parseYearMonth(fecha);
+  const monthName = MONTH_NAMES_ES[month - 1];
+  if (!year || !monthName || !day) return fecha;
   return `${day} ${monthName.toUpperCase()} ${year}`;
 };
 
