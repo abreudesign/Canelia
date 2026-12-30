@@ -1176,7 +1176,9 @@ export function detectRecipeIngredientForExpense(
     { keywords: ['sal corona', 'sal refinada'], targetCandidate: 'Sal' },
     { keywords: ['canela', 'canela en polvo', 'canela molida'], targetCandidate: 'Canela en polvo' },
     { keywords: ['base de carton', 'carton dorado', 'bases de torta'], targetCandidate: 'Base de cartón dorada 24cm' },
-    { keywords: ['caja', 'empaque', 'acetato', 'domo'], targetCandidate: 'Caja protectora para torta' },
+    { keywords: ['domo', 'domos'], targetCandidate: 'Domo' },
+    { keywords: ['acetato'], targetCandidate: 'Acetato' },
+    { keywords: ['caja de carton', 'cajas de carton', 'caja protectora', 'caja de torta', 'cajas de torta'], targetCandidate: 'Caja protectora para torta' },
   ];
 
   for (const rule of keywordRules) {

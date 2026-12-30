@@ -52,6 +52,14 @@ export interface TelegramInlineKeyboardMarkup {
   inline_keyboard: TelegramInlineKeyboardButton[][];
 }
 
+export interface RecipeIngredientDelta {
+  nombre: string;
+  prevCostUSD: number;
+  newCostUSD: number;
+  deltaUSD: number;
+  expenseName?: string;
+}
+
 export interface RecipeChangeSummary {
   id: string;
   nombre: string;
@@ -60,6 +68,7 @@ export interface RecipeChangeSummary {
   prevMarginPct: number;
   newMarginPct: number;
   matchedIngredients: string[];
+  ingredientDeltas?: RecipeIngredientDelta[];
 }
 
 const VALID_EXPENSE_TYPES: ExpenseType[] = ['reabastecimiento', 'inversion', 'operativo'];
@@ -689,15 +698,16 @@ Reglas estrictas:
 5. NOMBRE CORTO, CANTIDAD Y UNIDAD:
    - En "nombre", escribe SOLO un nombre corto, limpio y directo (ej. "Harina Mary Todo Uso", "Huevos Tipo A El Tunal", "Leche San Simón"). NO incluyas códigos de barras, precios, descripciones largas ni textos de relleno del ticket.
    - Usa "unidad" en ['kg', 'g', 'litros', 'ml', 'unidades', 'paquete', 'carton30', 'bulto', 'pieza'].
+   - REGLA PARA PRODUCTOS EMPAQUETADOS EN TICKETS (CRÍTICA): si la factura dice "Unidades" o muestra un empaque con peso fijo (ej. "3,000 MAJAGUAS AZUCAR BLANCA 1KG · 3,000 Unidades x 940,55", "2,000 HARINA LEUDANTE 900GR · 2,000 Unidades", "2,000 LECHE EN POLVO 380 GR"), usa SIEMPRE cantidad=3, unidad="unidades", pesoOContenido="1 kg" (o cantidad=2, unidad="unidades", pesoOContenido="900 g"). NUNCA pongas unidad="kg" para empaques de 1 kg contados por unidad; reserva unidad="kg" o "g" solo para compras a granel/pesadas en balanza.
    - REGLA PARA HUEVOS (CRÍTICA): NUNCA pongas cantidad=30 junto con unidad="carton30" (eso significaría 30 cartones). Si compró 1 cartón de 30 huevos, usa cantidad=30 y unidad="unidades" con pesoOContenido="cartón (30 unidades)" (o bien cantidad=1 y unidad="carton30"). Si compró medio cartón, usa cantidad=15 y unidad="unidades" con pesoOContenido="medio cartón (15 u)". Si compró 12 huevos, usa cantidad=12 y unidad="unidades".
-   - Extrae el contenido neto en "pesoOContenido" solo si se ve o se indica de forma breve (ej. "900 g", "1 L", "cartón (30 unidades)").
+   - Extrae SIEMPRE el contenido neto en "pesoOContenido" cuando se vea en la factura o se indique (ej. "900 g", "380 g", "1 kg", "1 L", "cartón (30 unidades)").
    - Deja "notaItem" y "notasGenerales" vacíos a menos que exista un dato crítico (ej. "Sin IVA").
    - Si es un ingrediente cuyo peso/volumen exacto NO se distingue y hace falta confirmarlo, pon requiereVerificarPeso = true.
 6. CLASIFICACIÓN REPOSTERÍA VS COMPRA PERSONAL (esReposteriaSugerido):
    - Marca esReposteriaSugerido = true para insumos, ingredientes, empaques, decoración o utensilios de repostería.
    - Marca esReposteriaSugerido = false para artículos personales o del hogar no ligados al negocio (jabón de baño, detergente, champú, carne, pollo, refresco, papel higiénico, etc.).
    - NUNCA omitas artículos visibles en la factura: inclúyelos todos para que la usuaria los marque o desmarque en Telegram.
-7. VINCULACIÓN AL RECETARIO (ingredienteSugerido): Si corresponde a un insumo de repostería, sugiere el nombre más cercano de: [${ingredientListStr || 'Harina de trigo todo uso, Azúcar blanca, Huevos, Mantequilla sin sal, Leche líquida completa, Esencia de vainilla negra, Aceite vegetal'}], o vacío si no aplica.`;
+7. VINCULACIÓN AL RECETARIO (ingredienteSugerido): SOLO si categoriaInsumo === 'ingredientes', sugiere el nombre más cercano de: [${ingredientListStr || 'Harina de trigo todo uso, Azúcar blanca, Huevos, Mantequilla sin sal, Leche líquida completa, Esencia de vainilla negra, Aceite vegetal'}]. Si es empaque (caja, domo, bolsa, base de cartón, acetato, servilleta), decoración, equipamiento o servicio, deja ingredienteSugerido VACÍO ("").`;
 
   const parts: any[] = [];
   if (imageBase64) {
@@ -1224,36 +1234,51 @@ function normalizeEggExtractionFields(params: {
   return { cantidad, unidad, pesoOContenido };
 }
 
-export function formatExpenseUnitsLabel(cantidad: number, unidad?: string): string {
+export function formatExpenseUnitsLabel(
+  cantidad: number,
+  unidad?: string,
+  pesoOContenido?: string
+): string {
   const qty = Number(cantidad) > 0 ? Number(cantidad) : 1;
   const qtyStr = Number.isInteger(qty) ? String(qty) : Number(qty.toFixed(2)).toString();
   const u = normalizeText(unidad || 'unidades');
+  const pesoClean = (pesoOContenido || '').trim();
 
-  if (!u || u === 'unidades' || u === 'unidad' || u === 'u') {
-    return qty === 1 ? '1 unidad' : `${qtyStr} unidades`;
-  }
-  if (u === 'paquete' || u === 'paquetes') {
-    return qty === 1 ? '1 paquete' : `${qtyStr} paquetes`;
-  }
-  if (u === 'bulto' || u === 'bultos') {
-    return qty === 1 ? '1 bulto' : `${qtyStr} bultos`;
-  }
-  if (u === 'pieza' || u === 'piezas') {
-    return qty === 1 ? '1 pieza' : `${qtyStr} piezas`;
-  }
-  if (u === 'carton30' || u === 'carton') {
-    if (qty >= 6) {
-      return `${qtyStr} unidades`;
+  // Si la factura guardó "3 kg" con pesoOContenido "1 kg", mostrar "3 unidades · 1 kg" para claridad
+  if (pesoClean && (u === 'kg' || u === 'litros' || u === 'litro' || u === 'l')) {
+    const pesoNorm = normalizeText(pesoClean);
+    const isOneKgPack = u === 'kg' && /^1(?:\.0+)?\s*(?:kg|kilo)/.test(pesoNorm) && qty > 1;
+    const isOneLPack = (u === 'litros' || u === 'litro' || u === 'l') && /^1(?:\.0+)?\s*(?:l|lt|litro)/.test(pesoNorm) && qty > 1;
+    if (isOneKgPack || isOneLPack) {
+      return `${qtyStr} unidades · ${pesoClean}`;
     }
-    return qty === 1 ? '1 cartón (30 u)' : `${qtyStr} cartones (30 u)`;
   }
-  if (u === 'litros' || u === 'litro' || u === 'l') {
-    return qty === 1 ? '1 litro' : `${qtyStr} litros`;
+
+  let base = `${qtyStr} ${unidad || 'u'}`;
+  if (!u || u === 'unidades' || u === 'unidad' || u === 'u') {
+    base = qty === 1 ? '1 unidad' : `${qtyStr} unidades`;
+  } else if (u === 'paquete' || u === 'paquetes') {
+    base = qty === 1 ? '1 paquete' : `${qtyStr} paquetes`;
+  } else if (u === 'bulto' || u === 'bultos') {
+    base = qty === 1 ? '1 bulto' : `${qtyStr} bultos`;
+  } else if (u === 'pieza' || u === 'piezas') {
+    base = qty === 1 ? '1 pieza' : `${qtyStr} piezas`;
+  } else if (u === 'carton30' || u === 'carton') {
+    base = qty >= 6
+      ? `${qtyStr} unidades`
+      : qty === 1
+      ? '1 cartón (30 u)'
+      : `${qtyStr} cartones (30 u)`;
+  } else if (u === 'litros' || u === 'litro' || u === 'l') {
+    base = qty === 1 ? '1 litro' : `${qtyStr} litros`;
+  } else if (u === 'kg' || u === 'g' || u === 'ml') {
+    base = `${qtyStr} ${u}`;
   }
-  if (u === 'kg' || u === 'g' || u === 'ml') {
-    return `${qtyStr} ${u}`;
+
+  if (pesoClean && !normalizeText(base).includes(normalizeText(pesoClean))) {
+    return `${base} · ${pesoClean}`;
   }
-  return `${qtyStr} ${unidad}`;
+  return base;
 }
 
 export function buildConciseExpenseSummaryNote(params: {
@@ -1570,6 +1595,21 @@ function passesCrossCategoryGuard(expenseNorm: string, ingNorm: string): boolean
   ) {
     return false;
   }
+  const packagingTerms = ['caja', 'domo', 'empaque', 'bolsa', 'acetato', 'base de carton', 'carton', 'tarrina', 'vaso', 'bandeja', 'cinta', 'etiqueta', 'servilleta'];
+  const expIsPack = packagingTerms.some((t) => expenseNorm.includes(t));
+  const ingIsPack = packagingTerms.some((t) => ingNorm.includes(t));
+  if (expIsPack !== ingIsPack) {
+    return false;
+  }
+  if (expIsPack && ingIsPack) {
+    // Subtipo exacto de empaque: nunca mezclar caja con domo, base, bolsa o acetato
+    const packSubtype = ['caja', 'domo', 'acetato', 'bolsa', 'base', 'tarrina', 'vaso', 'cinta', 'etiqueta', 'servilleta'];
+    const expSub = packSubtype.find((t) => hasWord(expenseNorm, t) || hasWord(expenseNorm, `${t}s`));
+    const ingSub = packSubtype.find((t) => hasWord(ingNorm, t) || hasWord(ingNorm, `${t}s`));
+    if (expSub !== ingSub) {
+      return false;
+    }
+  }
   const ingIsYemaClara = ingNorm.includes('yema') || ingNorm.includes('clara');
   const expIsYemaClara = expenseNorm.includes('yema') || expenseNorm.includes('clara');
   if (ingIsYemaClara !== expIsYemaClara) {
@@ -1616,6 +1656,7 @@ export function applyConfirmedExpensesToRecipes(params: {
   });
 
   const matchedIngredientsByRecipeId = new Map<string, Set<string>>();
+  const ingredientDeltasByRecipeId = new Map<string, RecipeIngredientDelta[]>();
 
   const updatedRecipes = recipes.map((recipe) => {
     const effectiveTasa =
@@ -1625,6 +1666,10 @@ export function applyConfirmedExpensesToRecipes(params: {
     const nextIngredients = (recipe.ingredientes || []).map((ing) => {
       // Protect manually locked ingredients unless already linked via matchedExpenseId
       if (ing.origenPrecio === 'manual' && !ing.matchedExpenseId) {
+        return ing;
+      }
+      // Never auto-overwrite packaging items inside recipes from general expense tickets (e.g. a single cake box purchase != cake dome/packaging cost)
+      if (ing.categoriaItem === 'empaque') {
         return ing;
       }
 
@@ -1637,6 +1682,8 @@ export function applyConfirmedExpensesToRecipes(params: {
 
       for (const exp of newExpenses) {
         if (exp.tipo !== 'reabastecimiento') continue;
+        // Only raw edible/bakery ingredients should auto-update saved recipes (skip empaques, decoracion, equipamiento, servicios, otro)
+        if (exp.categoriaInsumo && exp.categoriaInsumo !== 'ingredientes') continue;
         const expNorm = normalizeText(exp.nombre || '');
         if (!expNorm || !passesCrossCategoryGuard(expNorm, ingNorm)) continue;
 
@@ -1680,6 +1727,20 @@ export function applyConfirmedExpensesToRecipes(params: {
         winningAnalysis.unitReferenceCostUSD,
         effectiveTasa
       );
+
+      const prevIngCost = Number(ing.costoTotalUSD || 0);
+      const newIngCost = Number(calc.costoTotalUSD || 0);
+      const ingDelta = Number((newIngCost - prevIngCost).toFixed(4));
+      if (!ingredientDeltasByRecipeId.has(recipe.id)) {
+        ingredientDeltasByRecipeId.set(recipe.id, []);
+      }
+      ingredientDeltasByRecipeId.get(recipe.id)!.push({
+        nombre: ing.nombreInsumo,
+        prevCostUSD: Number(prevIngCost.toFixed(2)),
+        newCostUSD: Number(newIngCost.toFixed(2)),
+        deltaUSD: ingDelta,
+        expenseName: winningExpense.nombre,
+      });
 
       return {
         ...ing,
@@ -1737,15 +1798,31 @@ export function applyConfirmedExpensesToRecipes(params: {
     const matched = matchedIngredientsByRecipeId.get(r.id);
     if (!matched || matched.size === 0) continue;
     const prev = beforeMap.get(r.id) || { prevCostUSD: 0, prevMarginPct: 0 };
+    const newCostUSD = Number((r.costoTotalProduccionUSD || 0).toFixed(2));
+    const newMarginPct = Number((r.margenGananciaPorcentaje || 0).toFixed(1));
+    const deltas = (ingredientDeltasByRecipeId.get(r.id) || []).filter(
+      (d) => Math.abs(d.deltaUSD) >= 0.005
+    );
+    deltas.sort((a, b) => Math.abs(b.deltaUSD) - Math.abs(a.deltaUSD));
+
+    // Guardar siempre el enlace actualizado en Firestore...
     modifiedRecipeDocs.push(r);
+
+    // ...pero SOLO mostrar en el mensaje de Telegram recetas que realmente variaron de costo o margen
+    const hasRealChange =
+      Math.abs(newCostUSD - prev.prevCostUSD) >= 0.01 ||
+      Math.abs(newMarginPct - prev.prevMarginPct) >= 0.1;
+    if (!hasRealChange) continue;
+
     changedRecipes.push({
       id: r.id,
       nombre: r.nombre,
       prevCostUSD: prev.prevCostUSD,
-      newCostUSD: Number((r.costoTotalProduccionUSD || 0).toFixed(2)),
+      newCostUSD,
       prevMarginPct: prev.prevMarginPct,
-      newMarginPct: Number((r.margenGananciaPorcentaje || 0).toFixed(1)),
+      newMarginPct,
       matchedIngredients: Array.from(matched),
+      ingredientDeltas: deltas,
     });
   }
 
@@ -1769,25 +1846,48 @@ export function formatTelegramExpenseConfirmationHtml(params: {
     .map((e) => {
       const bsStr = e.costoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const usdStr = e.costoUSD.toFixed(2);
-      const unitsLabel = formatExpenseUnitsLabel(e.cantidad, e.unidad);
+      const unitsLabel = formatExpenseUnitsLabel(e.cantidad, e.unidad, e.pesoOContenido);
       return `• <b>${escapeTelegramHtml(e.nombre)}</b> (${escapeTelegramHtml(unitsLabel)}) — <b>${bsStr} Bs.</b> ($${usdStr})`;
     })
     .join('\n');
 
+  const visibleChanges = changedRecipes.filter(
+    (r) =>
+      Math.abs(r.newCostUSD - r.prevCostUSD) >= 0.01 ||
+      Math.abs(r.newMarginPct - r.prevMarginPct) >= 0.1
+  );
+
   let recipesSection = '';
-  if (changedRecipes.length > 0) {
-    const recipeLines = changedRecipes.map((r) => {
+  if (visibleChanges.length > 0) {
+    const recipeLines = visibleChanges.map((r) => {
       const diff = Number((r.newCostUSD - r.prevCostUSD).toFixed(2));
-      const arrow = diff > 0 ? '📈' : diff < 0 ? '📉' : '🔄';
-      const costComparison =
-        Math.abs(diff) > 0.009
-          ? `$${r.prevCostUSD.toFixed(2)} → <b>$${r.newCostUSD.toFixed(2)}</b>`
-          : `$${r.newCostUSD.toFixed(2)} (sin variación)`;
-      return `${arrow} <b>${escapeTelegramHtml(r.nombre)}</b>: ${costComparison} <i>(Margen ${r.newMarginPct.toFixed(1)}%)</i>`;
+      const arrow = diff > 0 ? '📈' : '📉';
+      const costComparison = `$${r.prevCostUSD.toFixed(2)} → <b>$${r.newCostUSD.toFixed(2)}</b>`;
+      const marginDiff = Number((r.newMarginPct - r.prevMarginPct).toFixed(1));
+      const marginText =
+        Math.abs(marginDiff) >= 0.1
+          ? `Margen ${r.prevMarginPct.toFixed(1)}% → ${r.newMarginPct.toFixed(1)}%`
+          : `Margen ${r.newMarginPct.toFixed(1)}%`;
+
+      const deltas = (r.ingredientDeltas || []).filter((d) => Math.abs(d.deltaUSD) >= 0.005);
+      let causeLine = '';
+      if (deltas.length > 0) {
+        const parts = deltas.slice(0, 3).map((d) => {
+          const sign = d.deltaUSD > 0 ? '+' : '-';
+          const tag = d.deltaUSD > 0 ? 'sube costo' : 'baja costo';
+          return `${escapeTelegramHtml(d.nombre)}: ${sign}$${Math.abs(d.deltaUSD).toFixed(2)} (${tag})`;
+        });
+        causeLine = `\n   <i>└ ${parts.join(' · ')}</i>`;
+      } else if (r.matchedIngredients.length > 0) {
+        const names = r.matchedIngredients.slice(0, 3).map((n) => escapeTelegramHtml(n)).join(', ');
+        causeLine = `\n   <i>└ Por: ${names}</i>`;
+      }
+
+      return `${arrow} <b>${escapeTelegramHtml(r.nombre)}</b>: ${costComparison} <i>(${marginText})</i>${causeLine}`;
     });
-    recipesSection = `\n\n👩‍🍳 <b>Recetario Actualizado:</b>\n${recipeLines.join('\n')}`;
+    recipesSection = `\n\n👩‍🍳 <b>Recetario Actualizado (${visibleChanges.length}):</b>\n${recipeLines.join('\n')}`;
   } else {
-    recipesSection = `\n\n📒 <i>Sin cambios pendientes en el Recetario.</i>`;
+    recipesSection = `\n\n📒 <i>Sin variación de costos en el Recetario.</i>`;
   }
 
   const hasSupplier = Boolean(draft.proveedorId) || (Boolean(draft.proveedor) && draft.proveedor !== 'Sin proveedor' && draft.proveedor !== 'Por definir');
