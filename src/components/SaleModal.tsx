@@ -829,7 +829,7 @@ export const SaleModal: React.FC<SaleModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-slate-950/80 backdrop-blur-sm overscroll-contain"
       onClick={(e) => {
         // Background cannot be clicked to exit; user specified only X closes the window
         e.stopPropagation();

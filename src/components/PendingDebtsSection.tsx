@@ -958,7 +958,7 @@ export const PendingDebtsSection: React.FC<PendingDebtsSectionProps> = ({
 
       {/* Modal: Crear / Editar Deuda */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/70 backdrop-blur-xs overflow-y-auto overscroll-contain">
+        <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/70 backdrop-blur-xs overflow-y-auto overscroll-contain">
           <motion.div
             {...formA11y.dialogProps}
             {...modalPanelMotionProps}

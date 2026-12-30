@@ -7,13 +7,15 @@ import {
   CheckCircle2, 
   AlertCircle,
   Sparkles,
-  Globe
+  Globe,
+  ShieldCheck
 } from 'lucide-react';
 import { CostDistributionConfig } from '../types';
 import { DEFAULT_COST_CONFIG } from '../data/initialData';
 import { UIStyleMode, formatProducerLabel } from '../utils/storage';
 import { motion } from 'motion/react';
 import { modalPanelMotionProps, useModalAccessibility } from '../hooks/useModalAccessibility';
+import { SecuritySettingsPanel } from './SecuritySettingsPanel';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -26,6 +28,10 @@ interface SettingsModalProps {
   onSaveDefaultTasa?: (tasa: number) => void;
   uiStyle?: UIStyleMode;
   onToggleUIStyle?: () => void;
+  initialTab?: 'porcentajes' | 'general' | 'seguridad';
+  onLockNow?: () => void;
+  onLockConfigChanged?: (enabled: boolean) => void;
+  onBiometricBusyChange?: (busy: boolean) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -37,8 +43,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveProducerName,
   uiStyle = 'luminous',
   onToggleUIStyle,
+  initialTab = 'porcentajes',
+  onLockNow,
+  onLockConfigChanged,
+  onBiometricBusyChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<'porcentajes' | 'general'>('porcentajes');
+  const [activeTab, setActiveTab] = useState<'porcentajes' | 'general' | 'seguridad'>(initialTab);
   const { titleId, dialogProps } = useModalAccessibility({ isOpen, onClose });
 
   // Percentage states (as 0-100 values for easy user editing)
@@ -51,13 +61,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Synchronize when modal opens
   React.useEffect(() => {
     if (isOpen) {
+      setActiveTab(initialTab);
       setReabastecimientoPct((config.reabastecimiento * 100).toFixed(1));
       setPagoMamaPct((config.pagoMama * 100).toFixed(1));
       setLuzGasPct((config.luzGas * 100).toFixed(1));
       setGananciaLimpiaPct((config.gananciaLimpia * 100).toFixed(1));
       setDraftProducerName(producerName || '');
     }
-  }, [isOpen, config, producerName]);
+  }, [isOpen, initialTab, config, producerName]);
 
   if (!isOpen) return null;
 
@@ -98,7 +109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs overscroll-contain">
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/75 backdrop-blur-xs overscroll-contain">
       <motion.div
         {...dialogProps}
         {...modalPanelMotionProps}
@@ -129,11 +140,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Tab switcher */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f121a] px-5 sm:px-6 pt-2 gap-4 text-xs font-semibold shrink-0">
+        <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f121a] px-5 sm:px-6 pt-2 gap-4 text-xs font-semibold shrink-0 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('porcentajes')}
-            className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
+            className={`pb-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'porcentajes'
                 ? 'border-amber-600 text-amber-700 dark:border-[#F8801D] dark:text-[#F8801D]'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -144,13 +155,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('general')}
-            className={`pb-2.5 border-b-2 transition-colors cursor-pointer ${
+            className={`pb-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'general'
                 ? 'border-amber-600 text-amber-700 dark:border-[#F8801D] dark:text-[#F8801D]'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
             Apariencia y Sistema
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('seguridad')}
+            className={`pb-2.5 border-b-2 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+              activeTab === 'seguridad'
+                ? 'border-amber-600 text-amber-700 dark:border-[#F8801D] dark:text-[#F8801D]'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Seguridad (PIN)</span>
           </button>
         </div>
 
@@ -334,38 +357,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
+          {/* TAB 3: Seguridad (PIN / Face ID) */}
+          {activeTab === 'seguridad' && (
+            <SecuritySettingsPanel
+              onConfigChanged={onLockConfigChanged}
+              onLockNow={() => {
+                onClose();
+                onLockNow?.();
+              }}
+              onBiometricBusyChange={onBiometricBusyChange}
+            />
+          )}
+
         </form>
 
         {/* Pinned Footer Actions */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-[#292f42] bg-[#0f121a] flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Restablecer Valores
-          </button>
-
-          <div className="flex items-center gap-2">
+        {activeTab === 'seguridad' ? (
+          <div className="px-5 sm:px-6 py-3.5 border-t border-[#292f42] bg-[#0f121a] flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-slate-200 bg-[#1a1e28] hover:bg-[#242a38] border border-[#292f42] rounded-lg transition-colors cursor-pointer"
             >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              form="settings-modal-form"
-              disabled={!isSumValid}
-              className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              Guardar Configuración
+              Cerrar
             </button>
           </div>
-        </div>
+        ) : (
+          <div className="px-5 sm:px-6 py-3.5 border-t border-[#292f42] bg-[#0f121a] flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResetDefaults}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Restablecer Valores
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                form="settings-modal-form"
+                disabled={!isSumValid}
+                className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                Guardar Configuración
+              </button>
+            </div>
+          </div>
+        )}
 
       </motion.div>
     </div>

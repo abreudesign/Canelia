@@ -15,7 +15,8 @@ import {
   Bot,
   ChefHat,
   ShoppingBag,
-  Mic
+  Mic,
+  ShieldCheck
 } from 'lucide-react';
 import { ViewTab } from '../types';
 import { User } from '../firebase';
@@ -40,6 +41,8 @@ interface SidebarProps {
   onCloseMobile?: () => void;
   onOpenTelegramBot?: () => void;
   isTelegramConnected?: boolean;
+  onOpenSecurity?: () => void;
+  isAppLockConfigured?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -60,6 +63,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   onOpenTelegramBot,
   isTelegramConnected = false,
+  onOpenSecurity,
+  isAppLockConfigured = false,
 }) => {
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
 
@@ -158,8 +163,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const sidebarContent = (
     <div className="flex flex-col h-full select-none">
       {/* Top Header / Brand Logo & Collapse Toggle */}
-      <div className={`flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] transition-all duration-300 ${
-        isCollapsed ? 'p-3 flex-col gap-2' : 'px-4 py-4'
+      <div className={`shrink-0 flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] transition-all duration-300 ${
+        isCollapsed
+          ? 'px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex-col gap-2'
+          : 'pl-[max(1rem,env(safe-area-inset-left))] pr-12 md:pr-4 pb-4 pt-[calc(1rem+env(safe-area-inset-top))]'
       }`}>
         <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20 ring-1 ring-white/20">
@@ -177,11 +184,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Collapse / Expand Toggle Button */}
+        {/* Collapse / Expand Toggle Button (desktop only) */}
         <button
           type="button"
           onClick={onToggleCollapse}
-          className={`p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-all cursor-pointer ${
+          className={`hidden md:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-all cursor-pointer ${
             isCollapsed ? 'mt-1' : ''
           }`}
           title={isCollapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
@@ -196,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Main Navigation Items */}
-      <div className="flex-1 py-4 px-2.5 space-y-1.5 overflow-y-auto overflow-x-hidden">
+      <div className="flex-1 min-h-0 py-4 pl-[max(0.625rem,env(safe-area-inset-left))] pr-2.5 space-y-1.5 overflow-y-auto overflow-x-hidden overscroll-contain">
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           const Icon = item.icon;
@@ -272,7 +279,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Bottom Integrations & Settings Bar */}
-      <div className="p-2.5 border-t border-slate-200 dark:border-white/[0.08] space-y-1.5 bg-slate-50/50 dark:bg-black/20">
+      <div className="shrink-0 px-2.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-[max(0.625rem,env(safe-area-inset-left))] border-t border-slate-200 dark:border-white/[0.08] space-y-1.5 bg-slate-50/50 dark:bg-black/20">
         
         {/* Nube / Firebase Sync */}
         <div className="relative group">
@@ -507,6 +514,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
+        {/* Seguridad (PIN / Face ID) */}
+        {onOpenSecurity && (
+          <div className="relative group">
+            <button
+              type="button"
+              onClick={() => {
+                if (onCloseMobile) onCloseMobile();
+                onOpenSecurity();
+              }}
+              onMouseEnter={() => setHoveredItem('security')}
+              onMouseLeave={() => setHoveredItem(null)}
+              className={`w-full flex items-center gap-2.5 rounded-xl transition-all duration-200 cursor-pointer ${
+                isCollapsed ? 'justify-center p-2.5' : 'px-3 py-2 text-left'
+              } ${
+                isAppLockConfigured
+                  ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white border border-transparent'
+              }`}
+            >
+              <div className={`p-1.5 rounded-lg shrink-0 relative ${
+                isAppLockConfigured
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : 'text-slate-400 group-hover:text-amber-400'
+              }`}>
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+
+              {!isCollapsed && (
+                <div className="flex flex-col min-w-0 flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium truncate">
+                      Seguridad
+                    </span>
+                    {isAppLockConfigured && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-200 font-semibold border border-emerald-400/30">
+                        Activo
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400 truncate">
+                    {isAppLockConfigured ? 'Bloqueo activo' : 'Configurar PIN / Face ID'}
+                  </span>
+                </div>
+              )}
+            </button>
+
+            {isCollapsed && hoveredItem === 'security' && (
+              <div className="absolute left-full ml-2.5 top-1/2 -translate-y-1/2 z-40 pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+                <div className="bg-[#151822]/95 backdrop-blur-md text-white text-xs px-3 py-2 rounded-xl shadow-xl border border-white/10 whitespace-nowrap">
+                  <div className="font-semibold text-emerald-400">
+                    Seguridad
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-normal mt-0.5">
+                    {isAppLockConfigured ? 'Bloqueo PIN / Face ID activo' : 'Configurar PIN o Face ID'}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* PWA Install Prompt (auto-hidden when already installed) */}
         <PWAInstallButton isCollapsed={isCollapsed} onAction={onCloseMobile} />
 
@@ -532,8 +600,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
           />
-          <aside className="fixed inset-y-0 left-0 w-72 max-w-[85vw] h-full overflow-y-auto overscroll-contain bg-white dark:bg-[#080a12] shadow-2xl border-r border-slate-200 dark:border-white/[0.08] z-40 flex flex-col animate-in slide-in-from-left duration-200">
-            <div className="absolute top-3.5 right-3.5 z-20">
+          <aside className="fixed inset-y-0 left-0 w-72 max-w-[85vw] h-dvh overflow-hidden bg-white dark:bg-[#080a12] shadow-2xl border-r border-slate-200 dark:border-white/[0.08] z-40 flex flex-col animate-in slide-in-from-left duration-200">
+            <div className="absolute top-[calc(0.875rem+env(safe-area-inset-top))] right-3.5 z-20">
               <button
                 type="button"
                 onClick={onCloseMobile}

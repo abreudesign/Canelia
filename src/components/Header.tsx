@@ -121,7 +121,7 @@ export const Header: React.FC<HeaderProps> = ({
   const currentHasData = Boolean(currentActivity && (currentActivity.salesCount > 0 || currentActivity.expensesCount > 0));
 
   return (
-    <header className={`${isDark ? 'bg-[#181a20] border-[#F3E9DD]/10' : 'bg-white border-slate-200'} border-b sticky top-0 z-30 shadow-md backdrop-blur-md bg-opacity-95 transition-colors`}>
+    <header className={`${isDark ? 'bg-[#181a20]/95 border-[#F3E9DD]/10' : 'bg-white/95 border-slate-200'} border-b sticky top-0 z-30 shadow-md backdrop-blur-xl transition-colors pt-[calc(env(safe-area-inset-top)+0.25rem)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]`}>
       <div className="max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8">
         {/* Main top bar */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between py-2.5 sm:py-3 gap-2.5 sm:gap-3 min-w-0">

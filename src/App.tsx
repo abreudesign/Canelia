@@ -98,6 +98,8 @@ const GoogleSheetsSyncModal = lazy(() => import('./components/GoogleSheetsSyncMo
 const CloudSyncModal = lazy(() => import('./components/CloudSyncModal').then((m) => ({ default: m.CloudSyncModal })));
 const ReceiptModal = lazy(() => import('./components/ReceiptModal').then((m) => ({ default: m.ReceiptModal })));
 const TelegramBotModal = lazy(() => import('./components/TelegramBotModal').then((m) => ({ default: m.TelegramBotModal })));
+import { AppLockScreen } from './components/AppLockScreen';
+import { isAppLockEnabled, loadAppLockConfig } from './utils/appLock';
 
 const fireConfetti = (opts: Record<string, any>) => {
   import('canvas-confetti')
@@ -217,6 +219,9 @@ export default function App() {
   const [isSaleModalOpen, setIsSaleModalOpen] = useState(false);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'porcentajes' | 'general' | 'seguridad'>('porcentajes');
+  const [isAppLockConfigured, setIsAppLockConfigured] = useState<boolean>(() => isAppLockEnabled());
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => isAppLockEnabled());
   const [isSheetsSyncOpen, setIsSheetsSyncOpen] = useState(false);
   const [receiptModalSale, setReceiptModalSale] = useState<Sale | null>(null);
   const [recentSaleToast, setRecentSaleToast] = useState<Sale | null>(null);
@@ -229,6 +234,66 @@ export default function App() {
   recipesRef.current = recipes;
   const lastTelegramSyncFingerprintRef = useRef<string>('');
   const recentToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isBiometricBusyRef = useRef(false);
+  const hiddenAtRef = useRef<number | null>(null);
+
+  const handleBiometricBusyChange = useCallback((busy: boolean) => {
+    isBiometricBusyRef.current = busy;
+    if (busy) {
+      hiddenAtRef.current = null;
+    }
+  }, []);
+
+  const handleUnlockApp = useCallback(() => {
+    hiddenAtRef.current = null;
+    setIsAppLocked(false);
+  }, []);
+
+  const handleLockNow = useCallback(() => {
+    if (isAppLockEnabled()) {
+      hiddenAtRef.current = null;
+      setIsAppLocked(true);
+    }
+  }, []);
+
+  // Lock automatically when returning to the PWA / switching back to the app
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!isAppLockEnabled() || isBiometricBusyRef.current) return;
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible' && hiddenAtRef.current !== null) {
+        const elapsedMs = Date.now() - hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        const cfg = loadAppLockConfig();
+        if (!cfg?.enabled) return;
+        const thresholdMs = cfg.lockDelaySeconds === 0 ? 1500 : cfg.lockDelaySeconds * 1000;
+        if (elapsedMs >= thresholdMs) {
+          setIsAppLocked(true);
+        }
+      }
+    };
+
+    const handlePageHide = () => {
+      if (isAppLockEnabled() && !isBiometricBusyRef.current) {
+        const cfg = loadAppLockConfig();
+        if (cfg?.enabled && cfg.lockDelaySeconds === 0) {
+          setIsAppLocked(true);
+        } else {
+          hiddenAtRef.current = Date.now();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
 
   const showRecentSaleToast = useCallback((sale: Sale) => {
     setRecentSaleToast(sale);
@@ -1375,6 +1440,17 @@ export default function App() {
     }
   };
 
+  if (isAppLocked) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AppLockScreen
+          onUnlock={handleUnlockApp}
+          onBiometricBusyChange={handleBiometricBusyChange}
+        />
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen min-h-dvh w-full overflow-x-clip bg-slate-50 dark:bg-[#040508] text-slate-800 dark:text-slate-100 flex transition-colors selection:bg-amber-500 selection:text-slate-950">
@@ -1398,6 +1474,11 @@ export default function App() {
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onOpenTelegramBot={() => setIsTelegramModalOpen(true)}
         isTelegramConnected={telegramConfig.isConnected}
+        onOpenSecurity={() => {
+          setSettingsInitialTab('seguridad');
+          setIsSettingsOpen(true);
+        }}
+        isAppLockConfigured={isAppLockConfigured}
       />
 
       {/* Main App Content Area (Padded on desktop for fixed sidebar) */}
@@ -1413,7 +1494,10 @@ export default function App() {
           availableYears={availableYears}
           activeTab={activeTab}
           onOpenNewSale={handleOpenCreate}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab('porcentajes');
+            setIsSettingsOpen(true);
+          }}
           currencyMode={currencyMode}
           onChangeCurrencyMode={setCurrencyMode}
           defaultTasa={defaultTasa}
@@ -1453,7 +1537,7 @@ export default function App() {
       )}
 
       {/* Main Page Container */}
-      <main className="flex-1 max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <main className="flex-1 max-w-[1720px] w-full mx-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] lg:pl-[max(2rem,env(safe-area-inset-left))] lg:pr-[max(2rem,env(safe-area-inset-right))] py-6 space-y-6">
         
         {/* KPI Financial Metric Cards (Visible en Registros de Ventas; en Resumen va integrado dentro de ResumenView) */}
         {activeTab === 'ventas' && (
@@ -1581,7 +1665,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer className="bg-white dark:bg-[#151821] border-t border-slate-200 dark:border-[#292f42] pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-[1720px] w-full mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
             Gestor de Ventas & Finanzas • Sincronización continua y cálculo automático de costos
@@ -1630,6 +1714,10 @@ export default function App() {
             onSaveDefaultTasa={setDefaultTasa}
             uiStyle={uiStyle}
             onToggleUIStyle={toggleUIStyle}
+            initialTab={settingsInitialTab}
+            onLockNow={handleLockNow}
+            onLockConfigChanged={(enabled) => setIsAppLockConfigured(enabled)}
+            onBiometricBusyChange={handleBiometricBusyChange}
           />
         )}
 

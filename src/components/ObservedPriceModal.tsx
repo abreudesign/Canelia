@@ -238,7 +238,7 @@ export const ObservedPriceModal: React.FC<ObservedPriceModalProps> = ({
   const hasSelectedUnitOption = UNIT_OPTIONS.some((opt) => opt.value === unidad);
 
   const modalContent = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/65 backdrop-blur-xs">
       <motion.div
         {...dialogProps}
         {...modalPanelMotionProps}

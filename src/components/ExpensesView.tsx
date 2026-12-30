@@ -2492,7 +2492,7 @@ export const UpdateRecipePriceModal: React.FC<UpdateRecipePriceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/60 backdrop-blur-xs">
       <motion.div
         {...dialogProps}
         {...modalPanelMotionProps}
@@ -2749,7 +2749,7 @@ const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain flex items-start justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/60 backdrop-blur-xs">
       <motion.div
         {...dialogProps}
         {...modalPanelMotionProps}

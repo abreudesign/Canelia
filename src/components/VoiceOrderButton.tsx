@@ -282,7 +282,7 @@ export const VoiceOrderButton: React.FC<VoiceOrderButtonProps> = ({
       {/* Voice Listening Sheet / HUD (Modal Dialog when listening or reviewing) */}
       {showHud && (
         <div 
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 overscroll-contain animate-in fade-in"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overscroll-contain animate-in fade-in"
           onClick={(e) => e.stopPropagation()}
         >
           <motion.div 

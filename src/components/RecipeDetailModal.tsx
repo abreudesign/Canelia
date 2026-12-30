@@ -326,7 +326,7 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain print:static print:p-0 print:bg-transparent print:block"
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] bg-black/60 backdrop-blur-sm overscroll-contain print:static print:p-0 print:bg-transparent print:block"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           handleCloseWithFlush();
