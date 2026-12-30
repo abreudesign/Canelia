@@ -9,6 +9,7 @@ import {
   getAssistantThread,
   getAssistantThreadMessages,
   getEditableDraftCard,
+  invalidateBusinessSnapshotCache,
   listAssistantThreads,
   listEditableDraftCards,
   loadAssistantUsersConfig,
@@ -70,58 +71,93 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/flac',
 ]);
 
-async function fetchLiveBcvRates(): Promise<{
+type CachedRates = {
   usd: number;
   eur: number;
   source: string;
   eurSource: string;
-}> {
-  let cfgUsd = 0;
-  let cfgEur = 0;
-  try {
-    const db = getAssistantFirestore();
-    if (db) {
-      const cfgSnap = await getDoc(doc(db, 'settings', 'costConfig'));
-      if (cfgSnap.exists()) {
-        const cfg = cfgSnap.data() || {};
-        cfgUsd = Number(cfg.tasaBCV || 0);
-        cfgEur = Number(cfg.tasaEuro || 0);
-      }
-    }
-  } catch {
-    // Ignore config read errors, rely on live API / fallback
+};
+
+const RATES_CACHE_TTL_MS = 5 * 60_000;
+let cachedRatesEntry: { data: CachedRates; expiresAt: number } | null = null;
+let cachedRatesInFlight: Promise<CachedRates> | null = null;
+
+function invalidateRatesCache(): void {
+  cachedRatesEntry = null;
+}
+
+async function fetchLiveBcvRates(options?: { force?: boolean }): Promise<CachedRates> {
+  const now = Date.now();
+  if (!options?.force && cachedRatesEntry && cachedRatesEntry.expiresAt > now) {
+    return cachedRatesEntry.data;
+  }
+  if (!options?.force && cachedRatesInFlight) {
+    return cachedRatesInFlight;
   }
 
-  try {
-    const res = await fetch('https://rates.dolarvzla.com/bcv/current.json', {
-      signal: AbortSignal.timeout(4000),
-    });
-    if (res.ok) {
-      const data: any = await res.json();
-      const usd = Number(data?.current?.usd || data?.usd || 0);
-      const eur = Number(data?.current?.eur || data?.eur || 0);
-      if (usd > 0) {
-        const resolvedEur = eur > 0 ? Number(eur.toFixed(2)) : cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0;
-        return {
-          usd: Number(usd.toFixed(2)),
-          eur: resolvedEur,
-          source: 'BCV Oficial',
-          eurSource: eur > 0 ? 'BCV Oficial' : cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
-        };
+  const promise = (async (): Promise<CachedRates> => {
+    let cfgUsd = 0;
+    let cfgEur = 0;
+    try {
+      const db = getAssistantFirestore();
+      if (db) {
+        const cfgSnap = await getDoc(doc(db, 'settings', 'costConfig'));
+        if (cfgSnap.exists()) {
+          const cfg = cfgSnap.data() || {};
+          cfgUsd = Number(cfg.tasaBCV || 0);
+          cfgEur = Number(cfg.tasaEuro || 0);
+        }
       }
+    } catch {
+      // Ignore config read errors, rely on live API / fallback
     }
-  } catch {
-    // Fallback below
-  }
 
-  const info = await fetchBcvUsdRateForDateServer(getCaracasTodayDate(), cfgUsd > 0 ? cfgUsd : 949.22);
-  const resolvedUsd = Number((info.rate || cfgUsd || 949.22).toFixed(2));
-  return {
-    usd: resolvedUsd,
-    eur: cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0,
-    source: info.source || (cfgUsd > 0 ? 'Configuración (costConfig)' : 'BCV referencia'),
-    eurSource: cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
-  };
+    let result: CachedRates | null = null;
+    try {
+      const res = await fetch('https://rates.dolarvzla.com/bcv/current.json', {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (res.ok) {
+        const data: any = await res.json();
+        const usd = Number(data?.current?.usd || data?.usd || 0);
+        const eur = Number(data?.current?.eur || data?.eur || 0);
+        if (usd > 0) {
+          const resolvedEur = eur > 0 ? Number(eur.toFixed(2)) : cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0;
+          result = {
+            usd: Number(usd.toFixed(2)),
+            eur: resolvedEur,
+            source: 'BCV Oficial',
+            eurSource: eur > 0 ? 'BCV Oficial' : cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
+    if (!result) {
+      const info = await fetchBcvUsdRateForDateServer(getCaracasTodayDate(), cfgUsd > 0 ? cfgUsd : 949.22);
+      const resolvedUsd = Number((info.rate || cfgUsd || 949.22).toFixed(2));
+      result = {
+        usd: resolvedUsd,
+        eur: cfgEur > 0 ? Number(cfgEur.toFixed(2)) : 0,
+        source: info.source || (cfgUsd > 0 ? 'Configuración (costConfig)' : 'BCV referencia'),
+        eurSource: cfgEur > 0 ? 'Configuración (costConfig)' : 'No cargada',
+      };
+    }
+
+    cachedRatesEntry = { data: result, expiresAt: Date.now() + RATES_CACHE_TTL_MS };
+    return result;
+  })();
+
+  cachedRatesInFlight = promise;
+  try {
+    return await promise;
+  } finally {
+    if (cachedRatesInFlight === promise) {
+      cachedRatesInFlight = null;
+    }
+  }
 }
 
 async function authenticateAssistant(req: Request): Promise<ResolvedAssistantAuth> {
@@ -208,6 +244,8 @@ export function mountAssistantRoutes(app: Express): void {
     await setDoc(doc(db, 'settings', 'costConfig'), stripUndefinedForFirestore(patch), {
       merge: true,
     });
+    invalidateRatesCache();
+    invalidateBusinessSnapshotCache();
     return res.json({ ok: true, ...patch });
   });
 
@@ -589,7 +627,7 @@ export function mountAssistantRoutes(app: Express): void {
         }
 
         // Recalculate affected recipes automatically
-        const snap = await loadBusinessSnapshotForRole('mama');
+        const snap = await loadBusinessSnapshotForRole('mama', { force: true });
         const updated = applyConfirmedExpensesToRecipes({
           recipes: snap.recipes,
           newExpenses: createdExpenses,
@@ -599,6 +637,7 @@ export function mountAssistantRoutes(app: Express): void {
         for (const rec of updated.modifiedRecipeDocs || updated.updatedRecipes) {
           await setDoc(doc(db, 'recipes', rec.id), stripUndefinedForFirestore(rec), { merge: true });
         }
+        invalidateBusinessSnapshotCache();
 
         const totalUSD = Number(createdExpenses.reduce((a, e) => a + e.costoUSD, 0).toFixed(2));
         const confirmedSummary = `Compra guardada: ${createdExpenses.length} insumo(s) por $${totalUSD.toFixed(2)}${proveedor ? ` en ${proveedor}` : ''}.`;
@@ -672,6 +711,7 @@ export function mountAssistantRoutes(app: Express): void {
           stripUndefinedForFirestore({ items: [entry, ...currentItems], updatedAt: Date.now() }),
           { merge: true }
         );
+        invalidateBusinessSnapshotCache();
 
         const confirmedSummary = `Precio anotado (sin compra): ${entry.nombre} a $${precioUSD.toFixed(2)} en ${entry.proveedor}.`;
         const updatedDraft: EditableDraftCard = {
@@ -750,6 +790,7 @@ export function mountAssistantRoutes(app: Express): void {
         };
 
         await setDoc(doc(db, 'recipes', recipeId), stripUndefinedForFirestore(newRecipe), { merge: true });
+        invalidateBusinessSnapshotCache();
 
         const confirmedSummary = `Receta "${newRecipe.nombre}" guardada en el Recetario (${newRecipe.ingredientes.length} ingredientes).`;
         const updatedDraft: EditableDraftCard = {
@@ -1068,6 +1109,7 @@ export function mountAssistantRoutes(app: Express): void {
       stripUndefinedForFirestore({ items: [obsEntry, ...watchItems], updatedAt: Date.now() }),
       { merge: true }
     );
+    invalidateBusinessSnapshotCache();
 
     const chkRef = doc(db, CHECKLIST_DOC_PATH[0], CHECKLIST_DOC_PATH[1]);
     const chkSnap = await getDoc(chkRef);

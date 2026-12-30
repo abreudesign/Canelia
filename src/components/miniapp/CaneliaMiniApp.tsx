@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -15,10 +15,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import iconPresupuesto from '../../assets/images/icon_presupuesto_clean.png';
-import iconCompras from '../../assets/images/icon_compras_clean.png';
-import iconTamano from '../../assets/images/icon_tamano_clean.png';
-import iconRegistrar from '../../assets/images/icon_registrar_clean.png';
+import iconPresupuesto from '../../assets/images/icon_presupuesto_clean.webp';
+import iconCompras from '../../assets/images/icon_compras_clean.webp';
+import iconTamano from '../../assets/images/icon_tamano_clean.webp';
+import iconRegistrar from '../../assets/images/icon_registrar_clean.webp';
 import type {
   AssistantCardData,
   AssistantMessage,
@@ -33,7 +33,6 @@ import {
   addChecklistItem,
   cancelEditableDraft,
   confirmEditableDraft,
-  createNewAssistantThread,
   deleteChecklistItem,
   fetchAssistantSession,
   fetchAssistantThreads,
@@ -192,6 +191,8 @@ export const CaneliaMiniApp: React.FC = () => {
   const recordTimerRef = useRef<number | null>(null);
   const speechRecognitionRef = useRef<any>(null);
   const cancelRecordingRef = useRef<boolean>(false);
+  const handleSendRef = useRef<(overrideText?: string) => Promise<void>>(async () => {});
+  const scrollRafRef = useRef<number | null>(null);
 
   const pendingChecklistCount = checklistItems.filter((i) => i.status === 'pending').length;
 
@@ -247,30 +248,45 @@ export const CaneliaMiniApp: React.FC = () => {
           return;
         }
         setSession(res.user);
-        const [thrList, drfList, chkRes] = await Promise.all([
-          fetchAssistantThreads(previewRole),
-          fetchEditableDrafts(previewRole),
-          fetchMissingChecklist(previewRole).catch(() => null),
-        ]);
-        if (cancelled) return;
-        setThreads(thrList);
-        setDrafts(drfList);
-        if (chkRes && chkRes.ok) {
-          setChecklistItems(chkRes.items || []);
-        }
-        const draftMap: Record<string, EditableDraftCard> = {};
-        for (const d of drfList) draftMap[d.id] = d;
-        setMessageDraftCards(draftMap);
+        setLoadingSession(false);
 
-        // Open deep-linked thread (?thread=...) if present
         const urlParams = new URLSearchParams(window.location.search);
         const linkedThreadId = urlParams.get('thread');
+
+        // Load threads, drafts, checklist, and optional deep-linked thread in parallel without blocking initial screen paint
+        fetchAssistantThreads(previewRole)
+          .then((thrList) => {
+            if (!cancelled) setThreads(thrList);
+          })
+          .catch(() => {});
+
+        fetchEditableDrafts(previewRole)
+          .then((drfList) => {
+            if (cancelled) return;
+            setDrafts(drfList);
+            const draftMap: Record<string, EditableDraftCard> = {};
+            for (const d of drfList) draftMap[d.id] = d;
+            setMessageDraftCards(draftMap);
+          })
+          .catch(() => {});
+
+        fetchMissingChecklist(previewRole)
+          .then((chkRes) => {
+            if (!cancelled && chkRes && chkRes.ok) {
+              setChecklistItems(chkRes.items || []);
+            }
+          })
+          .catch(() => {});
+
         if (linkedThreadId) {
-          const detail = await fetchThreadDetail(linkedThreadId, previewRole);
-          if (detail && !cancelled) {
-            setActiveThread(detail.thread);
-            setMessages(detail.messages);
-          }
+          fetchThreadDetail(linkedThreadId, previewRole)
+            .then((detail) => {
+              if (detail && !cancelled) {
+                setActiveThread(detail.thread);
+                setMessages(detail.messages);
+              }
+            })
+            .catch(() => {});
         }
       })
       .catch((err) => {
@@ -284,9 +300,28 @@ export const CaneliaMiniApp: React.FC = () => {
     };
   }, [previewRole]);
 
+  // Smooth scroll only on discrete message/card changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, streamingText, streamingCards, statusText]);
+  }, [messages, streamingCards, statusText]);
+
+  // Instant rAF-throttled scroll during token streaming to prevent WebView scroll queue jank
+  useEffect(() => {
+    if (!streamingText) return;
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    });
+  }, [streamingText]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
 
   const resizeTextarea = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -647,15 +682,7 @@ export const CaneliaMiniApp: React.FC = () => {
     setStreamingCards([]);
     setStreamingDrafts([]);
 
-    let targetThreadId = activeThread?.id;
-    if (!targetThreadId) {
-      const created = await createNewAssistantThread(text.split('\n')[0].slice(0, 56), previewRole);
-      if (created) {
-        targetThreadId = created.id;
-        setActiveThread(created);
-        setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      }
-    }
+    const targetThreadId = activeThread?.id;
 
     const tempUserMsg: AssistantMessage = {
       id: `local-${Date.now()}`,
@@ -720,7 +747,13 @@ export const CaneliaMiniApp: React.FC = () => {
     setSending(false);
   };
 
-  const handleConfirmDraft = async (draftId: string, edited: Partial<EditableDraftCard>) => {
+  handleSendRef.current = handleSend;
+
+  const handleQuickPromptStable = useCallback((text: string) => {
+    void handleSendRef.current(text);
+  }, []);
+
+  const handleConfirmDraft = useCallback(async (draftId: string, edited: Partial<EditableDraftCard>) => {
     const res = await confirmEditableDraft(draftId, edited, previewRole);
     if (res.ok && res.draft) {
       triggerHaptic('success');
@@ -729,17 +762,17 @@ export const CaneliaMiniApp: React.FC = () => {
     } else {
       triggerHaptic('error');
     }
-  };
+  }, [previewRole]);
 
-  const handleCancelDraft = async (draftId: string) => {
+  const handleCancelDraft = useCallback(async (draftId: string) => {
     const res = await cancelEditableDraft(draftId, previewRole);
     if (res.ok && res.draft) {
       setDrafts((prev) => prev.map((d) => (d.id === draftId ? res.draft! : d)));
       setMessageDraftCards((prev) => ({ ...prev, [draftId]: res.draft! }));
     }
-  };
+  }, [previewRole]);
 
-  const handleSaveEurRate = async (newEurRate: number) => {
+  const handleSaveEurRate = useCallback(async (newEurRate: number) => {
     setSession((prev) =>
       prev
         ? {
@@ -750,7 +783,7 @@ export const CaneliaMiniApp: React.FC = () => {
         : prev
     );
     await saveAssistantRates({ tasaEuro: newEurRate }, previewRole);
-  };
+  }, [previewRole]);
 
   const renderCard = (card: AssistantCardData, key: string) => {
     if (card.kind === 'budget') {
@@ -762,7 +795,7 @@ export const CaneliaMiniApp: React.FC = () => {
           eurRate={session?.eurRate}
           eurSource={session?.eurSource}
           onSaveEurRate={handleSaveEurRate}
-          onQuickPrompt={(t) => handleSend(t)}
+          onQuickPrompt={handleQuickPromptStable}
         />
       );
     }
@@ -771,7 +804,7 @@ export const CaneliaMiniApp: React.FC = () => {
         <PriceHistoryCardView
           key={key}
           data={card}
-          onQuickPrompt={(t) => handleSend(t)}
+          onQuickPrompt={handleQuickPromptStable}
           disabled={sending}
         />
       );
@@ -781,7 +814,7 @@ export const CaneliaMiniApp: React.FC = () => {
         <DisambiguationCardView
           key={key}
           data={card}
-          onQuickPrompt={(t) => handleSend(t)}
+          onQuickPrompt={handleQuickPromptStable}
           disabled={sending}
         />
       );
@@ -1062,6 +1095,7 @@ export const CaneliaMiniApp: React.FC = () => {
                               <img
                                 src={s.illustration}
                                 alt={s.label}
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() =>
                                   setBrokenStarterImages((prev) => ({ ...prev, [s.label]: true }))

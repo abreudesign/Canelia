@@ -1,8 +1,8 @@
 import {Component, ReactNode, StrictMode, Suspense, lazy} from 'react';
 import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
 
+const App = lazy(() => import('./App.tsx'));
 const CaneliaMiniApp = lazy(() =>
   import('./components/miniapp/CaneliaMiniApp.tsx').then((m) => ({default: m.CaneliaMiniApp}))
 );
@@ -48,11 +48,18 @@ class RootErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySt
   }
 }
 
-document.documentElement.classList.add('dark');
-document.documentElement.classList.remove('light');
-
 const normalizedPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
 const isMiniAppRoute = normalizedPath === '/miniapp' || normalizedPath === '/chat';
+
+if (isMiniAppRoute) {
+  document.documentElement.classList.remove('dark');
+  document.documentElement.classList.add('light', 'miniapp-light');
+  document.documentElement.style.backgroundColor = '#F3E9DD';
+  document.documentElement.style.colorScheme = 'light';
+} else {
+  document.documentElement.classList.add('dark');
+  document.documentElement.classList.remove('light');
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -60,8 +67,8 @@ createRoot(document.getElementById('root')!).render(
       {isMiniAppRoute ? (
         <Suspense
           fallback={
-            <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#040508] text-slate-300 text-xs font-medium">
-              <div className="w-8 h-8 rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
+            <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#F3E9DD] text-[#734A2D] text-xs font-medium">
+              <div className="w-7 h-7 rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
               <span>Abriendo Asistente Canelia...</span>
             </div>
           }
@@ -69,7 +76,16 @@ createRoot(document.getElementById('root')!).render(
           <CaneliaMiniApp />
         </Suspense>
       ) : (
-        <App />
+        <Suspense
+          fallback={
+            <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#040508] text-slate-300 text-xs font-medium">
+              <div className="w-8 h-8 rounded-full border-2 border-[#F8801D]/25 border-t-[#F8801D] animate-spin" />
+              <span>Cargando Canelia...</span>
+            </div>
+          }
+        >
+          <App />
+        </Suspense>
       )}
     </RootErrorBoundary>
   </StrictMode>,

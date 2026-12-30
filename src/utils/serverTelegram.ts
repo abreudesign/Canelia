@@ -1763,13 +1763,10 @@ async function processQueryAndReplyOnTelegram(params: {
       }
 
       const baseAnswerHtml = formatObservedPriceSavedHtml(built);
-      const modeFooterHtml = activeStore
-        ? justActivatedStore
-          ? `\n🛒 <i>Activé Modo <b>${escapeTelegramHtml(activeStore.proveedor)}</b> (25 min sin actividad). Las próximas fotos o notas de voz se anotan directo ahí.</i>`
-          : built.ok
-          ? `\n🛒 <i>Modo ${escapeTelegramHtml(activeStore.proveedor)} activo · se apaga tras 25 min sin actividad</i>`
-          : ''
-        : '';
+      const modeFooterHtml =
+        activeStore && justActivatedStore
+          ? `\n🛒 <i>Activé Modo <b>${escapeTelegramHtml(activeStore.proveedor)}</b> (se apaga solo tras 25 min sin actividad).</i>`
+          : '';
       const answerHtml = `${baseAnswerHtml}${modeFooterHtml}`;
 
       if (!built.ok || !built.entry) {
@@ -1792,12 +1789,6 @@ async function processQueryAndReplyOnTelegram(params: {
                     callback_data: `opp:${chatKey}:${idx}`,
                   })),
                   [{ text: 'Cancelar', callback_data: `opc:${chatKey}` }],
-                ],
-              }
-            : activeStore
-            ? {
-                inline_keyboard: [
-                  [{ text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` }],
                 ],
               }
             : undefined;
@@ -2587,20 +2578,16 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
       normalizeText(o.proveedor || '') === normalizeText(supName)
     ).length;
 
-    const savedHtml =
-      formatObservedPriceSavedHtml({
-        ok: true,
-        entry: preview.entries[0],
-        entries: preview.entries.map((entry) => ({ entry })),
-        batchIdPrefix: preview.batchIdPrefix,
-        fromPhoto: preview.fromPhoto,
-        totalEnProveedor,
-        tasaDolarBCV: preview.tasaDolarBCV,
-        monedaDetectada: preview.monedaDetectada,
-      }) +
-      (activeStore
-        ? `\n🛒 <i>Modo ${escapeTelegramHtml(activeStore.proveedor)} activo · se apaga tras 25 min sin actividad</i>`
-        : '');
+    const savedHtml = formatObservedPriceSavedHtml({
+      ok: true,
+      entry: preview.entries[0],
+      entries: preview.entries.map((entry) => ({ entry })),
+      batchIdPrefix: preview.batchIdPrefix,
+      fromPhoto: preview.fromPhoto,
+      totalEnProveedor,
+      tasaDolarBCV: preview.tasaDolarBCV,
+      monedaDetectada: preview.monedaDetectada,
+    });
 
     const deleteButtons: TelegramInlineKeyboardMarkup['inline_keyboard'] = [];
     if (preview.entries.length === 1) {
@@ -2623,11 +2610,6 @@ async function handleTelegramCallbackQuery(update: any): Promise<Sale | null> {
           },
         ]);
       }
-    }
-    if (activeStore) {
-      deleteButtons.push([
-        { text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${effectiveChatKey}` },
-      ]);
     }
     if (chatId && messageId) {
       await editServerTelegramMessage(token, chatId, messageId, savedHtml, { inline_keyboard: deleteButtons });
@@ -3688,15 +3670,12 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
             pendingObservedDrafts.delete(String(chatId));
             const startHtml =
               `🛒 <b>Modo ${escapeTelegramHtml(matchedStore)} activo</b>\n` +
-              `Mándame fotos o notas de voz sueltas y las anoto directo en <b>${escapeTelegramHtml(matchedStore)}</b> (sin sumar a gastos).\n` +
-              `<i>Se apaga solo tras 25 min sin actividad o cuando toques el botón abajo.</i>`;
-            const startKb = {
-              inline_keyboard: [[{ text: `✅ Terminé en ${matchedStore}`, callback_data: `stend:${String(chatId)}` }]],
-            };
+              `Mándame fotos o notas de voz sueltas y las anoto en <b>${escapeTelegramHtml(matchedStore)}</b>.\n` +
+              `<i>Se apaga solo tras 25 min sin actividad o si dices «terminé».</i>`;
             if (statusVoiceSent.messageId) {
-              await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, startHtml, startKb);
+              await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, startHtml, { inline_keyboard: [] });
             } else {
-              await sendServerTelegramMessage(token, chatId, startHtml, startKb);
+              await sendServerTelegramMessage(token, chatId, startHtml);
             }
             return null;
           }
@@ -4008,13 +3987,8 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
           token,
           chatId,
           `🛒 <b>Modo ${escapeTelegramHtml(matchedName)} activo</b>${switchedNote}\n` +
-            `Mándame fotos o notas de voz sueltas y las anoto directo en <b>${escapeTelegramHtml(matchedName)}</b> (sin sumar a gastos).\n` +
-            `<i>Se apaga solo tras 25 min sin actividad o cuando toques el botón abajo.</i>`,
-          {
-            inline_keyboard: [
-              [{ text: `✅ Terminé en ${matchedName}`, callback_data: `stend:${String(chatId)}` }],
-            ],
-          }
+            `Mándame fotos o notas de voz sueltas y las anoto en <b>${escapeTelegramHtml(matchedName)}</b>.\n` +
+            `<i>Se apaga solo tras 25 min sin actividad o si dices «terminé».</i>`
         );
         return null;
       }
@@ -4490,20 +4464,18 @@ function stripUndefinedFields<T>(val: T): T {
 function buildObservedPreviewKeyboard(
   draftId: string,
   count: number,
-  activeStoreName?: string,
-  chatKey?: string
+  _activeStoreName?: string,
+  _chatKey?: string
 ): TelegramInlineKeyboardMarkup {
-  const rows: TelegramInlineKeyboardMarkup['inline_keyboard'] = [
-    [
-      { text: count > 1 ? `✅ Guardar todos (${count})` : '✅ Guardar', callback_data: `opok:${draftId}` },
-      { text: '✏️ Corregir', callback_data: `opfx:${draftId}` },
+  return {
+    inline_keyboard: [
+      [
+        { text: count > 1 ? `✅ Guardar todos (${count})` : '✅ Guardar', callback_data: `opok:${draftId}` },
+        { text: '✏️ Corregir', callback_data: `opfx:${draftId}` },
+      ],
+      [{ text: '🗑️ Descartar', callback_data: `opno:${draftId}` }],
     ],
-    [{ text: '🗑️ Descartar', callback_data: `opno:${draftId}` }],
-  ];
-  if (activeStoreName && chatKey) {
-    rows.push([{ text: `✅ Terminé en ${activeStoreName}`, callback_data: `stend:${chatKey}` }]);
-  }
-  return { inline_keyboard: rows };
+  };
 }
 
 async function saveObservedPreviewDraft(draft: StoredObservedPreviewDraft): Promise<void> {
@@ -4645,9 +4617,6 @@ async function handleObservedDraftCorrectionTurn(params: {
         : preview.batchIdPrefix
         ? [[{ text: `🗑️ Borrar todos (${preview.entries.length})`, callback_data: `opa:${preview.batchIdPrefix}` }]]
         : [];
-    if (activeStore) {
-      kbRows.push([{ text: `✅ Terminé en ${activeStore.proveedor}`, callback_data: `stend:${chatKey}` }]);
-    }
     await sendOrEdit(savedHtml, { inline_keyboard: kbRows });
     return true;
   }

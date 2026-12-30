@@ -165,76 +165,108 @@ export interface AssistantBusinessSnapshot {
   debts: any[];
 }
 
+const SNAPSHOT_CACHE_TTL_MS = 30_000;
+const snapshotCache: Partial<Record<AssistantRole, { data: AssistantBusinessSnapshot; expiresAt: number }>> = {};
+const snapshotInFlight: Partial<Record<AssistantRole, Promise<AssistantBusinessSnapshot>>> = {};
+
+export function invalidateBusinessSnapshotCache(): void {
+  delete snapshotCache.admin;
+  delete snapshotCache.mama;
+}
+
 export async function loadBusinessSnapshotForRole(
-  role: AssistantRole
+  role: AssistantRole,
+  options?: { force?: boolean }
 ): Promise<AssistantBusinessSnapshot> {
-  const db = getAssistantFirestore();
-  if (!db) {
-    return {
-      expenses: [],
-      recipes: [],
-      catalog: DEFAULT_CATALOG,
-      addOns: INITIAL_ADDONS,
-      suppliers: [],
-      observedPrices: [],
-      costConfig: DEFAULT_COST_CONFIG,
-      sales: [],
-      debts: [],
-    };
+  const now = Date.now();
+  const cached = snapshotCache[role];
+  if (!options?.force && cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+  if (!options?.force && snapshotInFlight[role]) {
+    return snapshotInFlight[role]!;
   }
 
-  const [expSnap, recSnap, prodSnap, addonSnap, suppSnap, watchSnap, costSnap, salesSnap, debtsSnap] =
-    await Promise.all([
-      getDocs(collection(db, 'expenses')),
-      getDocs(collection(db, 'recipes')),
-      getDocs(collection(db, 'products')),
-      getDocs(collection(db, 'addons')),
-      getDocs(collection(db, 'suppliers')),
-      getDoc(doc(db, 'settings', 'supplierPriceWatch')),
-      getDoc(doc(db, 'settings', 'costConfig')),
-      role === 'admin' ? getDocs(collection(db, 'sales')) : Promise.resolve(null),
-      role === 'admin' ? getDoc(doc(db, 'settings', 'customerDebts')) : Promise.resolve(null),
-    ]);
+  const promise = (async (): Promise<AssistantBusinessSnapshot> => {
+    const db = getAssistantFirestore();
+    if (!db) {
+      return {
+        expenses: [],
+        recipes: [],
+        catalog: DEFAULT_CATALOG,
+        addOns: INITIAL_ADDONS,
+        suppliers: [],
+        observedPrices: [],
+        costConfig: DEFAULT_COST_CONFIG,
+        sales: [],
+        debts: [],
+      };
+    }
 
-  const expenses = expSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as ExpenseItem[];
-  const recipes = recSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Recipe[];
-  const catalog = prodSnap.empty
-    ? DEFAULT_CATALOG
-    : (prodSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as ProductCatalogItem[]);
-  const addOns = addonSnap.empty
-    ? INITIAL_ADDONS
-    : (addonSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as AddOn[]);
-  const suppliers = suppSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Supplier[];
-  const observedPrices: SupplierObservedPrice[] = watchSnap.exists()
-    ? Array.isArray(watchSnap.data()?.items)
-      ? watchSnap.data()?.items
-      : []
-    : [];
-  const costConfig: CostDistributionConfig = costSnap.exists()
-    ? { ...DEFAULT_COST_CONFIG, ...(costSnap.data() as any) }
-    : DEFAULT_COST_CONFIG;
-  const sales =
-    role === 'admin' && salesSnap
-      ? (salesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Sale[])
-      : [];
-  const debts =
-    role === 'admin' && debtsSnap && debtsSnap.exists()
-      ? Array.isArray(debtsSnap.data()?.items)
-        ? debtsSnap.data()?.items
+    const [expSnap, recSnap, prodSnap, addonSnap, suppSnap, watchSnap, costSnap, salesSnap, debtsSnap] =
+      await Promise.all([
+        getDocs(collection(db, 'expenses')),
+        getDocs(collection(db, 'recipes')),
+        getDocs(collection(db, 'products')),
+        getDocs(collection(db, 'addons')),
+        getDocs(collection(db, 'suppliers')),
+        getDoc(doc(db, 'settings', 'supplierPriceWatch')),
+        getDoc(doc(db, 'settings', 'costConfig')),
+        role === 'admin' ? getDocs(collection(db, 'sales')) : Promise.resolve(null),
+        role === 'admin' ? getDoc(doc(db, 'settings', 'customerDebts')) : Promise.resolve(null),
+      ]);
+
+    const expenses = expSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as ExpenseItem[];
+    const recipes = recSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Recipe[];
+    const catalog = prodSnap.empty
+      ? DEFAULT_CATALOG
+      : (prodSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as ProductCatalogItem[]);
+    const addOns = addonSnap.empty
+      ? INITIAL_ADDONS
+      : (addonSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as AddOn[]);
+    const suppliers = suppSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Supplier[];
+    const observedPrices: SupplierObservedPrice[] = watchSnap.exists()
+      ? Array.isArray(watchSnap.data()?.items)
+        ? watchSnap.data()?.items
         : []
       : [];
+    const costConfig: CostDistributionConfig = costSnap.exists()
+      ? { ...DEFAULT_COST_CONFIG, ...(costSnap.data() as any) }
+      : DEFAULT_COST_CONFIG;
+    const sales =
+      role === 'admin' && salesSnap
+        ? (salesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Sale[])
+        : [];
+    const debts =
+      role === 'admin' && debtsSnap && debtsSnap.exists()
+        ? Array.isArray(debtsSnap.data()?.items)
+          ? debtsSnap.data()?.items
+          : []
+        : [];
 
-  return {
-    expenses,
-    recipes,
-    catalog,
-    addOns,
-    suppliers,
-    observedPrices,
-    costConfig,
-    sales,
-    debts,
-  };
+    const snapshot: AssistantBusinessSnapshot = {
+      expenses,
+      recipes,
+      catalog,
+      addOns,
+      suppliers,
+      observedPrices,
+      costConfig,
+      sales,
+      debts,
+    };
+    snapshotCache[role] = { data: snapshot, expiresAt: Date.now() + SNAPSHOT_CACHE_TTL_MS };
+    return snapshot;
+  })();
+
+  snapshotInFlight[role] = promise;
+  try {
+    return await promise;
+  } finally {
+    if (snapshotInFlight[role] === promise) {
+      delete snapshotInFlight[role];
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -52,14 +52,14 @@ type RateMode = 'bcv' | 'euro' | 'promedio';
 // ---------------------------------------------------------------------------
 // 1. Budget Card (collapsible sections, 45/50/55% margin toggle, BCV/Euro/Promedio, WhatsApp copy)
 // ---------------------------------------------------------------------------
-export const BudgetCardView: React.FC<{
+export const BudgetCardView = React.memo(function BudgetCardView({ data, usdRate, eurRate, eurSource, onSaveEurRate, onQuickPrompt }: {
   data: AssistantBudgetCardData;
   usdRate?: number;
   eurRate?: number;
   eurSource?: string;
   onSaveEurRate?: (newEurRate: number) => Promise<void>;
   onQuickPrompt?: (text: string) => void;
-}> = ({ data, usdRate, eurRate, eurSource, onSaveEurRate, onQuickPrompt }) => {
+}) {
   const [selectedMargin, setSelectedMargin] = useState<number>(50);
   const [rateMode, setRateMode] = useState<RateMode>('bcv');
   const [eurOverride, setEurOverride] = useState<number | null>(null);
@@ -727,7 +727,7 @@ export const BudgetCardView: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 // ---------------------------------------------------------------------------
 // 2. Price History Card (normalized Top 3 + separate unsized + chronological)
@@ -749,11 +749,11 @@ function isLegacyUnsizedEntry(entry: {
   return !SIZE_MENTION_RE.test(text);
 }
 
-export const PriceHistoryCardView: React.FC<{
+export const PriceHistoryCardView = React.memo(function PriceHistoryCardView({ data, onQuickPrompt, disabled }: {
   data: AssistantPriceHistoryCardData;
   onQuickPrompt?: (text: string) => void;
   disabled?: boolean;
-}> = ({ data, onQuickPrompt, disabled }) => {
+}) {
   const [showAll, setShowAll] = useState(false);
 
   const hasSizedProvider = data.proveedores.some((p) => !isLegacyUnsizedEntry({
@@ -1013,16 +1013,16 @@ export const PriceHistoryCardView: React.FC<{
       )}
     </div>
   );
-};
+});
 
 // ---------------------------------------------------------------------------
 // 2b. Disambiguation Card
 // ---------------------------------------------------------------------------
-export const DisambiguationCardView: React.FC<{
+export const DisambiguationCardView = React.memo(function DisambiguationCardView({ data, onQuickPrompt, disabled }: {
   data: AssistantDisambiguationCardData;
   onQuickPrompt?: (text: string) => void;
   disabled?: boolean;
-}> = ({ data, onQuickPrompt, disabled }) => {
+}) {
   const questionMatches = (data.pregunta || '').match(/¿[^?]+\?/g);
   const cleanQuestion =
     questionMatches && questionMatches.length > 0
@@ -1059,12 +1059,12 @@ export const DisambiguationCardView: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 // ---------------------------------------------------------------------------
 // 3. Offer Verdict Card
 // ---------------------------------------------------------------------------
-export const OfferVerdictCardView: React.FC<{ data: AssistantOfferVerdictCardData }> = ({ data }) => {
+export const OfferVerdictCardView = React.memo(function OfferVerdictCardView({ data }: { data: AssistantOfferVerdictCardData }) {
   const verdictText =
     data.veredicto === 'COMPRAR'
       ? 'Conviene comprar'
@@ -1098,12 +1098,13 @@ export const OfferVerdictCardView: React.FC<{ data: AssistantOfferVerdictCardDat
       )}
     </div>
   );
-};
+});
 
 // ---------------------------------------------------------------------------
 // 4. Finance Summary Card (Admin Only)
 // ---------------------------------------------------------------------------
-export const FinanceSummaryCardView: React.FC<{ data: AssistantFinanceCardData }> = ({ data }) => (
+export const FinanceSummaryCardView = React.memo(function FinanceSummaryCardView({ data }: { data: AssistantFinanceCardData }) {
+  return (
   <div className="rounded-2xl border border-[#E2C7A6] bg-[#FFFBF7] p-4 space-y-3 text-xs tabular-nums shadow-[0_2px_12px_rgba(65,35,15,0.05)]">
     <div>
       <div className="text-xs text-[#734A2D]">Resumen exclusivo Admin · {data.periodo}</div>
@@ -1137,16 +1138,17 @@ export const FinanceSummaryCardView: React.FC<{ data: AssistantFinanceCardData }
       </div>
     )}
   </div>
-);
+  );
+});
 
 // ---------------------------------------------------------------------------
 // 5. Editable Draft Card (ALWAYS confirm before writing to Firebase!)
 // ---------------------------------------------------------------------------
-export const EditableDraftCardView: React.FC<{
+export const EditableDraftCardView = React.memo(function EditableDraftCardView({ draft, onConfirm, onCancel }: {
   draft: EditableDraftCard;
   onConfirm: (draftId: string, edited: Partial<EditableDraftCard>) => Promise<void>;
   onCancel: (draftId: string) => Promise<void>;
-}> = ({ draft, onConfirm, onCancel }) => {
+}) {
   const [proveedor, setProveedor] = useState(draft.proveedor || draft.observedPrice?.proveedor || '');
   const [fecha, setFecha] = useState(draft.fecha || '');
   const [expenseItems, setExpenseItems] = useState<EditableDraftExpenseItem[]>(draft.expenseItems || []);
@@ -1424,4 +1426,4 @@ export const EditableDraftCardView: React.FC<{
       )}
     </div>
   );
-};
+});
