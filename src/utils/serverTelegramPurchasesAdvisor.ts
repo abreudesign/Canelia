@@ -191,6 +191,8 @@ export interface ObservedPriceEvaluationResult {
   totalEnProveedor?: number;
   tasaDolarBCV?: number;
   monedaDetectada?: 'USD' | 'Bs';
+  activarModoTienda?: boolean;
+  comercioActivado?: string;
 }
 
 function getAI(): GoogleGenAI {
@@ -2802,18 +2804,30 @@ export function formatSupermarketVerdictHtml(ev: SupermarketOfferEvaluation): st
   return lines.join('\n').trim();
 }
 
-interface ExtractedObservedPhotoItem {
+export interface ExtractedObservedPhotoItem {
   nombreConMarca: string;
   cantidad?: number;
   unidad?: string;
   capacidad?: string;
+  textoEtiquetaOriginal?: string;
+  etiquetaCoincide?: boolean;
   precio?: number;
   moneda?: 'USD' | 'Bs';
+  precioAmbiguo?: {
+    opcion1: number;
+    opcion2: number;
+    moneda: 'USD' | 'Bs';
+    motivo?: string;
+  };
   info?: string;
 }
 
-interface ExtractedObservedPhotoResult {
+export interface ExtractedObservedPhotoResult {
+  accion?: 'anotar_precio' | 'activar_tienda' | 'salir_tienda' | 'otro';
   comercio?: string;
+  activarModoTienda?: boolean;
+  salirModoTienda?: boolean;
+  transcripcion?: string;
   items: ExtractedObservedPhotoItem[];
 }
 
@@ -2875,135 +2889,241 @@ function toTitleCaseWords(text: string): string {
     .trim();
 }
 
+function parseJsonSafely(rawText: string): any {
+  const cleaned = (rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '');
+  return JSON.parse(cleaned);
+}
+
 /**
- * Extrae desde una foto (producto + hablador/etiqueta/lista de precios) + caption de Telegram:
- * nombre completo con marca, cantidad de empaques, unidad de empaque, capacidad/peso neto, precio, moneda e info adicional.
+ * Extractor unificado y directo con Gemini Interactions API (`ai.interactions.create`).
+ * Funciona en UNA sola pasada para:
+ * - Foto de producto / hablador / verificador + caption en cualquier orden
+ * - Nota de voz / audio crudo (sin doble pérdida de transcripción)
+ * - Texto natural en español venezolano (con contexto de tienda activa y borrador pendiente)
  */
-async function extractObservedPricesFromPhoto(params: {
-  imageBase64: string;
-  mimeType: string;
-  caption: string;
+export async function extractObservedPricesFromMultimodal(params: {
+  imageBase64?: string;
+  mimeType?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  text?: string;
   knownSuppliers: string[];
+  activeStore?: string;
+  pendingCandidate?: PendingObservedDraftCandidate;
 }): Promise<ExtractedObservedPhotoResult> {
   if (!process.env.GEMINI_API_KEY) return { items: [] };
 
   const ai = getAI();
+  const hasImage = Boolean(params.imageBase64 && params.mimeType);
+  const hasAudio = Boolean(params.audioBase64 && params.audioMimeType);
+  const rawText = (params.text || '').trim();
+
   const knownHint =
     params.knownSuppliers.length > 0
-      ? `Proveedores conocidos del negocio: ${params.knownSuppliers.slice(0, 35).join(', ')}.`
+      ? `Proveedores conocidos del negocio (respeta su nombre exacto si coincide): ${params.knownSuppliers.slice(0, 40).join(', ')}.`
       : '';
+  const activeStoreHint = params.activeStore
+    ? `Tienda/modo ráfaga ACTIVO en este momento: "${params.activeStore}". Si el usuario NO menciona otra tienda diferente, usa "${params.activeStore}" como "comercio".`
+    : 'No hay ninguna tienda activa ahora mismo.';
+  const pendingHint = params.pendingCandidate
+    ? `Borrador pendiente del mensaje anterior (completa el dato faltante si este mensaje lo responde): ${JSON.stringify(params.pendingCandidate)}.`
+    : '';
 
-  const prompt = `Eres un asistente experto leyendo fotos de productos, estantes de supermercado, habladores, etiquetas y listas de precios en Venezuela para un taller de repostería.
-El dueño envió esta foto con el caption: "${params.caption || ''}".
+  const systemInstruction = `Eres un asistente experto para un taller de repostería en Venezuela. Tu trabajo es interpretar fotos de productos de supermercado, habladores de estante, pantallas de verificador de precio, notas de voz y mensajes cortos para ANOTAR precios de referencia (NO son compras ni facturas).
+
 ${knownHint}
+${activeStoreHint}
+${pendingHint}
 
-Reglas de extracción (MUY IMPORTANTE):
-1. PROVEEDOR ("comercio"): Si el caption dice algo como "anotar Saturno", "anotar en Familia", "guardar Maraplus", ese nombre es el proveedor/comercio (NO forma parte del nombre del producto). Si el caption no indica proveedor, mira si el logo/nombre del comercio aparece en la foto.
-2. VARIOS PRODUCTOS EN UNA MISMA FOTO ("items"):
-   - La foto puede mostrar UN solo producto o VARIOS productos a la vez (estante con varios habladores, varios artículos sobre el mostrador, volante, catálogo o lista de precios).
-   - Recorre TODA la imagen de izquierda a derecha y de arriba a abajo para identificar y extraer TODOS los productos distintos cuyo precio sea claramente legible y puedas asociar con certeza al producto correspondiente (hasta 25 productos).
-   - Empareja cuidadosamente cada etiqueta/hablador de precio con el producto exacto que está encima, debajo o al lado.
-   - Si hay varias marcas, sabores, presentaciones o tamaños distintos en la foto (ej. Natulac 340 g vs Cemil 395 g vs Maita 354 g), extráelos como ítems SEPARADOS.
-   - Solo omite artículos si NO tienen precio legible en la foto o están demasiado borrosos/cortados como para confirmar su precio.
-3. PARA CADA PRODUCTO EXTRAE CON PRECISIÓN:
-   - "nombreConMarca": Nombre completo del producto INCLUYENDO su marca y variante/presentación si aparece en el empaque o en el hablador (ej. "Leche Condensada Azucarada Natulac", "Crema Tres Leches Master Top", "Harina de Maíz Blanco P.A.N.", "Mantequilla con Sal Mavesa"). No inventes marcas que no se lean.
-   - "cantidad": Número de envases/unidades que cubre el precio mostrado (normalmente 1 si es precio unitario/por envase; o 6, 12, 24, 30 si es un bulto, pack, caja o cartón). NUNCA pongas aquí los gramos ni mililitros del peso neto.
-   - "unidad": Tipo de envase o unidad ('lata', 'frasco', 'botella', 'paquete', 'bolsa', 'pote', 'sobre', 'caja', 'bandeja', 'carton30', 'kg', 'l', 'unidad').
-   - "capacidad": Capacidad, peso neto o volumen POR UNIDAD leído en la etiqueta/envase/hablador CON su unidad (ej. "340 g", "395 g", "1 L", "500 ml", "900 g", "1 kg", "30 huevos"). Si la etiqueta del supermercado dice algo abreviado como "340GR", "1LT" o "500ML", ponlo en capacidad como "340 g", "1 L", "500 ml".
-   - "precio" y "moneda" (REGLA CRÍTICA DE HABLADORES Y VERIFICADORES EN VENEZUELA):
-     * En etiquetas y habladores de supermercados venezolanos, el precio en dólares casi siempre viene marcado SIN símbolo "$" usando palabras como **"Ref"**, **"REF"**, **"Ref."**, **"REF:"**, **"R."**, **"PVP Ref"**, **"Precio Ref"** o **"Divisa"** seguido de un número (ej. "Ref 1.98", "Ref. 0.70", "Ref. 1.15", "REF: 2,50"). ESO ES EL PRECIO EN DÓLARES ("moneda": "USD"), ¡NO es un código de referencia ni SKU!
-     * También puede aparecer una **pantalla de verificador de precio** (ej. "PRECIO TOTAL (USD) $ 1,02" y "EQUIVALENTE EN BS. Bs 969,0"). Lee siempre el monto en USD de la pantalla.
-     * **CUIDADO CON ETIQUETAS AJENAS**: si la persona sostiene un producto en la mano y el hablador del estante de atrás dice claramente OTRO producto distinto (ej. sostiene melocotones pero el hablador dice "Rodajas de piña"), NO uses ese precio; deja "precio" omitido.
-     * Si el caption del usuario incluye explícitamente el precio (ej. "0.70", "1,15$", "1,02$", "$3.50", "969 Bs") y la foto muestra un solo producto, úsalo como respaldo si la etiqueta de la foto no coincide o no se ve bien.
-     * Si el hablador muestra precio en "Ref" / "$" / "USD" Y también su equivalente en "Bs" / "Bs.D" / "Bs.S", prioriza el precio en "USD" ("Ref") porque es más exacto frente a cambios de tasa.
-     * Si SOLO muestra "Bs" / "Bs." / "Bs.D" / "Bs.S" / "VES", usa ese número y "moneda": "Bs" (el sistema lo dividirá automáticamente entre la tasa BCV para obtener los USD).
-     * Si SOLO muestra "Ref 2,50" (sin "$" y sin "Bs"), pon "precio": 2.5 y "moneda": "USD".
-     * Si el hablador desglosa Base + IVA y muestra un Total final, usa el total final; si dice "Ref 2,50 + IVA" sin calcular el total, usa 2.50 y anota "+ IVA" en "info".
-     * Convierte siempre formato numérico venezolano a punto decimal (ej. "1.860,33" -> 1860.33, "3.500,00" -> 3500, "1,98" -> 1.98).
-     * IGNORA códigos de barras (759...), códigos internos/SKU/PLU (COD, INT, ART) o fechas como precio.
-    - "info": Información útil adicional visible en la etiqueta, envase o hablador (o en el caption) que ayude de referencia: ej. "Ref. + IVA", "Exento", "Abrefácil", "Precio al mayor desde 6 u.", "Bulto x 12", "Sabor vainilla", "Oferta válida hoy". Máximo 90 caracteres, solo datos reales visibles.`;
+REGLAS CRÍTICAS DE INTERPRETACIÓN:
+1. ACCIÓN ("accion"):
+   - "anotar_precio": el usuario quiere anotar/guardar el precio de uno o varios productos (ej. "anota esto", "anota este producto", "anota esto en Saturno", "estoy en Saturno, anota esto", o una foto/audio con producto y precio, o un mensaje corto que completa el borrador pendiente).
+   - "activar_tienda": el usuario SOLO dice que llegó o está en una tienda SIN producto ni precio (ej. "estoy en Saturno", "llegué a Fasto").
+   - "salir_tienda": el usuario dice que ya terminó o salió de la tienda (ej. "terminé", "ya me fui", "cerrar modo").
+   - "otro": el usuario NO está anotando precios ni cambiando de tienda (ej. pregunta por recetas, presupuestos, ventas, gastos, o envía una factura/compra ya pagada).
 
-  const responseSchema = {
-    type: Type.OBJECT,
+2. PROVEEDOR ("comercio") Y MODO TIENDA ("activarModoTienda"):
+   - Entiende CUALQUIER orden natural: "anota esto en Saturno", "estoy en Saturno, anota esto", "en Fasto está en 2,50", "Saturno", etc.
+   - Si el usuario dice "estoy en X", "ando en X", "llegué a X", "ahora estoy en X" o "modo X" — INCLUSO si en la misma foto o audio también pide anotar un producto — marca "activarModoTienda": true y pon el nombre limpio en "comercio" (ej. "Saturno").
+   - Si no menciona tienda, mira si aparece el logo/nombre en la foto; si no, usa la tienda activa (${params.activeStore || 'ninguna'}).
+   - NUNCA metas el nombre de la tienda/proveedor dentro de "nombreConMarca".
+
+3. AUDIO / VOZ ("transcripcion"):
+   - Si hay audio, escucha con mucha atención el español venezolano y transcribe fielmente lo que dijo la persona en "transcripcion".
+   - Entiende expresiones habladas de dinero:
+     * "un dólar con dos" / "uno con dos" -> ES AMBIGUO en Venezuela (puede ser $1.02 o $1.20). Pon "precio": 1.02, "moneda": "USD" y llena "precioAmbiguo": {"opcion1": 1.02, "opcion2": 1.20, "moneda": "USD", "motivo": "Dicho como 'con dos'"}.
+     * "un dólar con cero dos" / "uno cero dos" -> 1.02 (NO es ambiguo).
+     * "un dólar con veinte" / "uno veinte" -> 1.20 (NO es ambiguo).
+     * "setenta centavos" / "cero setenta" -> 0.70 USD.
+     * "doscientos cincuenta bolívares" / "mil noventa bs" -> moneda "Bs".
+   - Nunca incluyas palabras sueltas de unidad ("mililitros", "gramos", "kilos", "litros", "precio", "anota") dentro de "nombreConMarca".
+
+4. FOTO DE PRODUCTO Y HABLADOR / ETIQUETA DE PRECIO (REGLA MÁS IMPORTANTE):
+   - PRIMERO busca el hablador de precio (arriba o abajo del producto) o la pantalla de verificador de precio y COPIA LITERALMENTE en "textoEtiquetaOriginal" el número GRANDE / EN NEGRITAS junto con su prefijo de moneda (ej. "Ref. 1.15", "REF 6.74", "$ 1,02", "Bs 969,00", "Bs. 1.860,33").
+   - EN VENEZUELA:
+     * "Ref", "REF", "Ref.", "REF:", "R.", "PVP Ref", "Precio Ref", "Divisa", "$" o "USD" -> SON DÓLARES ("moneda": "USD"). ¡NUNCA trates "Ref 1.15" o "Ref. 0.70" como código de referencia ni lo omitas! Ese número grande en negritas ES el precio en USD.
+     * "Bs", "Bs.", "Bs.D", "Bs.S", "VES" -> SON BOLÍVARES ("moneda": "Bs").
+     * Si la etiqueta o pantalla muestra AMBOS (USD/REF y Bs), usa SIEMPRE el precio en USD/REF.
+     * Ignora códigos de barras (759...), SKU/PLU/COD/INT y fechas.
+     * Si el hablador dice "+ IVA" sin calcular total, usa el monto visible y anota "+ IVA" en "info".
+     * Convierte formato venezolano a número decimal con punto (ej. "1.860,33" -> 1860.33, "1,02" -> 1.02, "0,70" -> 0.70).
+   - VERIFICACIÓN DE ETIQUETA AJENA ("etiquetaCoincide"):
+     * Compara el texto pequeño del hablador contra el producto en la mano / foco principal.
+     * Si el hablador claramente nombra OTRO producto diferente (ej. sostienes melocotones pero la etiqueta del fondo dice "Rodajas de Piña"), pon "etiquetaCoincide": false y NO copies ese precio (deja "precio" omitido).
+     * Si el hablador sí corresponde al producto (o es una pantalla verificadora), pon "etiquetaCoincide": true.
+   - Si la foto muestra VARIOS productos distintos con sus habladores legibles (estante, mostrador, volante), recórrela de izquierda a derecha y de arriba a abajo y devuelve cada producto como un ítem separado (hasta 25).
+   - Si el caption/audio trae un precio explícito y la foto tiene 1 solo producto sin precio legible (o con etiqueta ajena), usa el precio del caption/audio.
+
+5. NOMBRE, CANTIDAD Y CAPACIDAD DE CADA ÍTEM:
+   - "nombreConMarca": nombre limpio con marca y variante/sabor (ej. "Vainilla Miel Esencia Artificial", "Polvo para Hornear Mi Gochita", "Bicarbonato de Sodio Olympia"). SIN proveedor, SIN precio, SIN el peso si ya va en "capacidad".
+   - "cantidad": cuántos envases cubre ese precio (normalmente 1; o 6/12/24/30 si es pack/bulto/cartón). NUNCA pongas gramos ni mililitros aquí.
+   - "unidad": tipo de envase ('lata', 'frasco', 'botella', 'paquete', 'bolsa', 'pote', 'sobre', 'caja', 'bandeja', 'carton30', 'kg', 'l', 'unidad').
+   - "capacidad": peso neto o volumen por unidad (ej. "500 ml", "70 g", "30 g", "1 L", "820 g").
+   - "info": nota breve útil visible en etiqueta/empaque (ej. "+ IVA", "Peso escurrido 460 g", "Oferta").`;
+
+  const inputBlocks: Array<
+    | { type: 'image'; mime_type: string; data: string }
+    | { type: 'audio'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+
+  if (hasImage && params.imageBase64 && params.mimeType) {
+    inputBlocks.push({
+      type: 'image',
+      mime_type: params.mimeType,
+      data: params.imageBase64,
+    });
+  }
+  if (hasAudio && params.audioBase64 && params.audioMimeType) {
+    inputBlocks.push({
+      type: 'audio',
+      mime_type: params.audioMimeType,
+      data: params.audioBase64,
+    });
+  }
+  inputBlocks.push({
+    type: 'text',
+    text: rawText
+      ? `Mensaje / caption del usuario: "${rawText}"`
+      : hasAudio
+      ? 'Escucha la nota de voz y extrae los datos.'
+      : 'Analiza la foto del producto y su etiqueta/hablador de precio.',
+  });
+
+  const schema = {
+    type: 'object',
     properties: {
+      accion: {
+        type: 'string',
+        description: 'anotar_precio, activar_tienda, salir_tienda, u otro',
+      },
       comercio: {
-        type: Type.STRING,
-        description: 'Nombre del proveedor o comercio indicado en el caption o visible en la foto.',
+        type: 'string',
+        description: 'Nombre limpio del supermercado/proveedor (ej. Saturno, Fasto, Rivas).',
+      },
+      activarModoTienda: {
+        type: 'boolean',
+        description: 'true si el usuario dijo estoy en X, llegué a X, modo X, etc.',
+      },
+      salirModoTienda: {
+        type: 'boolean',
+        description: 'true si el usuario dijo terminé, ya me fui, listo, cerrar modo.',
+      },
+      transcripcion: {
+        type: 'string',
+        description: 'Transcripción fiel cuando la entrada incluye audio.',
       },
       items: {
-        type: Type.ARRAY,
+        type: 'array',
         items: {
-          type: Type.OBJECT,
+          type: 'object',
           properties: {
             nombreConMarca: {
-              type: Type.STRING,
-              description: 'Nombre completo del producto con su marca y variante.',
+              type: 'string',
+              description: 'Nombre limpio del producto con su marca y variante, SIN tienda ni peso.',
             },
             cantidad: {
-              type: Type.NUMBER,
-              description: 'Cantidad de unidades o envases que cubre el precio (ej. 1, 6, 12).',
+              type: 'number',
+              description: 'Cantidad de envases/unidades cubiertos por el precio (normalmente 1).',
             },
             unidad: {
-              type: Type.STRING,
-              description: 'Envase o unidad: lata, frasco, botella, paquete, bolsa, pote, sobre, caja, bandeja, carton30, kg, l, unidad.',
+              type: 'string',
+              description: 'lata, frasco, botella, paquete, bolsa, pote, sobre, caja, bandeja, carton30, kg, l, unidad.',
             },
             capacidad: {
-              type: Type.STRING,
-              description: 'Peso neto, volumen o contenido con unidad (ej. "340 g", "1 L", "500 ml").',
+              type: 'string',
+              description: 'Peso neto o volumen por unidad (ej. "500 ml", "70 g", "1 L").',
+            },
+            textoEtiquetaOriginal: {
+              type: 'string',
+              description: 'Texto literal del precio grande/en negritas leído en el hablador o verificador (ej. "Ref. 1.15", "$ 1,02", "Bs 969,0").',
+            },
+            etiquetaCoincide: {
+              type: 'boolean',
+              description: 'true si la etiqueta pertenece al producto mostrado; false si es de otro producto ajeno.',
             },
             precio: {
-              type: Type.NUMBER,
-              description: 'Precio numérico estándar (con punto decimal). Si dice Ref 1,98 el precio es 1.98.',
+              type: 'number',
+              description: 'Precio numérico estándar con punto decimal (ej. 1.15, 1.02, 969).',
             },
             moneda: {
-              type: Type.STRING,
-              description: 'USD (para $, USD o Ref/REF) o Bs (para Bs/Bs.D/Bs.S/VES)',
+              type: 'string',
+              description: 'USD (para $, USD, Ref/REF) o Bs (para Bs/Bs.D/Bs.S/VES).',
+            },
+            precioAmbiguo: {
+              type: 'object',
+              properties: {
+                opcion1: { type: 'number' },
+                opcion2: { type: 'number' },
+                moneda: { type: 'string' },
+                motivo: { type: 'string' },
+              },
+              required: ['opcion1', 'opcion2', 'moneda'],
             },
             info: {
-              type: Type.STRING,
-              description: 'Información adicional útil visible en la etiqueta, envase o caption.',
+              type: 'string',
+              description: 'Nota breve útil visible en la etiqueta, envase o mensaje.',
             },
           },
           required: ['nombreConMarca'],
         },
       },
     },
-    required: ['items'],
+    required: ['accion', 'items'],
   };
 
-  const modelsToTry: Array<{ model: string; thinkingLevel?: ThinkingLevel; timeoutMs: number }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, timeoutMs: 18000 },
-    { model: 'gemini-3.5-flash-lite', timeoutMs: 10000 },
+  const modelsToTry: Array<{ model: string; thinkingLevel?: 'low' | 'medium'; timeoutMs: number }> = [
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 20000 },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: 12000 },
   ];
 
   for (const attempt of modelsToTry) {
     try {
-      const res = await withTimeout(
-        ai.models.generateContent({
+      const interaction = await withTimeout(
+        ai.interactions.create({
           model: attempt.model,
-          contents: {
-            parts: [
-              { inlineData: { mimeType: params.mimeType, data: params.imageBase64 } },
-              { text: prompt },
-            ],
-          },
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema,
-            ...(attempt.thinkingLevel
-              ? { thinkingConfig: { thinkingLevel: attempt.thinkingLevel } }
-              : {}),
+          input: inputBlocks,
+          system_instruction: systemInstruction,
+          store: false,
+          ...(attempt.thinkingLevel
+            ? { generation_config: { thinking_level: attempt.thinkingLevel } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
           },
         }),
         attempt.timeoutMs,
-        `observed-photo-${attempt.model}`
+        `observed-mm-${attempt.model}`
       );
 
-      const rawText = (res?.text || '')
-        .trim()
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '');
-      const parsed = JSON.parse(rawText);
+      const outputText = interaction.output_text || '';
+      if (!outputText.trim()) continue;
+      const parsed = parseJsonSafely(outputText);
       const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
       const cleanItems: ExtractedObservedPhotoItem[] = [];
 
@@ -3011,18 +3131,46 @@ Reglas de extracción (MUY IMPORTANTE):
         const nombreConMarca =
           typeof rawItem?.nombreConMarca === 'string' ? rawItem.nombreConMarca.trim() : '';
         if (!nombreConMarca) continue;
+        const etiquetaText =
+          typeof rawItem?.textoEtiquetaOriginal === 'string' && rawItem.textoEtiquetaOriginal.trim()
+            ? rawItem.textoEtiquetaOriginal.trim()
+            : undefined;
+        const etiquetaCoincide =
+          typeof rawItem?.etiquetaCoincide === 'boolean' ? rawItem.etiquetaCoincide : undefined;
         const parsedMoneda: 'USD' | 'Bs' | undefined =
           normalizeObservedCurrencyTag(rawItem?.moneda) ||
+          normalizeObservedCurrencyTag(etiquetaText) ||
           normalizeObservedCurrencyTag(rawItem?.info) ||
           normalizeObservedCurrencyTag(rawItem?.nombreConMarca);
-        const precio =
+        const rawPrecio =
           typeof rawItem?.precio === 'number' && Number.isFinite(rawItem.precio) && rawItem.precio > 0
             ? rawItem.precio
             : undefined;
+        // Si la etiqueta no coincide y el caption NO trae un precio numérico ni hay audio, descartamos el precio ajeno
+        const captionHasNumber = /\d/.test(rawText);
+        const precio = etiquetaCoincide === false && !captionHasNumber && !hasAudio ? undefined : rawPrecio;
         const cantidad =
           typeof rawItem?.cantidad === 'number' && Number.isFinite(rawItem.cantidad) && rawItem.cantidad > 0
             ? rawItem.cantidad
             : undefined;
+
+        const rawAmb = rawItem?.precioAmbiguo;
+        const ambMon = normalizeObservedCurrencyTag(rawAmb?.moneda) || parsedMoneda || 'USD';
+        const precioAmbiguo =
+          rawAmb &&
+          typeof rawAmb.opcion1 === 'number' &&
+          rawAmb.opcion1 > 0 &&
+          typeof rawAmb.opcion2 === 'number' &&
+          rawAmb.opcion2 > 0 &&
+          Math.abs(rawAmb.opcion1 - rawAmb.opcion2) > 0.001
+            ? {
+                opcion1: Number(rawAmb.opcion1.toFixed(2)),
+                opcion2: Number(rawAmb.opcion2.toFixed(2)),
+                moneda: ambMon,
+                motivo: typeof rawAmb.motivo === 'string' ? rawAmb.motivo.trim() : undefined,
+              }
+            : undefined;
+
         cleanItems.push({
           nombreConMarca,
           cantidad,
@@ -3033,8 +3181,11 @@ Reglas de extracción (MUY IMPORTANTE):
           capacidad: normalizeCapacityLabel(
             typeof rawItem?.capacidad === 'string' ? rawItem.capacidad : undefined
           ),
+          textoEtiquetaOriginal: etiquetaText,
+          etiquetaCoincide,
           precio,
           moneda: parsedMoneda,
+          precioAmbiguo,
           info:
             typeof rawItem?.info === 'string' && rawItem.info.trim()
               ? rawItem.info.trim()
@@ -3042,24 +3193,61 @@ Reglas de extracción (MUY IMPORTANTE):
         });
       }
 
-      if (cleanItems.length > 0 || (typeof parsed?.comercio === 'string' && parsed.comercio.trim())) {
-        return {
-          comercio:
-            typeof parsed?.comercio === 'string' && parsed.comercio.trim()
-              ? parsed.comercio.trim()
-              : undefined,
-          items: cleanItems,
-        };
-      }
+      const rawAccion = typeof parsed?.accion === 'string' ? parsed.accion.trim().toLowerCase() : undefined;
+      const accion: ExtractedObservedPhotoResult['accion'] =
+        rawAccion === 'anotar_precio' ||
+        rawAccion === 'activar_tienda' ||
+        rawAccion === 'salir_tienda' ||
+        rawAccion === 'otro'
+          ? rawAccion
+          : cleanItems.length > 0
+          ? 'anotar_precio'
+          : undefined;
+
+      return {
+        accion,
+        comercio:
+          typeof parsed?.comercio === 'string' && parsed.comercio.trim()
+            ? parsed.comercio.trim()
+            : undefined,
+        activarModoTienda: parsed?.activarModoTienda === true,
+        salirModoTienda: parsed?.salirModoTienda === true,
+        transcripcion:
+          typeof parsed?.transcripcion === 'string' && parsed.transcripcion.trim()
+            ? parsed.transcripcion.trim()
+            : undefined,
+        items: cleanItems,
+      };
     } catch (err: any) {
       console.warn(
-        `[ObservedPhoto] Extraction failed with ${attempt.model}:`,
+        `[ObservedMM] Extraction failed with ${attempt.model}:`,
         err?.message || err
       );
     }
   }
 
   return { items: [] };
+}
+
+/**
+ * Wrapper para compatibilidad con fotos de producto + caption.
+ */
+async function extractObservedPricesFromPhoto(params: {
+  imageBase64: string;
+  mimeType: string;
+  caption: string;
+  knownSuppliers: string[];
+  activeStore?: string;
+  pendingCandidate?: PendingObservedDraftCandidate;
+}): Promise<ExtractedObservedPhotoResult> {
+  return extractObservedPricesFromMultimodal({
+    imageBase64: params.imageBase64,
+    mimeType: params.mimeType,
+    text: params.caption,
+    knownSuppliers: params.knownSuppliers,
+    activeStore: params.activeStore,
+    pendingCandidate: params.pendingCandidate,
+  });
 }
 
 export function cleanProductHintForObserved(rawQuestion: string, supplierToStrip?: string): string {
@@ -3263,6 +3451,8 @@ export async function evaluateAndBuildObservedPrice(params: {
   usdRate: number;
   imageBase64?: string;
   mimeType?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
   preExtractedPhoto?: ExtractedObservedPhotoResult;
   pendingCandidate?: PendingObservedDraftCandidate;
   defaultProveedor?: string;
@@ -3278,6 +3468,8 @@ export async function evaluateAndBuildObservedPrice(params: {
     usdRate,
     imageBase64,
     mimeType,
+    audioBase64,
+    audioMimeType,
     preExtractedPhoto,
     pendingCandidate,
     defaultProveedor,
@@ -3286,6 +3478,7 @@ export async function evaluateAndBuildObservedPrice(params: {
   } = params;
   const safeUsd = usdRate > 0 ? usdRate : 928.55;
   const hasPhoto = Boolean((imageBase64 && mimeType) || preExtractedPhoto || pendingCandidate?.fromPhoto);
+  const hasAudio = Boolean(audioBase64 && audioMimeType);
 
   const knownSupplierNames = Array.from(
     new Set([
@@ -3295,28 +3488,35 @@ export async function evaluateAndBuildObservedPrice(params: {
     ])
   ).filter((s) => s.trim().length >= 2);
 
-  const photoResult: ExtractedObservedPhotoResult = preExtractedPhoto
+  // Pasada directa con Gemini Interactions API para foto, audio o texto (solo se salta si ya viene pre-extraído o en confirmación de botón)
+  const mmResult: ExtractedObservedPhotoResult = preExtractedPhoto
     ? preExtractedPhoto
-    : imageBase64 && mimeType
-    ? await extractObservedPricesFromPhoto({
+    : hasPhoto || hasAudio || (!skipAmbiguityCheck && question.trim().length > 0)
+    ? await extractObservedPricesFromMultimodal({
         imageBase64,
         mimeType,
-        caption: question,
+        audioBase64,
+        audioMimeType,
+        text: question,
         knownSuppliers: knownSupplierNames,
+        activeStore: defaultProveedor,
+        pendingCandidate,
       })
     : { items: [] };
-  const textFallback = parseOfferFallbackFromText(question, { allowBarePrice: allowBarePrice || Boolean(pendingCandidate) });
+  const textFallback = parseOfferFallbackFromText(mmResult.transcripcion || question, {
+    allowBarePrice: allowBarePrice || Boolean(pendingCandidate),
+  });
 
-  // Resolver proveedor priorizando caption explícito -> intent -> detección de foto -> borrador pendiente -> modo ráfaga activo
+  // Priorizar extracción limpia de Gemini sobre regex rígidos (regex solo como respaldo)
   const captionSupplierFallback = extractSupplierFallbackFromObservedText(
-    question,
+    mmResult.transcripcion || question,
     knownSupplierNames,
     hasPhoto || Boolean(pendingCandidate && !pendingCandidate.proveedor)
   );
   const rawProveedor =
+    mmResult.comercio ||
     captionSupplierFallback ||
     intent.proveedorOferta ||
-    photoResult.comercio ||
     pendingCandidate?.proveedor ||
     defaultProveedor ||
     '';
@@ -3345,6 +3545,7 @@ export async function evaluateAndBuildObservedPrice(params: {
     }
     return pendingCandidate?.capacidad;
   })();
+  const photoResult = mmResult;
 
   // Construir lista de candidatos (desde foto fusionada con caption, pendiente, o texto/voz)
   const rawCandidates: ExtractedObservedPhotoItem[] =
@@ -3395,24 +3596,50 @@ export async function evaluateAndBuildObservedPrice(params: {
           },
         ];
 
-  // Si el usuario dictó un precio ambiguo ("un dólar con dos" -> $1,02 vs $1,20) y la foto no trae precio propio, pedir 1 toque
-  const photoHasConfidentPrice = photoResult.items.length > 0 && Boolean(photoResult.items[0]?.precio && photoResult.items[0].precio > 0);
+  // Si Gemini o el parser detectan un precio ambiguo ("un dólar con dos" -> $1,02 vs $1,20) y la etiqueta no trae precio fijo, pedir 1 toque
+  const firstRawItem = photoResult.items[0];
+  const geminiAmbOptions =
+    firstRawItem?.precioAmbiguo
+      ? [
+          {
+            precio: firstRawItem.precioAmbiguo.opcion1,
+            moneda: firstRawItem.precioAmbiguo.moneda,
+            label:
+              firstRawItem.precioAmbiguo.moneda === 'Bs'
+                ? `${formatVe(firstRawItem.precioAmbiguo.opcion1)} Bs`
+                : `$${formatVe(firstRawItem.precioAmbiguo.opcion1)}`,
+          },
+          {
+            precio: firstRawItem.precioAmbiguo.opcion2,
+            moneda: firstRawItem.precioAmbiguo.moneda,
+            label:
+              firstRawItem.precioAmbiguo.moneda === 'Bs'
+                ? `${formatVe(firstRawItem.precioAmbiguo.opcion2)} Bs`
+                : `$${formatVe(firstRawItem.precioAmbiguo.opcion2)}`,
+          },
+        ]
+      : undefined;
+  const photoHasConfidentPrice =
+    hasPhoto && Boolean(firstRawItem?.precio && firstRawItem.precio > 0 && firstRawItem.etiquetaCoincide !== false);
+  const chosenAmbOptions = geminiAmbOptions || textFallback.ambiguousPriceOptions;
   if (
     !skipAmbiguityCheck &&
     !photoHasConfidentPrice &&
-    textFallback.ambiguousPriceOptions &&
-    textFallback.ambiguousPriceOptions.length === 2
+    chosenAmbOptions &&
+    chosenAmbOptions.length === 2
   ) {
     const firstCand = rawCandidates[0];
     const cleanName = cleanProductNameForStorage(firstCand?.nombreConMarca || '', proveedor);
     if (cleanName && proveedor) {
       const capLabel = firstCand?.capacidad ? ` (${firstCand.capacidad})` : '';
-      const opts = textFallback.ambiguousPriceOptions;
+      const opts = chosenAmbOptions;
       return {
         ok: false,
         fromPhoto: hasPhoto,
         missingField: 'ambiguous_price',
         ambiguousPriceOptions: opts,
+        activarModoTienda: Boolean(mmResult.activarModoTienda && proveedor),
+        comercioActivado: mmResult.activarModoTienda && proveedor ? proveedor : undefined,
         pendingCandidate: {
           nombreConMarca: cleanName,
           proveedor,
@@ -3442,6 +3669,7 @@ export async function evaluateAndBuildObservedPrice(params: {
     const detectedPrice = detectedPriceNum
       ? ` · ${firstCand?.moneda === 'Bs' ? `${formatVe(detectedPriceNum)} Bs` : `$${formatVe(detectedPriceNum)}`}`
       : '';
+    const isTagMismatch = firstRawItem?.etiquetaCoincide === false;
 
     if (detectedName && !proveedor && detectedPriceNum) {
       return {
@@ -3468,6 +3696,8 @@ export async function evaluateAndBuildObservedPrice(params: {
         ok: false,
         fromPhoto: hasPhoto,
         missingField: 'price',
+        activarModoTienda: Boolean(mmResult.activarModoTienda && proveedor),
+        comercioActivado: mmResult.activarModoTienda && proveedor ? proveedor : undefined,
         pendingCandidate: {
           nombreConMarca: detectedName,
           proveedor,
@@ -3477,9 +3707,9 @@ export async function evaluateAndBuildObservedPrice(params: {
           info: firstCand?.info,
           fromPhoto: hasPhoto,
         },
-        preguntaAclaracion:
-          `${hasPhoto ? '📸 Leí' : '📝 Entendí'} <b>${escapeTelegramHtml(detectedName + detectedCap)}</b> en <b>${escapeTelegramHtml(proveedor)}</b>, pero falta el precio.\n` +
-          `<i>Respóndeme solo el monto (ej. "6.74" o "950 Bs") y lo anoto enseguida.</i>`,
+        preguntaAclaracion: isTagMismatch
+          ? `${hasPhoto ? '📸 Leí' : '📝 Entendí'} <b>${escapeTelegramHtml(detectedName + detectedCap)}</b> en <b>${escapeTelegramHtml(proveedor)}</b>, pero la etiqueta del fondo parece de otro producto.\n<i>Respóndeme solo el precio (ej. "6.74" o "950 Bs") y lo anoto enseguida.</i>`
+          : `${hasPhoto ? '📸 Leí' : '📝 Entendí'} <b>${escapeTelegramHtml(detectedName + detectedCap)}</b> en <b>${escapeTelegramHtml(proveedor)}</b>, pero no logré distinguir el precio.\n<i>Respóndeme solo el monto (ej. "6.74" o "950 Bs") y lo anoto enseguida.</i>`,
       };
     }
 
@@ -3490,9 +3720,11 @@ export async function evaluateAndBuildObservedPrice(params: {
     return {
       ok: false,
       fromPhoto: hasPhoto,
+      activarModoTienda: Boolean(mmResult.activarModoTienda && proveedor),
+      comercioActivado: mmResult.activarModoTienda && proveedor ? proveedor : undefined,
       preguntaAclaracion:
         `📝 Para anotarte este precio (sin sumarlo a gastos), dime ${missing.join(' y ')}.\n` +
-        `<i>Ej: Foto con caption "Saturno $1.02" o voz "Polvo de hornear en Saturno $1.02 los 70g"</i>`,
+        `<i>Ej: Foto con caption "Anota esto en Saturno" o "Estoy en Saturno, anota esto".</i>`,
     };
   }
 
@@ -3667,6 +3899,8 @@ export async function evaluateAndBuildObservedPrice(params: {
     totalEnProveedor,
     tasaDolarBCV: safeUsd,
     monedaDetectada: monedaDetectadaPrincipal,
+    activarModoTienda: Boolean(mmResult.activarModoTienda && proveedor),
+    comercioActivado: mmResult.activarModoTienda && proveedor ? proveedor : undefined,
   };
 }
 

@@ -123,6 +123,8 @@ import {
   analyzeSupplierPriceComparison,
   evaluateAndBuildObservedPrice,
   evaluateSupermarketOffer,
+  ExtractedObservedPhotoResult,
+  extractObservedPricesFromMultimodal,
   formatIngredientQueryHtml,
   formatObservedPriceSavedHtml,
   formatSupplierComparisonHtml,
@@ -295,7 +297,10 @@ function extractTranscript(resp: any): string {
   return '';
 }
 
-export async function transcribeTelegramVoiceFile(token: string, fileId: string): Promise<string> {
+async function downloadTelegramAudioAsBase64(
+  token: string,
+  fileId: string
+): Promise<{ base64: string; mimeType: string }> {
   const fileInfoRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {
     signal: AbortSignal.timeout(15000),
   });
@@ -315,7 +320,7 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
   }
 
   const arrayBuffer = await audioRes.arrayBuffer();
-  const base64Audio = Buffer.from(arrayBuffer).toString('base64');
+  const base64 = Buffer.from(arrayBuffer).toString('base64');
   const mimeType = filePath.endsWith('.mp3')
     ? 'audio/mp3'
     : filePath.endsWith('.wav')
@@ -323,7 +328,15 @@ export async function transcribeTelegramVoiceFile(token: string, fileId: string)
     : filePath.endsWith('.m4a')
     ? 'audio/m4a'
     : 'audio/ogg';
+  return { base64, mimeType };
+}
 
+export async function transcribeTelegramVoiceFile(token: string, fileId: string): Promise<string> {
+  const { base64, mimeType } = await downloadTelegramAudioAsBase64(token, fileId);
+  return transcribeTelegramAudioBuffer(base64, mimeType);
+}
+
+async function transcribeTelegramAudioBuffer(base64Audio: string, mimeType: string): Promise<string> {
   let transcript = '';
   let lastTranscriptionErr: any = null;
 
@@ -1470,6 +1483,9 @@ async function processQueryAndReplyOnTelegram(params: {
   preResolvedCandidate?: PendingClarificationOption;
   imageBase64?: string;
   mimeType?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  preExtractedObserved?: ExtractedObservedPhotoResult;
 }): Promise<void> {
   const {
     token,
@@ -1482,6 +1498,9 @@ async function processQueryAndReplyOnTelegram(params: {
     preResolvedCandidate,
     imageBase64,
     mimeType,
+    audioBase64,
+    audioMimeType,
+    preExtractedObserved,
   } = params;
   let activeMessageId = statusMessageId;
 
@@ -1709,7 +1728,8 @@ async function processQueryAndReplyOnTelegram(params: {
 
     // Precio observado por proveedor (SIN comprar / SIN sumar a gastos, recetas ni Sheets)
     if (detectedIntent.intencion === 'anotar_precio_proveedor') {
-      const activeStore = await getActiveStoreSession(chatKey);
+      const existingActiveStore = await getActiveStoreSession(chatKey);
+      const pendingBefore = getPendingObservedDraft(chatKey);
       const built = await evaluateAndBuildObservedPrice({
         question,
         intent: detectedIntent,
@@ -1719,14 +1739,34 @@ async function processQueryAndReplyOnTelegram(params: {
         usdRate: rates.usd,
         imageBase64,
         mimeType,
-        defaultProveedor: activeStore?.proveedor,
+        audioBase64,
+        audioMimeType,
+        preExtractedPhoto: preExtractedObserved,
+        pendingCandidate: preExtractedObserved ? pendingBefore?.candidate : undefined,
+        defaultProveedor: existingActiveStore?.proveedor,
       });
 
+      // Si Gemini detectó "estoy en Saturno, anota esto", activamos/cambiamos el Modo Ráfaga automáticamente
+      let activeStore = existingActiveStore;
+      let justActivatedStore = false;
+      if (built.activarModoTienda && built.comercioActivado) {
+        await setActiveStoreSession(chatKey, built.comercioActivado, false);
+        activeStore = {
+          proveedor: built.comercioActivado,
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        justActivatedStore = true;
+      }
+
       const baseAnswerHtml = formatObservedPriceSavedHtml(built);
-      const modeFooterHtml =
-        activeStore && built.ok
+      const modeFooterHtml = activeStore
+        ? justActivatedStore
+          ? `\n🛒 <i>Activé Modo <b>${escapeTelegramHtml(activeStore.proveedor)}</b> (25 min sin actividad). Las próximas fotos o notas de voz se anotan directo ahí.</i>`
+          : built.ok
           ? `\n🛒 <i>Modo ${escapeTelegramHtml(activeStore.proveedor)} activo · se apaga tras 25 min sin actividad</i>`
-          : '';
+          : ''
+        : '';
       const answerHtml = `${baseAnswerHtml}${modeFooterHtml}`;
 
       if (!built.ok || !built.entry) {
@@ -1766,7 +1806,7 @@ async function processQueryAndReplyOnTelegram(params: {
       }
 
       pendingObservedDrafts.delete(chatKey);
-      if (activeStore) {
+      if (activeStore && !justActivatedStore) {
         await setActiveStoreSession(chatKey, activeStore.proveedor, true);
       }
 
@@ -3150,8 +3190,14 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
             captionText
           )
       );
+      const captionLooksLikeStoreStart = Boolean(
+        captionText &&
+          /\b(estoy|ando|llegue|estamos|ahora\s+estoy|modo)\s+(?:en|a|al)\s+[a-z]/i.test(captionNorm) &&
+          !captionLooksLikeSpendOrSale
+      );
       const looksLikePriceWatchPhoto =
         Boolean(captionText && isPriceWatchTelegramMessage(captionText, { isPhotoCaption: true })) ||
+        captionLooksLikeStoreStart ||
         (hasPendingAnnotate && !captionLooksLikeSpendOrSale) ||
         (Boolean(activeStoreForPhoto) && !captionLooksLikeSpendOrSale && !captionLooksLikeBuyQuestion);
 
@@ -3327,9 +3373,11 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       return null;
     }
 
-    // 3. Voice/Audio or Text -> Transcribe if audio, then classify intent (Expense vs Sale vs Ambiguous)
+    // 3. Voice/Audio or Text -> Audio directo a Gemini en modo tienda/borrador, o transcripción + audio crudo disponible
     let incomingText = '';
     let rawInputType: TelegramExpenseDraft['rawInputType'] = 'text';
+    let voiceAudioBase64: string | undefined;
+    let voiceAudioMimeType: string | undefined;
 
     if (msg.text) {
       incomingText = msg.text;
@@ -3342,32 +3390,127 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
       const voiceObj = msg.voice || msg.audio;
       const fileId = voiceObj.file_id;
 
-      await sendServerTelegramMessage(
+      const statusVoiceSent = await sendServerTelegramMessage(
         token,
         chatId,
-        `🎙️ <i>Escuchando y transcribiendo tu nota de voz (${voiceObj.duration || 1}s)...</i>`
+        `🎙️ <i>Escuchando tu nota de voz (${voiceObj.duration || 1}s)...</i>`
       );
 
       let voiceTranscribedError: any = null;
       try {
-        incomingText = await transcribeTelegramVoiceFile(token, fileId);
+        const downloaded = await downloadTelegramAudioAsBase64(token, fileId);
+        voiceAudioBase64 = downloaded.base64;
+        voiceAudioMimeType = downloaded.mimeType;
+
+        const activeStorePreVoice = await getActiveStoreSession(String(chatId));
+        const pendingObsPreVoice = getPendingObservedDraft(String(chatId));
+
+        // En Modo Ráfaga o respondiendo un borrador pendiente: UNA SOLA PASADA de audio crudo -> JSON con Gemini
+        if (activeStorePreVoice || pendingObsPreVoice) {
+          const [{ expenses, suppliers }, observedPrices] = await Promise.all([
+            loadExpensesRecipesSuppliersFromFirestore({ includeSuppliers: true }),
+            loadObservedPricesFromFirestore(),
+          ]);
+          const knownSupplierNames = Array.from(
+            new Set([
+              ...suppliers.map((s) => s.nombre || ''),
+              ...expenses.map((e) => e.proveedor || ''),
+              ...observedPrices.map((o) => o.proveedor || ''),
+            ])
+          ).filter((s) => s.trim().length >= 2);
+
+          const directMm = await extractObservedPricesFromMultimodal({
+            audioBase64: voiceAudioBase64,
+            audioMimeType: voiceAudioMimeType,
+            knownSuppliers: knownSupplierNames,
+            activeStore: activeStorePreVoice?.proveedor,
+            pendingCandidate: pendingObsPreVoice?.candidate,
+          });
+
+          if (directMm.salirModoTienda || directMm.accion === 'salir_tienda') {
+            await clearActiveStoreSession(String(chatId));
+            pendingObservedDrafts.delete(String(chatId));
+            const exitHtml = activeStorePreVoice
+              ? `✅ Listo, cerré el modo <b>${escapeTelegramHtml(activeStorePreVoice.proveedor)}</b>. Ya no se guardarán precios automáticamente ahí.`
+              : '✅ Listo, cerré el modo tienda.';
+            if (statusVoiceSent.messageId) {
+              await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, exitHtml, { inline_keyboard: [] });
+            } else {
+              await sendServerTelegramMessage(token, chatId, exitHtml);
+            }
+            return null;
+          }
+
+          if (directMm.accion === 'activar_tienda' && directMm.comercio && directMm.items.length === 0) {
+            const matchedStore =
+              knownSupplierNames.find((n) => normalizeText(n) === normalizeText(directMm.comercio || '')) ||
+              directMm.comercio.trim();
+            await setActiveStoreSession(String(chatId), matchedStore, false);
+            pendingObservedDrafts.delete(String(chatId));
+            const startHtml =
+              `🛒 <b>Modo ${escapeTelegramHtml(matchedStore)} activo</b>\n` +
+              `Mándame fotos o notas de voz sueltas y las anoto directo en <b>${escapeTelegramHtml(matchedStore)}</b> (sin sumar a gastos).\n` +
+              `<i>Se apaga solo tras 25 min sin actividad o cuando toques el botón abajo.</i>`;
+            const startKb = {
+              inline_keyboard: [[{ text: `✅ Terminé en ${matchedStore}`, callback_data: `stend:${String(chatId)}` }]],
+            };
+            if (statusVoiceSent.messageId) {
+              await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, startHtml, startKb);
+            } else {
+              await sendServerTelegramMessage(token, chatId, startHtml, startKb);
+            }
+            return null;
+          }
+
+          if (directMm.accion === 'anotar_precio' && (directMm.items.length > 0 || directMm.activarModoTienda)) {
+            isReadOnlyQuery = true;
+            await processQueryAndReplyOnTelegram({
+              token,
+              chatId,
+              question: directMm.transcripcion || 'anotar',
+              fromUser,
+              statusMessageId: statusVoiceSent.messageId,
+              preDetectedIntent: {
+                intencion: 'anotar_precio_proveedor',
+                confianza: 'alta',
+              },
+              preExtractedObserved: directMm,
+            });
+            return null;
+          }
+
+          // Si el usuario cambió de tema (ej. preguntó un presupuesto o dictó una venta), reutilizamos la transcripción
+          if (directMm.transcripcion && directMm.transcripcion.trim().length > 3) {
+            incomingText = directMm.transcripcion.trim();
+          } else {
+            incomingText = await transcribeTelegramAudioBuffer(voiceAudioBase64, voiceAudioMimeType);
+          }
+        } else {
+          incomingText = await transcribeTelegramAudioBuffer(voiceAudioBase64, voiceAudioMimeType);
+        }
+
         if (incomingText && incomingText.trim().length > 3) {
-          await sendServerTelegramMessage(
-            token,
-            chatId,
-            `✍️ <i>Audio transcrito:</i> «<b>${escapeTelegramHtml(incomingText)}</b>»`
-          );
+          const tHtml = `✍️ <i>Audio transcrito:</i> «<b>${escapeTelegramHtml(incomingText)}</b>»`;
+          if (statusVoiceSent.messageId) {
+            await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, tHtml, { inline_keyboard: [] });
+          } else {
+            await sendServerTelegramMessage(token, chatId, tHtml);
+          }
         }
       } catch (err: any) {
         voiceTranscribedError = err;
-        console.error('[ServerTelegram] Voice transcription error:', err?.message || err);
+        console.error('[ServerTelegram] Voice processing error:', err?.message || err);
       }
 
       if (!incomingText || incomingText.trim().length <= 3) {
         const voiceErrMsg = voiceTranscribedError
-          ? `⏳ No pude transcribir tu nota de voz en este momento por ${formatFriendlyGeminiError(voiceTranscribedError)}. Intenta de nuevo en unos segundos o envíalo en texto.`
+          ? `⏳ No pude procesar tu nota de voz en este momento por ${formatFriendlyGeminiError(voiceTranscribedError)}. Intenta de nuevo en unos segundos o envíalo en texto.`
           : `⚠️ No se pudo escuchar con claridad la nota de voz. Por favor envía el pedido, consulta o gasto en texto o graba más cerca del micrófono.`;
-        await sendServerTelegramMessage(token, chatId, voiceErrMsg);
+        if (statusVoiceSent.messageId) {
+          await editServerTelegramMessage(token, chatId, statusVoiceSent.messageId, voiceErrMsg, { inline_keyboard: [] });
+        } else {
+          await sendServerTelegramMessage(token, chatId, voiceErrMsg);
+        }
         return null;
       }
     }
@@ -3644,6 +3787,8 @@ export async function processTelegramUpdate(update: any): Promise<Sale | null> {
         question: queryQuestion,
         fromUser,
         isComparisonCommand,
+        audioBase64: voiceAudioBase64,
+        audioMimeType: voiceAudioMimeType,
       });
       return null;
     }
