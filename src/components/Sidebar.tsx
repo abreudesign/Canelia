@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ViewTab } from '../types';
 import { User } from '../firebase';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeTab: ViewTab;
@@ -505,6 +506,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
         </div>
+
+        {/* PWA Install Prompt (auto-hidden when already installed) */}
+        <PWAInstallButton isCollapsed={isCollapsed} onAction={onCloseMobile} />
 
       </div>
     </div>

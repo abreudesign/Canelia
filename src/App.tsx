@@ -78,6 +78,7 @@ import { SalesTable } from './components/SalesTable';
 import { recalculateAllRecipes, applyExpensePriceToRecipes } from './utils/recipeCostEngine';
 import { buildCatalogItemFromRecipe, findLinkedCatalogProduct, getSuggestedRecipePriceUSD } from './utils/recipeToCatalog';
 import { VoiceOrderButton } from './components/VoiceOrderButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type { RecipeToCatalogEntry } from './components/RecipeToCatalogModal';
 import { MotionConfig } from 'motion/react';
 import {
@@ -1756,6 +1757,9 @@ export default function App() {
         onOrderParsed={handleVoiceOrderParsed}
         hideFab
       />
+
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
 
     </div>
     </MotionConfig>
